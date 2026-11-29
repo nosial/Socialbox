@@ -1,9 +1,11 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
@@ -26,7 +28,7 @@ public final class SealCryptography
      * @param encryptionKey The recipient's encryption public key.
      * @param secret The secret to seal.
      * @return The seal.
-     * @throws CryptographyException If the encryption key is not an X25519 key.
+     * @throws SocialboxException If the encryption key is not an X25519 key.
      */
     public static SealedKey seal(DomainLabel label, byte[] context, PeerAddress recipient, TypedKey encryptionKey, byte[] secret)
     {
@@ -50,7 +52,7 @@ public final class SealCryptography
      * @param seal The seal.
      * @param encryptionKeyPair The recipient's encryption key pair.
      * @return The secret.
-     * @throws CryptographyException If the seal does not open.
+     * @throws SocialboxException If the seal does not open.
      */
     public static byte[] unseal(DomainLabel label, byte[] context, SealedKey seal, KeyExchangeKeyPair encryptionKeyPair)
     {
@@ -75,8 +77,7 @@ public final class SealCryptography
      * @param secret The shared secret.
      * @return The wrapping key.
      */
-    private static byte[] wrappingKey(DomainLabel label, byte[] context, PeerAddress recipient, TypedKey ephemeralKey, TypedKey encryptionKey,
-                                      byte[] secret)
+    private static byte[] wrappingKey(DomainLabel label, byte[] context, PeerAddress recipient, TypedKey ephemeralKey, TypedKey encryptionKey, byte[] secret)
     {
         return Cryptography.deriveKey(label, new LpWriter().lp(context).str(recipient.toString()).key(ephemeralKey).key(encryptionKey).toByteArray(), secret);
     }
