@@ -11,8 +11,28 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  *
  * @param recipient The recipient: a session's signing key, or the account kex key.
  * @param generation The newest generation in the box.
+ * @param chain The account's root chain, newest first (filled by the server when a session fetches its box).
  * @param box The sealed secrets.
  */
-public record KeyBox(TypedKey recipient, int generation, SealedKey box)
+public record KeyBox(TypedKey recipient, long generation, SealedKey box, java.util.List<RootLink> chain)
 {
+    /**
+     * Creates a box without the chain (as sent in an account log append).
+     *
+     * @param recipient The recipient.
+     * @param generation The generation.
+     * @param box The sealed newest root secret.
+     */
+    public KeyBox(TypedKey recipient, long generation, SealedKey box)
+    {
+        this(recipient, generation, box, null);
+    }
+
+    /**
+     * Normalizes the chain.
+     */
+    public KeyBox
+    {
+        chain = chain == null ? java.util.List.of() : java.util.List.copyOf(chain);
+    }
 }
