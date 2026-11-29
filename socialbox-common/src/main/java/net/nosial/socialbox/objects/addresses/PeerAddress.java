@@ -1,5 +1,9 @@
 package net.nosial.socialbox.objects.addresses;
 
+import net.nosial.socialbox.exceptions.VerificationException;
+
+import net.nosial.socialbox.exceptions.CryptographyException;
+
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import net.nosial.socialbox.Protocol;
@@ -21,6 +25,8 @@ public record PeerAddress(String username, String domain) implements AddressInte
      */
     public PeerAddress
     {
+        username = username == null ? null : username.toLowerCase(java.util.Locale.ROOT);
+        domain = domain == null ? null : domain.toLowerCase(java.util.Locale.ROOT);
         if(!Validate.username(username))
         {
             throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid username");
@@ -69,7 +75,7 @@ public record PeerAddress(String username, String domain) implements AddressInte
             parse(address);
             return true;
         }
-        catch(SocialboxException e)
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
         {
             return false;
         }
