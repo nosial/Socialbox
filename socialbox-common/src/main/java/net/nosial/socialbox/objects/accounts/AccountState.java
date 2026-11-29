@@ -1,8 +1,9 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.exceptions.VerificationException;
+
 import net.nosial.socialbox.enums.AccountLogEntryType;
 import net.nosial.socialbox.enums.SessionStatus;
-import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -377,8 +378,8 @@ public final class AccountState
         return this.timestamp;
     }
 
-    private static SocialboxException invalid(String message)
+    private static VerificationException invalid(String message)
     {
-        return new SocialboxException(StandardError.ACCOUNT_LOG_INVALID, message);
+        return new VerificationException(VerificationException.Reason.LOG_INVALID, message);
     }
 }
