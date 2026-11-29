@@ -1,10 +1,12 @@
 package net.nosial.socialbox.objects.cryptography;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
-import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 import java.security.MessageDigest;
@@ -15,7 +17,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     /**
      * Validates the key on construction.
      *
-     * @throws CryptographyException If the algorithm is unknown or the key has the wrong length.
+     * @throws SocialboxException If the algorithm is unknown or the key has the wrong length.
      */
     public TypedKey
     {
@@ -43,7 +45,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      *
      * @param value The typed key string, e.g. "ed25519:...".
      * @return The parsed key.
-     * @throws CryptographyException If the key is malformed or unsupported.
+     * @throws SocialboxException If the key is malformed or unsupported.
      */
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     public static TypedKey parse(String value)
@@ -74,7 +76,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      *
      * @param name The algorithm name.
      * @return The algorithm.
-     * @throws CryptographyException If no algorithm has the name.
+     * @throws SocialboxException If no algorithm has the name.
      */
     private static Algorithms algorithmOf(String name)
     {
@@ -147,5 +149,24 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     public int hashCode()
     {
         return 31 * this.algorithm.hashCode() + Arrays.hashCode(this.raw);
+    }
+
+    /**
+     * Returns the key's fingerprint for people to compare out of band: the first 128 bits of SHA-256 over the key's
+     * text form, as upper-case hex in groups of four (section 14). Every client shows the same string.
+     *
+     * @return The fingerprint.
+     */
+    public String fingerprint()
+    {
+        String hex = java.util.HexFormat.of().formatHex(net.nosial.socialbox.classes.cryptography.Cryptography.hash(
+                this.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))).substring(0, 32).toUpperCase();
+        StringBuilder grouped = new StringBuilder();
+        for(int i = 0; i < hex.length(); i += 4)
+        {
+            grouped.append(i == 0 ? "" : " ").append(hex, i, i + 4);
+        }
+
+        return grouped.toString();
     }
 }
