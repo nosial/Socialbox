@@ -1,9 +1,11 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -128,7 +130,7 @@ public final class SyncCryptography
      *
      * @param padded The padded plaintext.
      * @return The plaintext.
-     * @throws CryptographyException If the padding is malformed.
+     * @throws SocialboxException If the padding is malformed.
      */
     public static byte[] unpad(byte[] padded)
     {
@@ -208,7 +210,7 @@ public final class SyncCryptography
      * @param generation The record's generation.
      * @param sealed The sealed value.
      * @return The plaintext entry.
-     * @throws CryptographyException If the value does not open or is malformed.
+     * @throws SocialboxException If the value does not open or is malformed.
      */
     public static SyncEntry openRecord(byte[] syncKey, PeerAddress address, byte[] recordId, long revision, long generation, byte[] sealed)
     {
@@ -337,7 +339,7 @@ public final class SyncCryptography
      * @param box The key box, with its chain.
      * @param kexKeyPair The recipient's kex key pair.
      * @return The root secrets, oldest first.
-     * @throws CryptographyException If the box or a link does not open, or a secret does not match the log.
+     * @throws SocialboxException If the box or a link does not open, or a secret does not match the log.
      */
     public static List<byte[]> openKeyBox(AccountState state, KeyBox box, KeyExchangeKeyPair kexKeyPair)
     {
@@ -398,7 +400,7 @@ public final class SyncCryptography
      * @param newest Its root secret.
      * @param chain The links, in any order.
      * @return The root secrets, oldest first.
-     * @throws CryptographyException If a link is missing or does not open, or a secret does not match the log.
+     * @throws SocialboxException If a link is missing or does not open, or a secret does not match the log.
      */
     public static List<byte[]> unwind(AccountState state, long generation, byte[] newest, List<RootLink> chain)
     {
@@ -441,7 +443,7 @@ public final class SyncCryptography
      *
      * @param state The account log.
      * @param secrets The root secrets, oldest first.
-     * @throws CryptographyException If a secret does not match.
+     * @throws SocialboxException If a secret does not match.
      */
     public static void verifySecrets(AccountState state, List<byte[]> secrets)
     {
