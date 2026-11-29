@@ -1,9 +1,10 @@
 package net.nosial.socialbox.objects.sync;
 
+
 /**
  * The plaintext of a sync record, which only the account's sessions see.
  *
- * @param collection The collection, such as {@code sb/core.contacts}.
+ * @param collection The collection, such as {@code core.contacts}.
  * @param name The record's name within the collection; empty for the collection's head record.
  * @param value The value.
  */
