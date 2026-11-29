@@ -1,27 +1,30 @@
 package net.nosial.socialbox.exceptions;
 
-import net.nosial.socialbox.enums.StandardError;
-
-public class CryptographyException extends SocialboxException
+/**
+ * A local failure of cryptography or decoding: a seal that does not open (wrong key, wrong password, altered bytes), a
+ * key or signature of the wrong shape, data that does not decode. It is not a protocol error and never crosses the
+ * wire: a server that meets one on a client's input answers that call with a standard error instead.
+ */
+public class CryptographyException extends RuntimeException
 {
     /**
-     * Creates a new exception.
+     * Creates the exception.
      *
-     * @param message The error message.
+     * @param message What failed.
      */
     public CryptographyException(String message)
     {
-        super(StandardError.CRYPTOGRAPHIC_ERROR, message);
+        super(message);
     }
 
     /**
-     * Creates a new exception with a cause.
+     * Creates the exception with a cause.
      *
-     * @param message The error message.
+     * @param message What failed.
      * @param cause The cause.
      */
     public CryptographyException(String message, Throwable cause)
     {
-        super(StandardError.CRYPTOGRAPHIC_ERROR, message, cause);
+        super(message, cause);
     }
 }
