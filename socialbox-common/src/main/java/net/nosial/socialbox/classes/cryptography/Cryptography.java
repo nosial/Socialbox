@@ -1,9 +1,11 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -26,6 +28,7 @@ public final class Cryptography
 {
     public static final int KEY_LENGTH = 32;
     public static final int NONCE_LENGTH = 12;
+    public static final int SEAL_OVERHEAD = NONCE_LENGTH + 16;
     public static final int HASH_LENGTH = 32;
     public static final int PBKDF2_ITERATIONS = 600_000;
     private static final byte[] ED25519_PKCS8_PREFIX = HexFormat.of().parseHex("302e020100300506032b657004220420");
@@ -66,7 +69,7 @@ public final class Cryptography
      *
      * @param seed The seed.
      * @return The key pair.
-     * @throws CryptographyException If the seed is invalid.
+     * @throws SocialboxException If the seed is invalid.
      */
     public static SigningKeyPair signingKeyPairFromSeed(byte[] seed)
     {
@@ -94,7 +97,7 @@ public final class Cryptography
      * @param seed The 32 byte seed.
      * @param data The data to sign.
      * @return The 64 byte signature.
-     * @throws CryptographyException If signing fails.
+     * @throws SocialboxException If signing fails.
      */
     public static byte[] sign(byte[] seed, byte[] data)
     {
@@ -159,7 +162,7 @@ public final class Cryptography
      *
      * @param privateKey The raw 32 byte private key.
      * @return The key pair.
-     * @throws CryptographyException If the private key is invalid.
+     * @throws SocialboxException If the private key is invalid.
      */
     public static KeyExchangeKeyPair keyExchangeKeyPairFromPrivate(byte[] privateKey)
     {
@@ -187,7 +190,7 @@ public final class Cryptography
      * @param privateKey The raw local private key.
      * @param peerPublicKey The peer's public key.
      * @return The 32 byte shared secret.
-     * @throws CryptographyException If the agreement fails or produces an all-zero secret.
+     * @throws SocialboxException If the agreement fails or produces an all-zero secret.
      */
     public static byte[] keyExchange(byte[] privateKey, TypedKey peerPublicKey)
     {
@@ -364,7 +367,7 @@ public final class Cryptography
      * @param ciphertext The ciphertext with the tag appended.
      * @param aad The additional authenticated data, may be null.
      * @return The plaintext.
-     * @throws CryptographyException If authentication fails.
+     * @throws SocialboxException If authentication fails.
      */
     public static byte[] decrypt(byte[] key, byte[] nonce, byte[] ciphertext, byte[] aad)
     {
@@ -466,7 +469,7 @@ public final class Cryptography
      * providers that read the seed the way the JDK's do; a provider that does not would silently derive different keys,
      * so servers and clients run this once before using any key.
      *
-     * @throws CryptographyException If a primitive does not reproduce its test vector.
+     * @throws SocialboxException If a primitive does not reproduce its test vector.
      */
     public static void selfTest()
     {
@@ -492,7 +495,7 @@ public final class Cryptography
      * @param name The primitive.
      * @param expected The expected value (hex).
      * @param actual The computed value.
-     * @throws CryptographyException If they differ.
+     * @throws SocialboxException If they differ.
      */
     private static void requireVector(String name, String expected, byte[] actual)
     {
