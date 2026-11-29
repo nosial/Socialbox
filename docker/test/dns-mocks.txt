@@ -1,6 +1,6 @@
-# DNS mocks for clients on the host (integration tests, socialbox-gui --dns-mock-file).
+# DNS mocks for clients on the host (integration tests).
 # One "<domain> <TXT record>" per line. The hosts are the ports docker-compose.yml publishes on the host; the servers
-# themselves use the same records with their docker hostnames (see coffee/socialbox.json, teapot/socialbox.json). Only
+# themselves use the same records with their docker hostnames (see coffee/socialbox.yml, teapot/socialbox.yml). Only
 # the hosts differ: algorithms and host keys must match what the servers sign, or clients refuse them.
 
 coffee.com v=sb;host=127.0.0.1:8086;sign=ed25519;kex=x25519;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=ed25519:5iW_ziceXyeBUDxKussnkutle7Zdmm3gZ9tyoVgHtOQ/0
