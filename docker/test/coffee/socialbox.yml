@@ -1,0 +1,52 @@
+# Socialbox server configuration for the coffee test server (coffee.com).
+# Settings are grouped in sections; any setting may also come from the environment as SB_<SECTION>_<NAME>,
+# for example SB_RATE_LIMITS_SCALE. Unset settings take the server's defaults.
+
+instance:
+  domain: "coffee.com"
+  name: "Coffee"
+
+transport:
+  public_host: "coffee-socialbox"
+
+cryptography:
+  host_private_key: "ed25519:QsA3RwZ18t9xL2QfPXoCasax60PAO2oUGvp0nr-WyMw"
+
+database:
+  host: "coffee-mariadb"
+  username: "socialbox"
+  password: "socialbox"
+  name: "socialbox"
+
+dns:
+  mocks:
+    coffee.com: "v=sb;host=coffee-socialbox;sign=ed25519;kex=x25519;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=ed25519:5iW_ziceXyeBUDxKussnkutle7Zdmm3gZ9tyoVgHtOQ/0"
+    teapot.com: "v=sb;host=teapot-socialbox;sign=ed25519;kex=x25519;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=ed25519:hL5nQd3gFMBKG0uBkbU9U8f-OOWrNO_CM74eXYxvJGY/0"
+    mallory.com: "v=sb;host=coffee-socialbox;sign=ed25519;kex=x25519;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=ed25519:I-5X89HkiW6cWQppBhsx_jR9nDWgO719n4FQX4J7EQQ/0"
+
+limits:
+  notification_delay: 2000
+  notification_window: 10000
+  cleanup_min: 2000
+  max_private_members: 10
+  max_page: 100
+
+inbox:
+  delivery_interval: 1000
+
+notifications:
+  interval: 500
+
+maintenance:
+  interval: 3000
+
+rate_limits:
+  exempt_networks:
+    - "127.0.0.0/8"
+    - "::1/128"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+
+security:
+  pow_bits: 12
