@@ -28,9 +28,24 @@ public enum DomainLabel
     CONTENT_SIGNATURE("content-signature"),
 
     /**
-     * A passphrase protected identity or session file.
+     * A proof of work answering a registration challenge (section 5).
      */
-    PROTECTED_FILE("protected-file"),
+    PROOF_OF_WORK("proof-of-work"),
+
+    /**
+     * A file key wrapped under a password or a secret key (section 16).
+     */
+    FILE_KEY("file-key"),
+
+    /**
+     * A sealed section of a Socialbox file (section 16).
+     */
+    FILE_SECTION("file-section"),
+
+    /**
+     * The key an account's archives are encrypted under, derived from its root secret (section 16.3).
+     */
+    ARCHIVE_KEY("archive-key"),
 
     /**
      * The key a server encrypts data with that only it reads back (stored session keys, OTP secrets), derived from
@@ -94,6 +109,17 @@ public enum DomainLabel
     ROOT_SECRET("root-secret"),
 
     /**
+     * The key and context of a root chain link: the previous generation's root secret sealed under the next one.
+     */
+    ROOT_CHAIN("root-chain"),
+
+    /**
+     * The key and context of an epoch chain link of a private space: the previous epoch's member secret sealed under
+     * the next epoch's content key.
+     */
+    EPOCH_CHAIN("epoch-chain"),
+
+    /**
      * The sealed value of a sync record.
      */
     SYNC_RECORD("sync-record"),
@@ -126,11 +152,143 @@ public enum DomainLabel
     /**
      * The key of a session direction for an epoch of 2^32 sequence numbers past the first.
      */
-    SESSION_EPOCH("session-epoch");
+    SESSION_EPOCH("session-epoch"),
 
     /**
-     * The prefix of every label.
+     * A chunk of a file, sealed under the file's key and bound to the file, its index and whether it is the last.
      */
+    FILE_CHUNK("file-chunk"),
+
+    /**
+     * The message key of one delivery, sealed to the recipient's encryption key.
+     */
+    INBOX_KEY("inbox-key"),
+
+    /**
+     * The sealed summary of one delivery.
+     */
+    INBOX_SUMMARY("inbox-summary"),
+
+    /**
+     * The sealed body of one delivery.
+     */
+    INBOX_BODY("inbox-body"),
+
+    /**
+     * The stamp a sender session signs for one delivery to one recipient.
+     */
+    INBOX_STAMP("inbox-stamp"),
+
+    /**
+     * The receipt a recipient's server signs with its host key for an accepted delivery.
+     */
+    INBOX_RECEIPT("inbox-receipt"),
+
+    /**
+     * An entry of a board's log, signed by a member's session.
+     */
+    BOARD_ENTRY("board-entry"),
+
+    /**
+     * A post, comment, edit or deletion on a board, signed by its author's session.
+     */
+    BOARD_ITEM("board-item"),
+
+    /**
+     * A vote on a board item, signed by the voter's session.
+     */
+    BOARD_VOTE("board-vote"),
+
+    /**
+     * The derivation of a private board's name from its first keys.
+     */
+    BOARD_NAME("board-name"),
+
+    /**
+     * A private board's member access key, and the proofs made with it.
+     */
+    BOARD_ACCESS("board-access"),
+
+    /**
+     * A private board's administrator key.
+     */
+    BOARD_ADMIN("board-admin"),
+
+    /**
+     * A private board's owner key, which outlives epochs so the owner can always rekey.
+     */
+    BOARD_OWNER("board-owner"),
+
+    /**
+     * The key private board records are sealed under.
+     */
+    BOARD_CONTENT("board-content"),
+
+    /**
+     * The thread id notifications about one topic of one sender stack under.
+     */
+    NOTIFICATION_THREAD("notification-thread"),
+
+    /**
+     * The fixed identifiers of the standard inbox folders.
+     */
+    INBOX_FOLDER("inbox-folder"),
+
+    /**
+     * A bot's account key, sealed under its server's internal key.
+     */
+    BOT_KEY("bot-key"),
+
+    /**
+     * An entry of a group chat's log, signed by a member's session.
+     */
+    CHAT_ENTRY("chat-entry"),
+
+    /**
+     * A chat message (or an edit, deletion, reaction or read marker), signed by its author's session.
+     */
+    CHAT_MESSAGE("chat-message"),
+
+    /**
+     * The derivation of a private group chat's name from its first keys.
+     */
+    CHAT_NAME("chat-name"),
+
+    /**
+     * A private group chat's member access key, and the proofs made with it.
+     */
+    CHAT_ACCESS("chat-access"),
+
+    /**
+     * A server's attestation that it forwards a request for one of its users (section 10.4).
+     */
+    PEER_ATTESTATION("peer-attestation"),
+
+    /**
+     * A private group chat's administrator key.
+     */
+    CHAT_ADMIN("chat-admin"),
+
+    /**
+     * A private group chat's owner key.
+     */
+    CHAT_OWNER("chat-owner"),
+
+    /**
+     * The key private group chat records are sealed under.
+     */
+    CHAT_CONTENT("chat-content"),
+
+    /**
+     * An event of a direct chat, sealed under the chat's key.
+     */
+    CHAT_EVENT("chat-event"),
+
+    /**
+     * A direct chat key sealed to an account, inside an invitation.
+     */
+    CHAT_KEY("chat-key");
+
     public static final String PREFIX = "SB ";
 
     private final String label;
