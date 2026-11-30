@@ -75,6 +75,18 @@ public final class ReplayWindow
     }
 
     /**
+     * Returns whether a rejected sequence number was received before (a duplicate of a request that ran), as opposed
+     * to one below the window that never ran: older than the window, or below a floor restored after a restart.
+     *
+     * @param seq The sequence number.
+     * @return True if it was received.
+     */
+    public synchronized boolean wasSeen(long seq)
+    {
+        return seq > this.floor && seq <= this.highest && this.highest - seq < this.size && this.seen.get((int) (seq % this.size));
+    }
+
+    /**
      * Returns the highest sequence number received.
      *
      * @return The highest sequence number.
