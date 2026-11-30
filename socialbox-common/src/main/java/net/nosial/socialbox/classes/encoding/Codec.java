@@ -1,5 +1,7 @@
 package net.nosial.socialbox.classes.encoding;
 
+import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.*;
@@ -9,8 +11,6 @@ import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import com.fasterxml.jackson.databind.module.SimpleDeserializers;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import net.nosial.socialbox.enums.Encoding;
-import net.nosial.socialbox.enums.ProtocolLimit;
-import net.nosial.socialbox.exceptions.ProtocolException;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import org.msgpack.jackson.dataformat.MessagePackFactory;
@@ -47,7 +47,7 @@ public final class Codec
      * @param encoding The encoding.
      * @param value The value.
      * @return The encoded bytes.
-     * @throws ProtocolException If the value cannot be encoded.
+     * @throws SocialboxException If the value cannot be encoded.
      */
     public static byte[] encode(Encoding encoding, Object value)
     {
@@ -57,7 +57,7 @@ public final class Codec
         }
         catch(IOException | RuntimeException e)
         {
-            throw new ProtocolException("Failed to encode value", e);
+            throw new IllegalArgumentException("Failed to encode value", e);
         }
     }
 
@@ -69,7 +69,7 @@ public final class Codec
      * @param type The target type.
      * @param <T> The target type.
      * @return The decoded value.
-     * @throws ProtocolException If the data cannot be decoded.
+     * @throws SocialboxException If the data cannot be decoded.
      */
     public static <T> T decode(Encoding encoding, byte[] data, Class<T> type)
     {
@@ -78,13 +78,13 @@ public final class Codec
             validate(encoding, data);
             return getMapper(encoding).readValue(data, type);
         }
-        catch(ProtocolException e)
+        catch(SocialboxException e)
         {
             throw e;
         }
         catch(IOException | RuntimeException e)
         {
-            throw new ProtocolException("Failed to decode " + type.getSimpleName(), e);
+            throw new IllegalArgumentException("Failed to decode " + type.getSimpleName(), e);
         }
     }
 
@@ -96,7 +96,7 @@ public final class Codec
      * @param type The target type.
      * @param <T> The target type.
      * @return The decoded value.
-     * @throws ProtocolException If the data cannot be decoded.
+     * @throws SocialboxException If the data cannot be decoded.
      */
     public static <T> T decode(Encoding encoding, byte[] data, TypeReference<T> type)
     {
@@ -105,13 +105,13 @@ public final class Codec
             validate(encoding, data);
             return getMapper(encoding).readValue(data, type);
         }
-        catch(ProtocolException e)
+        catch(SocialboxException e)
         {
             throw e;
         }
         catch(IOException | RuntimeException e)
         {
-            throw new ProtocolException("Failed to decode value", e);
+            throw new IllegalArgumentException("Failed to decode value", e);
         }
     }
 
@@ -191,7 +191,7 @@ public final class Codec
     {
         if(data == null)
         {
-            throw new ProtocolException("No data to decode");
+            throw new IllegalArgumentException("No data to decode");
         }
 
         if(encoding == Encoding.MSGPACK)
@@ -211,7 +211,7 @@ public final class Codec
     {
         factory.setStreamReadConstraints(StreamReadConstraints.builder()
                 .maxNestingDepth(MsgpackValidator.MAX_DEPTH)
-                .maxStringLength((int) (4 * ProtocolLimit.MAX_FRAME_SIZE.getMaximum()))
+                .maxStringLength((int) (4 * ServerProperty.MAX_FRAME_SIZE.getMaximum()))
                 .maxTokenCount(2L * MsgpackValidator.MAX_ELEMENTS)
                 .build());
         factory.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -237,7 +237,6 @@ public final class Codec
         module.setDeserializers(deserializers);
 
         mapper.registerModule(module);
-        // Objects are records: only their components are properties, never helper methods such as isWellFormed()
         mapper.setVisibility(mapper.getSerializationConfig().getDefaultVisibilityChecker()
                 .withFieldVisibility(JsonAutoDetect.Visibility.ANY)
                 .withGetterVisibility(JsonAutoDetect.Visibility.NONE)
