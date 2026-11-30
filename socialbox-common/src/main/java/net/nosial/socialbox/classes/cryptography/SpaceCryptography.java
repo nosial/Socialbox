@@ -137,8 +137,7 @@ public final class SpaceCryptography
      * @param digest The digest of the call's arguments.
      * @return The proof.
      */
-    public static SpaceProof prove(SigningKeyPair key, boolean admin, SpaceAddressInterface space, long epoch, UUID session, String method,
-                                   byte[] digest)
+    public static SpaceProof prove(SigningKeyPair key, boolean admin, SpaceAddressInterface space, long epoch, UUID session, String method, byte[] digest)
     {
         long time = System.currentTimeMillis();
         return new SpaceProof(epoch, admin, time, key.sign(proofInput(space, epoch, session, method, digest, time)), false);
@@ -195,6 +194,17 @@ public final class SpaceCryptography
     public static byte[] digestPolicy(long cleanup)
     {
         return digest(new LpWriter().integer(cleanup));
+    }
+
+    /**
+     * Returns the digest of a {@code spacesDelete} call.
+     *
+     * @param space The space deleted.
+     * @return The digest.
+     */
+    public static byte[] digestDelete(String space)
+    {
+        return digest(new LpWriter().str(space));
     }
 
     /**
