@@ -41,6 +41,28 @@ public interface NamedEnumInterface
     }
 
     /**
+     * Returns whether a value is the upper case Java name of one of an enum's constants, as enum-valued profile fields
+     * store them.
+     *
+     * @param type The enum type.
+     * @param value The value.
+     * @param <E> The enum type.
+     * @return True if a constant has that name.
+     */
+    static <E extends Enum<E>> boolean isName(Class<E> type, String value)
+    {
+        for(E constant : type.getEnumConstants())
+        {
+            if(constant.name().equals(value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Returns the constant of an enum marked with {@link JsonEnumDefaultValue}, which stands in for unknown values.
      *
      * @param type The enum type.
@@ -63,8 +85,9 @@ public interface NamedEnumInterface
             @Override
             protected Map<String, Object> computeValue(Class<?> type)
             {
-                return Arrays.stream(type.getEnumConstants()).collect(Collectors.toUnmodifiableMap(constant -> ((NamedEnumInterface) constant).getName(),
-                        Function.identity()));
+                return Arrays.stream(type.getEnumConstants()).collect(Collectors.toUnmodifiableMap(
+                        constant -> ((NamedEnumInterface) constant).getName(), Function.identity())
+                );
             }
         };
 
