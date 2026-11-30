@@ -61,6 +61,27 @@ public final class Protocol
      */
     public static final String HOST_USERNAME = "host";
 
+    /**
+     * Returns whether a peer speaking another protocol version interoperates with this one; versions are
+     * {@code major.minor}, and every minor of the same major interoperates both ways.
+     *
+     * @param version The other version.
+     * @return True if the majors match.
+     */
+    public static boolean isCompatible(String version)
+    {
+        if(version == null)
+        {
+            return false;
+        }
+
+        int dot = version.indexOf('.');
+        String major = dot < 0 ? version : version.substring(0, dot);
+        return VERSION.substring(0, VERSION.indexOf('.')).equals(major)
+                && (dot < 0 || version.substring(dot + 1).chars().allMatch(Character::isDigit))
+                && !major.isEmpty() && major.chars().allMatch(Character::isDigit);
+    }
+
     private Protocol()
     {
     }
