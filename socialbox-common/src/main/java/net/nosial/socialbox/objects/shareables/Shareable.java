@@ -1,0 +1,144 @@
+package net.nosial.socialbox.objects.shareables;
+
+import net.nosial.socialbox.enums.ShareableType;
+import net.nosial.socialbox.objects.files.FileReference;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Something shared inside signed content: mail, chat messages and board posts carry a list of them (section 2.6).
+ * Shareables are inert: they describe, and never act. A client renders them from what they declare after checking it,
+ * fetches files only from the hosts the carrying function set allows and only when shown, and does anything else (join
+ * a space, add a contact) only when the user chooses to, with the user's own keys, at the thing's own origin.
+ *
+ * @param type The type; exactly the field of that type is present.
+ * @param file For {@code file}: the file.
+ * @param media For {@code file}: how to render it as media, null for a plain file.
+ * @param contact For {@code contact}: the account.
+ * @param space For {@code space}: the board or chat.
+ */
+public record Shareable(ShareableType type, FileReference file, MediaInfo media, ContactCard contact, SpaceLink space)
+{
+    /**
+     * Shares a plain file.
+     *
+     * @param file The file.
+     * @return The shareable.
+     */
+    public static Shareable file(FileReference file)
+    {
+        return new Shareable(ShareableType.FILE, file, null, null, null);
+    }
+
+    /**
+     * Shares a file as media.
+     *
+     * @param file The file.
+     * @param media How to render it.
+     * @return The shareable.
+     */
+    public static Shareable media(FileReference file, MediaInfo media)
+    {
+        return new Shareable(ShareableType.FILE, file, media, null, null);
+    }
+
+    /**
+     * Shares an account as a contact.
+     *
+     * @param contact The card.
+     * @return The shareable.
+     */
+    public static Shareable contact(ContactCard contact)
+    {
+        return new Shareable(ShareableType.CONTACT, null, null, contact, null);
+    }
+
+    /**
+     * Shares a board or group chat.
+     *
+     * @param space The link.
+     * @return The shareable.
+     */
+    public static Shareable space(SpaceLink space)
+    {
+        return new Shareable(ShareableType.SPACE, null, null, null, space);
+    }
+
+    /**
+     * Shares plain files.
+     *
+     * @param files The files, may be null.
+     * @return The shareables.
+     */
+    public static List<Shareable> files(List<FileReference> files)
+    {
+        return files == null ? List.of() : files.stream().map(Shareable::file).toList();
+    }
+
+    /**
+     * Returns every file a shareable references (the file and its preview), which the carrying function set checks
+     * against the hosts it allows.
+     *
+     * @return The references.
+     */
+    public List<FileReference> references()
+    {
+        List<FileReference> references = new ArrayList<>(2);
+        if(this.file != null)
+        {
+            references.add(this.file);
+        }
+
+        if(this.media != null && this.media.preview() != null)
+        {
+            references.add(this.media.preview());
+        }
+
+        return references;
+    }
+
+    /**
+     * Returns every file of a list of shareables, previews included.
+     *
+     * @param items The shareables.
+     * @return The references.
+     */
+    public static List<FileReference> references(List<Shareable> items)
+    {
+        return items == null ? List.of() : items.stream().flatMap(item -> item.references().stream()).toList();
+    }
+
+    /**
+     * Returns the files of a list of shareables, without previews.
+     *
+     * @param items The shareables.
+     * @return The files.
+     */
+    public static List<FileReference> filesOf(List<Shareable> items)
+    {
+        return items == null ? List.of() : items.stream().filter(item -> item.type == ShareableType.FILE && item.file != null)
+                .map(Shareable::file).toList();
+    }
+
+    /**
+     * Returns whether the shareable has the shape of its type. Unknown types are well formed (shown as unsupported).
+     *
+     * @return True if well formed.
+     */
+    public boolean isWellFormed()
+    {
+        if(this.type == null)
+        {
+            return false;
+        }
+
+        return switch(this.type)
+        {
+            case FILE -> this.file != null && this.contact == null && this.space == null && (this.media == null || this.media.isWellFormed());
+            case CONTACT -> this.contact != null && this.file == null && this.media == null && this.space == null && this.contact.isWellFormed();
+            case SPACE -> this.space != null && this.file == null && this.media == null && this.contact == null && this.space.isWellFormed();
+            case UNKNOWN -> true;
+        };
+    }
+}
