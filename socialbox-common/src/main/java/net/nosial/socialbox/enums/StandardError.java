@@ -11,18 +11,10 @@ public enum StandardError implements CodedEnumInterface
     @JsonEnumDefaultValue
     UNKNOWN(-1),
 
-
-    // -100 Error code range: Server/Request related
-
     /**
      * An unexpected error occurred on the server.
      */
     INTERNAL_SERVER_ERROR(-100),
-
-    /**
-     * The server is temporarily unavailable.
-     */
-    SERVER_UNAVAILABLE(-101),
 
     /**
      * The request was malformed.
@@ -74,86 +66,51 @@ public enum StandardError implements CodedEnumInterface
      */
     LIMIT_EXCEEDED(-111),
 
+    /**
+     * A quota of the account or space is used up (storage, items, owned spaces); {@code data} may carry
+     * {@code limit} and {@code value}.
+     */
+    QUOTA_EXCEEDED(-112),
 
-    // -1000 Range, RPC Communication Related
+    /**
+     * The name (username, board or chat name) is already taken.
+     */
+    NAME_TAKEN(-113),
+
+    /**
+     * The function set or the space does not have this feature enabled.
+     */
+    FEATURE_DISABLED(-114),
+
+    /**
+     * An access proof (space capability, membership proof) is missing, stale or does not verify.
+     */
+    ACCESS_INVALID(-115),
+
+    /**
+     * A board's or chat's governance log entry is invalid or does not replay.
+     */
+    SPACE_LOG_INVALID(-116),
 
     /**
      * The requested method does not exist.
      */
-    RPC_METHOD_NOT_FOUND(-1000),
+    RPC_METHOD_NOT_FOUND(-120),
 
     /**
      * The parameters of the request are missing or invalid.
      */
-    RPC_INVALID_ARGUMENTS(-1001),
-
-    /**
-     * The RPC request could not be parsed.
-     */
-    RPC_BAD_REQUEST(-1002),
+    RPC_INVALID_ARGUMENTS(-121),
 
     /**
      * The method exists but is not available on the transport the request arrived on.
      */
-    METHOD_NOT_SUPPORTED_ON_TRANSPORT(-1003),
-
-    /**
-     * The server does not offer the transport the client connected with; the client should use another one. Servers
-     * answer in the protocol of the disabled transport, so every client recognizes this error.
-     */
-    TRANSPORT_DISABLED(-1004),
-
-
-
-    // -2000 Range, Protocol related errors
-
-    /**
-     * The protocol version is not supported.
-     */
-    UNSUPPORTED_VERSION(-2000),
-
-    /**
-     * An algorithm is not supported or does not match what the server requires.
-     */
-    UNSUPPORTED_ALGORITHM(-2001),
-
-    /**
-     * The handshake failed.
-     */
-    HANDSHAKE_FAILED(-2002),
-
-    /**
-     * The envelope was already received or is outside the replay window.
-     */
-    REPLAY_DETECTED(-2003),
-
-    /**
-     * The session does not exist.
-     */
-    SESSION_NOT_FOUND(-2004),
-
-    /**
-     * The session has expired or was closed.
-     */
-    SESSION_EXPIRED(-2005),
-
-    /**
-     * The hello was addressed to a different domain.
-     */
-    WRONG_DOMAIN(-2006),
-
-    /**
-     * The information a server presents does not match its DNS record.
-     */
-    DNS_MISMATCH(-2007),
+    METHOD_NOT_SUPPORTED_ON_TRANSPORT(-122),
 
     /**
      * A signature did not verify.
      */
-    INVALID_SIGNATURE(-2008),
-
-
-    // -3000 Range, authentication/registration related errors
+    INVALID_SIGNATURE(-117),
 
     /**
      * The method is not allowed for this session.
@@ -185,9 +142,6 @@ public enum StandardError implements CodedEnumInterface
      */
     UNSUPPORTED_CHALLENGE(-3006),
 
-
-    // -4000 Range, identity related errors
-
     /**
      * An account log entry is malformed, not signed by the account key or does not follow the log.
      */
@@ -209,14 +163,6 @@ public enum StandardError implements CodedEnumInterface
     SESSION_LIMIT_REACHED(-4003),
 
     /**
-     * An account log does not extend a head pinned before: the server rewrote the account's history.
-     */
-    ACCOUNT_LOG_FORKED(-4004),
-
-
-    // -5000 Range, Peer related errors
-
-    /**
      * The peer does not exist.
      */
     PEER_NOT_FOUND(-5000),
@@ -225,11 +171,6 @@ public enum StandardError implements CodedEnumInterface
      * The address is malformed.
      */
     INVALID_ADDRESS(-5001),
-
-    /**
-     * The username is already taken.
-     */
-    USERNAME_TAKEN(-5002),
 
     /**
      * The username is reserved.
@@ -241,18 +182,173 @@ public enum StandardError implements CodedEnumInterface
      */
     NOT_REGISTERED(-5004),
 
-
-    // -6000 Range, sync store errors
-
     /**
      * A sync write expected a revision that is not the stored one; {@code data.current} lists the current revisions.
      */
     SYNC_CONFLICT(-6000),
 
     /**
-     * The account's sync store is full.
+     * A notification response names a notification this server did not send to the caller, or an action it does not
+     * have.
      */
-    SYNC_QUOTA_EXCEEDED(-6001);
+    NOTIFICATION_INVALID(-7000),
+
+    /**
+     * The file's upload is not complete.
+     */
+    FILE_NOT_COMPLETE(-10001),
+
+    /**
+     * The file is complete and can no longer change.
+     */
+    FILE_IMMUTABLE(-10002),
+
+    /**
+     * The transfer ticket is unknown, expired or no longer allowed.
+     */
+    TRANSFER_INVALID(-10003),
+
+    /**
+     * A chunk does not have the size its position in the file requires.
+     */
+    CHUNK_INVALID(-10004),
+
+    /**
+     * The recipient does not exist or cannot receive mail.
+     */
+    RECIPIENT_NOT_FOUND(-20001),
+
+    /**
+     * The recipient's server refused the delivery for good.
+     */
+    RECIPIENT_REJECTED(-20002),
+
+    /**
+     * The delivery could not be completed within the delivery lifetime.
+     */
+    DELIVERY_EXPIRED(-20003),
+
+    /**
+     * The chat's slow mode allows no message from this account yet.
+     */
+    CHAT_SLOW_MODE(-40007),
+
+    /**
+     * The direct chat relay no longer holds what the cursor asks for: catch up from another device.
+     */
+    CHAT_RELAY_RESET(-40008),
+
+    /**
+     * The recipient's server holds no direct chat between these accounts yet (the recipient has not registered it).
+     */
+    CHAT_NOT_READY(-40009),
+
+    /**
+     * The proxy refuses the target, not a Socialbox server it may reach (its own domain, a private address, or one
+     * it cannot resolve).
+     */
+    PROXY_REFUSED(-50000),
+
+    /**
+     * The proxy ticket is unknown, expired or no longer the session's.
+     */
+    PROXY_TICKET_INVALID(-50001),
+
+    /**
+     * The account owns as many bots as the server allows.
+     */
+    BOT_LIMIT_REACHED(-60001),
+
+    /**
+     * The server does not make bots.
+     */
+    BOTS_DISABLED(-60002),
+
+    /**
+     * The bot lacks the feature the call needs, or this server does not serve other servers' bots.
+     */
+    BOT_REFUSED(-60003),
+
+    // Transport errors (-1000 to -1999): the request as a whole failed; sent outside the sealed response (an HTTP
+    // status with the Socialbox-Error header, or an error frame). Only these codes map to HTTP statuses.
+
+    /**
+     * The server is temporarily unavailable.
+     */
+    SERVER_UNAVAILABLE(-1000),
+
+    /**
+     * The RPC request could not be parsed.
+     */
+    RPC_BAD_REQUEST(-1001),
+
+    /**
+     * The server does not offer the transport the client connected with; the client should use another one. Servers
+     * answer in the protocol of the disabled transport, so every client recognizes this error.
+     */
+    TRANSPORT_DISABLED(-1002),
+
+    /**
+     * The protocol version is not supported.
+     */
+    UNSUPPORTED_VERSION(-1003),
+
+    /**
+     * An algorithm is not supported or does not match what the server requires.
+     */
+    UNSUPPORTED_ALGORITHM(-1004),
+
+    /**
+     * The handshake failed.
+     */
+    HANDSHAKE_FAILED(-1005),
+
+    /**
+     * The envelope was already received or is outside the replay window.
+     */
+    REPLAY_DETECTED(-1006),
+
+    /**
+     * The session does not exist.
+     */
+    SESSION_NOT_FOUND(-1007),
+
+    /**
+     * The session has expired or was closed.
+     */
+    SESSION_EXPIRED(-1008),
+
+    /**
+     * The hello was addressed to a different domain.
+     */
+    WRONG_DOMAIN(-1009),
+
+    /**
+     * The request (or one frame) is larger than the server takes.
+     */
+    REQUEST_TOO_LARGE(-1010),
+
+    /**
+     * The connection or network sends more than the server takes (handshakes, connections, requests in flight);
+     * {@code Retry-After} / {@code data.retry_after} says when to try again.
+     */
+    TOO_MANY_REQUESTS(-1011),
+
+    /**
+     * The request's time is too far from the server's clock.
+     */
+    CLOCK_SKEW(-1012),
+
+    /**
+     * The server refused to establish the session; {@code data.reason} names the standard error that explains why
+     * (for example {@code NAME_TAKEN} or {@code REGISTRATION_DISABLED}).
+     */
+    HANDSHAKE_REFUSED(-1013),
+
+    /**
+     * The server failed unexpectedly before it could answer any call.
+     */
+    SERVER_ERROR(-1014);
 
     private final int code;
     StandardError(int code)
@@ -272,30 +368,94 @@ public enum StandardError implements CodedEnumInterface
     }
 
     /**
-     * Returns the HTTP status the HTTP transport answers with when this error ends a request before or outside the
-     * sealed response, along with the {@code Socialbox-Error} header carrying the code itself.
+     * Returns whether this is a transport error (-1000 to -1999): the request as a whole failed, before or outside the
+     * sealed response. Transport errors arrive as {@code TransportException} and are the only codes with an HTTP
+     * status; every other code answers one call and arrives as {@code RpcException}, while the other calls of the batch
+     * still succeed.
+     *
+     * @return True for transport errors.
+     */
+    public boolean isTransport()
+    {
+        return this.code <= -1000 && this.code >= -1999;
+    }
+
+    /**
+     * Whether and how a failed request may be sent again. Every client, bot and server worker decides retries from
+     * this one table (section 9.2), so a transient failure is never treated as final and a final one is never
+     * retried forever.
+     */
+    public enum Retry
+    {
+        /**
+         * Final: sending the same request again fails the same way.
+         */
+        NEVER,
+
+        /**
+         * Retry the same request after {@code retry_after} seconds (the server is busy or the caller is over a
+         * budget).
+         */
+        AFTER,
+
+        /**
+         * Transient: retry the same request with backoff; when the session is gone, establish a new one first.
+         */
+        SAFE
+    }
+
+    /**
+     * Returns whether and how a request that failed with this error may be sent again. Retries must send the same
+     * request (the same identifiers), so a request that did run is recognized and not applied twice.
+     *
+     * @return The retry class.
+     */
+    public Retry retry()
+    {
+        return switch(this)
+        {
+            case RATE_LIMITED,
+                 TOO_MANY_REQUESTS,
+                 SERVER_UNAVAILABLE,
+                 CHAT_SLOW_MODE -> Retry.AFTER;
+            case INTERNAL_SERVER_ERROR,
+                 SERVER_ERROR,
+                 RESOLUTION_FAILED,
+                 SESSION_NOT_FOUND,
+                 SESSION_EXPIRED,
+                 REPLAY_DETECTED,
+                 CHAT_NOT_READY -> Retry.SAFE;
+            default -> Retry.NEVER;
+        };
+    }
+
+    /**
+     * Returns the HTTP status of a transport error, sent with the {@code Socialbox-Error} header carrying the code. RPC
+     * errors have none: they always travel inside a {@code 200} answer.
      *
      * @return The HTTP status.
+     * @throws IllegalStateException For an RPC error.
      */
     public int getHttpStatus()
     {
         return switch(this)
         {
-            case BAD_REQUEST, RPC_INVALID_ARGUMENTS, RPC_BAD_REQUEST, UNSUPPORTED_VERSION, UNSUPPORTED_ALGORITHM, HANDSHAKE_FAILED,
-                 WRONG_DOMAIN, CRYPTOGRAPHIC_ERROR, INVALID_SIGNATURE, ACCOUNT_LOG_INVALID, INVALID_ADDRESS, INCORRECT_ANSWER,
-                 UNSUPPORTED_CHALLENGE -> 400;
-            case UNAUTHORIZED, SESSION_NOT_FOUND, SESSION_EXPIRED, AUTHENTICATION_REQUIRED -> 401;
-            case FORBIDDEN, METHOD_NOT_ALLOWED, REGISTRATION_DISABLED, SESSION_NOT_ACTIVE, STANDING_INVALID, USERNAME_RESERVED,
-                 NOT_REGISTERED -> 403;
-            case NOT_FOUND, RPC_METHOD_NOT_FOUND, PEER_NOT_FOUND, TRANSPORT_DISABLED -> 404;
-            case METHOD_NOT_SUPPORTED_ON_TRANSPORT -> 405;
-            case CONFLICT, REPLAY_DETECTED, ALREADY_AUTHENTICATED, USERNAME_TAKEN, SESSION_LIMIT_REACHED, SYNC_CONFLICT -> 409;
-            case EXPIRED -> 410;
-            case LIMIT_EXCEEDED, SYNC_QUOTA_EXCEEDED -> 422;
-            case RATE_LIMITED -> 429;
-            case RESOLUTION_FAILED, DNS_MISMATCH, ACCOUNT_LOG_FORKED -> 502;
+            case RPC_BAD_REQUEST,
+                 UNSUPPORTED_VERSION,
+                 UNSUPPORTED_ALGORITHM,
+                 HANDSHAKE_FAILED,
+                 REPLAY_DETECTED,
+                 WRONG_DOMAIN,
+                 CLOCK_SKEW -> 400;
+            case SESSION_NOT_FOUND,
+                 SESSION_EXPIRED -> 401;
+            case HANDSHAKE_REFUSED -> 403;
+            case TRANSPORT_DISABLED -> 404;
+            case REQUEST_TOO_LARGE -> 413;
+            case TOO_MANY_REQUESTS -> 429;
+            case SERVER_ERROR -> 500;
             case SERVER_UNAVAILABLE -> 503;
-            case UNKNOWN, INTERNAL_SERVER_ERROR -> 500;
+            default -> throw new IllegalStateException(this + " is an RPC error and has no HTTP status");
         };
     }
 }
