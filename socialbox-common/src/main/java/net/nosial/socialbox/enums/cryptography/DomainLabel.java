@@ -28,17 +28,17 @@ public enum DomainLabel
     CONTENT_SIGNATURE("content-signature"),
 
     /**
-     * A proof of work answering a registration challenge (section 5).
+     * A proof of work answering a registration challenge
      */
     PROOF_OF_WORK("proof-of-work"),
 
     /**
-     * A file key wrapped under a password or a secret key (section 16).
+     * A file key wrapped under a password or a secret key
      */
     FILE_KEY("file-key"),
 
     /**
-     * A sealed section of a Socialbox file (section 16).
+     * A sealed section of a Socialbox file
      */
     FILE_SECTION("file-section"),
 
@@ -260,7 +260,7 @@ public enum DomainLabel
     CHAT_ACCESS("chat-access"),
 
     /**
-     * A server's attestation that it forwards a request for one of its users (section 10.4).
+     * A server's attestation that it forwards a request for one of its users
      */
     PEER_ATTESTATION("peer-attestation"),
 
@@ -287,12 +287,47 @@ public enum DomainLabel
     /**
      * A direct chat key sealed to an account, inside an invitation.
      */
-    CHAT_KEY("chat-key");
+    CHAT_KEY("chat-key"),
+
+    /**
+     * A typing signal of a private or direct chat, sealed under the chat's key
+     */
+    CHAT_SIGNAL("chat-signal"),
+
+    /**
+     * A typing signal of a private or direct chat, signed by a session of who types before it is sealed
+     */
+    CHAT_TYPING("chat-typing"),
+
+    /**
+     * A public chat's roster event (someone joined or left), signed by its origin's host key
+     */
+    CHAT_ROSTER("chat-roster"),
+
+    /**
+     * An entry of an account's block list or grant revocation list, signed by one of its sessions
+     */
+    RELATIONSHIP_ENTRY("relationship-entry"),
+
+    /**
+     * A trust grant an account hands to a peer, signed by one of its sessions
+     */
+    TRUST_GRANT("trust-grant"),
+
+    /**
+     * The per-account key a server derives to blind the addresses an account blocks
+     */
+    BLOCK_SALT("block-salt");
 
     public static final String PREFIX = "SB ";
 
     private final String label;
 
+    /**
+     * Creates a domain label from the specified name by applying the standard label prefix.
+     *
+     * @param name The domain-specific name to include in the label.
+     */
     DomainLabel(String name)
     {
         this.label = PREFIX + name;
