@@ -1,8 +1,8 @@
 package net.nosial.socialbox.objects.protocol;
 
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.enums.EnvelopeType;
-import net.nosial.socialbox.exceptions.ProtocolException;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
 
 import java.nio.ByteBuffer;
@@ -10,15 +10,7 @@ import java.util.UUID;
 
 public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid, long seq, long ref, long timestamp)
 {
-    /**
-     * The encoded size of a header in bytes.
-     */
     public static final int SIZE = 43;
-
-    /**
-     * The highest sequence number a session may use. Keys rotate every 2^32 sequence numbers (see
-     * {@link SessionKeys#epochKey}), so this only keeps sequence numbers non-negative.
-     */
     public static final long MAX_SEQ = Long.MAX_VALUE;
 
     /**
@@ -39,7 +31,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      * Encodes the header.
      *
      * @return The 43 header bytes.
-     * @throws ProtocolException If the version is not a valid "major.minor" version.
+     * @throws SocialboxException If the version is not a valid "major.minor" version.
      */
     public byte[] encode()
     {
@@ -61,13 +53,13 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      *
      * @param envelope The envelope bytes.
      * @return The header.
-     * @throws ProtocolException If the header is malformed.
+     * @throws SocialboxException If the header is malformed.
      */
     public static EnvelopeHeader decode(byte[] envelope)
     {
         if(envelope == null || envelope.length < SIZE)
         {
-            throw new ProtocolException("Envelope is too short");
+            throw new IllegalArgumentException("Envelope is too short");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(envelope, 0, SIZE);
@@ -75,7 +67,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
         EnvelopeType type = CodedEnumInterface.fromCode(EnvelopeType.class, buffer.get() & 0xFF);
         if(type == null)
         {
-            throw new ProtocolException("Unknown envelope type");
+            throw new IllegalArgumentException("Unknown envelope type");
         }
 
         UUID sessionUuid = new UUID(buffer.getLong(), buffer.getLong());
@@ -87,13 +79,13 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      *
      * @param version The version, e.g. "1.0".
      * @return The major and minor version.
-     * @throws ProtocolException If the version is malformed or a part does not fit in a byte.
+     * @throws SocialboxException If the version is malformed or a part does not fit in a byte.
      */
     private static int[] parseVersion(String version)
     {
         if(version == null || !version.matches("\\d{1,3}\\.\\d{1,3}"))
         {
-            throw new ProtocolException(String.format("Invalid protocol version '%s'", version));
+            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
         }
 
         int separator = version.indexOf('.');
@@ -101,7 +93,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
         int minor = Integer.parseInt(version.substring(separator + 1));
         if(major > 255 || minor > 255)
         {
-            throw new ProtocolException(String.format("Invalid protocol version '%s'", version));
+            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
         }
 
         return new int[]{major, minor};
