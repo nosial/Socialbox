@@ -48,7 +48,7 @@ public record PeerAddress(String username, String domain) implements AddressInte
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     public static PeerAddress parse(String address)
     {
-        if(address == null || address.length() > 287)
+        if(address == null || address.length() > Validate.MAX_PEER_ADDRESS_LENGTH)
         {
             throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid address");
         }
@@ -122,7 +122,18 @@ public record PeerAddress(String username, String domain) implements AddressInte
      */
     public boolean isBot()
     {
-        return this.username.endsWith("bot");
+        return isBotUsername(this.username);
+    }
+
+    /**
+     * Returns whether a username is a bot's: it ends in {@code bot} (core section 2.1).
+     *
+     * @param username The (folded) username.
+     * @return True for bot usernames.
+     */
+    public static boolean isBotUsername(String username)
+    {
+        return username != null && username.endsWith("bot");
     }
 
     /**
