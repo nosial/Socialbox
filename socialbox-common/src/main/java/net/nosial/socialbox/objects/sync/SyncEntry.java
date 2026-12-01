@@ -1,6 +1,5 @@
 package net.nosial.socialbox.objects.sync;
 
-
 /**
  * The plaintext of a sync record, which only the account's sessions see.
  *

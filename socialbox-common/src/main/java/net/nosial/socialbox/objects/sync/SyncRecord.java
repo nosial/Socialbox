@@ -11,7 +11,7 @@ package net.nosial.socialbox.objects.sync;
  * @param value The sealed, padded value, null for a deleted record (tombstone).
  * @param modseq The record's position in the account's change sequence.
  */
-public record SyncRecord(byte[] recordId, long revision, int generation, byte[] value, long modseq)
+public record SyncRecord(byte[] recordId, long revision, long generation, byte[] value, long modseq)
 {
     /**
      * Returns whether the record was deleted.
