@@ -43,7 +43,7 @@ public record Standing(PeerAddress address, TypedKey sessionKey, StandingStatus 
     public static Standing create(PeerAddress address, TypedKey sessionKey, StandingStatus status, AccountLogHead head, long lifetime, SigningKeyPair hostKeyPair)
     {
         long issued = System.currentTimeMillis();
-        long expires = issued + Math.min(lifetime, ProtocolLimit.MAX_STANDING_LIFETIME.getMaximum());
+        long expires = issued + Math.min(lifetime, ProtocolConstant.MAX_STANDING_LIFETIME.getMaximum());
         Standing unsigned = new Standing(address, sessionKey, status, head.seq(), head.hash(), issued, expires, hostKeyPair.publicKey(), new byte[0]);
         return new Standing(address, sessionKey, status, head.seq(), head.hash(), issued, expires, hostKeyPair.publicKey(), hostKeyPair.sign(unsigned.tbs()));
     }
@@ -72,7 +72,7 @@ public record Standing(PeerAddress address, TypedKey sessionKey, StandingStatus 
     @Override
     public boolean isWellFormed()
     {
-        return this.address != null && this.status != null && this.logHash != null && this.expires - this.issued <= ProtocolLimit.MAX_STANDING_LIFETIME.getMaximum();
+        return this.address != null && this.status != null && this.logHash != null && this.expires - this.issued <= ProtocolConstant.MAX_STANDING_LIFETIME.getMaximum();
     }
 
     /**
