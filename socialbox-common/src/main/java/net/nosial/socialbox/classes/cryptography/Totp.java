@@ -11,26 +11,10 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class Totp
 {
-    /**
-     * The number of digits of a code.
-     */
     public static final int DIGITS = 6;
-
-    /**
-     * The time step in seconds.
-     */
     public static final int PERIOD = 30;
-
-    /**
-     * The length of generated secrets in bytes.
-     */
     public static final int SECRET_LENGTH = 20;
-
     private static final char[] BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
-
-    private Totp()
-    {
-    }
 
     /**
      * Generates a new random secret.
@@ -163,7 +147,7 @@ public final class Totp
      */
     public static byte[] base32Decode(String data)
     {
-        String normalized = data.replace("=", "").replace(" ", "").toUpperCase();
+        String normalized = data.replace("=", "").replace(" ", "").toUpperCase(java.util.Locale.ROOT);
         ByteBuffer output = ByteBuffer.allocate(normalized.length() * 5 / 8);
         int buffer = 0;
         int bits = 0;
