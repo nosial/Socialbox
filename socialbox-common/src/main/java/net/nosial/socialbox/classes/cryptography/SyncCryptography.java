@@ -28,13 +28,9 @@ public final class SyncCryptography
 {
     public static final int ROOT_SECRET_LENGTH = 32;
     public static final int MIN_BUCKET = 256;
-    public static final int SEAL_OVERHEAD = Cryptography.NONCE_LENGTH + 16;
     public static final int RECORD_ID_LENGTH = 32;
     private static final BigInteger DIGEST_MODULUS = BigInteger.ONE.shiftLeft(256);
-
-    private SyncCryptography()
-    {
-    }
+    public static final int KEY_BOX_LENGTH = 12 + 4 + ROOT_SECRET_LENGTH + Cryptography.TAG_LENGTH;
 
     /**
      * Derives the account kex key pair from the account key. Key boxes for the identity file are sealed to it, so the
@@ -179,7 +175,7 @@ public final class SyncCryptography
      */
     public static boolean isWellFormedSealedValue(int sealedLength, int maxSealedLength)
     {
-        int padded = sealedLength - SEAL_OVERHEAD;
+        int padded = sealedLength - Cryptography.SEAL_OVERHEAD;
         return sealedLength <= maxSealedLength && padded >= MIN_BUCKET && Integer.bitCount(padded) == 1;
     }
 
@@ -196,8 +192,10 @@ public final class SyncCryptography
      */
     public static byte[] sealRecord(byte[] syncKey, PeerAddress address, byte[] recordId, long revision, long generation, SyncEntry entry)
     {
-        byte[] plaintext = new LpWriter().str(entry.collection()).str(entry.name()).lp(entry.value()).toByteArray();
-        return Cryptography.seal(syncKey, pad(plaintext), recordAad(address, recordId, revision, generation));
+        return Cryptography.seal(syncKey, pad(new LpWriter().str(
+                entry.collection()).str(entry.name()).lp(entry.value()).toByteArray()),
+                recordAad(address, recordId, revision, generation)
+        );
     }
 
     /**
@@ -291,12 +289,6 @@ public final class SyncCryptography
         System.arraycopy(raw, raw.length - length, digest, 32 - length, length);
         return digest;
     }
-
-    /**
-     * The exact length of the sealed bytes of every key box: {@code int(g) || lp(root secret)} and the tag. Boxes carry
-     * only the newest root secret, so their size does not grow with the generations.
-     */
-    public static final int KEY_BOX_LENGTH = 12 + 4 + ROOT_SECRET_LENGTH + 16;
 
     /**
      * Returns the exact length of the sealed bytes of a key box; servers refuse boxes of any other length.
@@ -472,13 +464,58 @@ public final class SyncCryptography
     }
 
     /**
-     * Encodes a string as UTF-8.
+     * A new generation ready to append: the entries (those that precede it, then the {@code generation} entry), the
+     * new root secret's key boxes (one per member session and one for the account kex key), and the link that seals
+     * the previous root secret under the new one.
      *
-     * @param value The string.
-     * @return The bytes.
+     * @param entries The entries to append.
+     * @param boxes The key boxes.
+     * @param link The root link, null for the first generation.
+     * @param secret The new root secret.
      */
-    public static byte[] utf8(String value)
+    public record GenerationDraft(List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link, byte[] secret)
     {
-        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Builds the next generation of an account after some entries: its members are the active sessions once those
+     * entries apply, minus the excluded ones, and there must be at least one. Every writer of generations (clients and
+     * a bot's server) builds them here.
+     *
+     * @param address The account.
+     * @param state The account's state before the entries.
+     * @param preceding The entries that precede the generation (session changes, a key rotation), may be empty.
+     * @param exclude The sessions left out.
+     * @param previousSecret The current root secret, chained under the new one; null for the first generation.
+     * @param accountKey The account key that signs the generation.
+     * @return The generation to append.
+     * @throws IllegalArgumentException If no session would be a member.
+     */
+    public static GenerationDraft draftGeneration(PeerAddress address, AccountState state, List<AccountLogEntry> preceding, java.util.Set<TypedKey> exclude,
+                                                  byte[] previousSecret, SigningKeyPair accountKey)
+    {
+        AccountState next = state.apply(preceding);
+        List<TypedKey> members = next.getActiveSessions().stream().map(net.nosial.socialbox.objects.accounts.AccountSession::signingKey)
+                .filter(key -> !exclude.contains(key)).toList();
+        if(members.isEmpty())
+        {
+            throw new IllegalArgumentException("A generation must include at least one session");
+        }
+
+        byte[] secret = generateRootSecret();
+        long number = next.getGenerations().size() + 1;
+        List<AccountLogEntry> entries = new ArrayList<>(preceding);
+        entries.add(AccountLogEntry.create(next, address, net.nosial.socialbox.enums.accounts.AccountLogEntryType.GENERATION,
+                encryptionKeyPair(address, number, secret).publicKey(), null, members, accountKey));
+
+        List<KeyBox> boxes = new ArrayList<>();
+        for(TypedKey member : members)
+        {
+            boxes.add(sealKeyBox(address, member, next.getSession(member).kexKey(), number, secret));
+        }
+
+        boxes.add(sealKeyBox(address, next.getAccountKexKey(), next.getAccountKexKey(), number, secret));
+        RootLink link = previousSecret == null ? null : sealRootLink(address, number, secret, previousSecret);
+        return new GenerationDraft(List.copyOf(entries), List.copyOf(boxes), link, secret);
     }
 }
