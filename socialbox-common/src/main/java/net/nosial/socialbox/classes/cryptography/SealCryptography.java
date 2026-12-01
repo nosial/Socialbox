@@ -15,10 +15,6 @@ public final class SealCryptography
 {
     private static final byte[] ZERO_NONCE = new byte[Cryptography.NONCE_LENGTH];
 
-    private SealCryptography()
-    {
-    }
-
     /**
      * Seals a secret to one account.
      *

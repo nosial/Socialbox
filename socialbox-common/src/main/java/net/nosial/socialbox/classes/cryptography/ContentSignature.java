@@ -8,10 +8,6 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 public final class ContentSignature
 {
-    private ContentSignature()
-    {
-    }
-
     /**
      * Returns the signed bytes of a content signature.
      *

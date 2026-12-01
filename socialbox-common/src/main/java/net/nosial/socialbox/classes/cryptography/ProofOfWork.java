@@ -3,22 +3,12 @@ package net.nosial.socialbox.classes.cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
-/**
- * A proof of work (PROTOCOL.md section 5): find a {@code solution} such that
- * {@code H(label("SB proof-of-work") || lp(challenge) || int(solution))} starts with {@code bits} zero bits. Finding
- * one takes about {@code 2^bits} hashes; checking one takes a single hash. The challenge is bound to one session, so a
- * solution is good for that session only.
- */
 public final class ProofOfWork
 {
     /**
      * The most difficulty a client works for; a server asking more is refused rather than obeyed.
      */
     public static final int MAX_BITS = 28;
-
-    private ProofOfWork()
-    {
-    }
 
     /**
      * Checks a solution.

@@ -38,10 +38,6 @@ public final class Cryptography
     private static final byte[] X25519_X509_PREFIX = HexFormat.of().parseHex("302a300506032b656e032100");
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private Cryptography()
-    {
-    }
-
     /**
      * Returns cryptographically secure random bytes.
      *

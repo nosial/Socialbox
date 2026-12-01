@@ -7,10 +7,6 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 public final class PasswordAuthenticator
 {
-    private PasswordAuthenticator()
-    {
-    }
-
     /**
      * Derives the authenticator of a password.
      *
