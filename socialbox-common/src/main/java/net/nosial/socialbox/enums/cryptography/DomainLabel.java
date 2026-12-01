@@ -285,11 +285,6 @@ public enum DomainLabel
     CHAT_EVENT("chat-event"),
 
     /**
-     * A direct chat key sealed to an account, inside an invitation.
-     */
-    CHAT_KEY("chat-key"),
-
-    /**
      * A typing signal of a private or direct chat, sealed under the chat's key
      */
     CHAT_SIGNAL("chat-signal"),
