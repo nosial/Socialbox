@@ -18,8 +18,6 @@ import java.util.UUID;
 
 public final class ChatCryptography
 {
-    public static final int KEY_LENGTH = 32;
-
     /**
      * Generates a direct chat key.
      *
@@ -27,7 +25,7 @@ public final class ChatCryptography
      */
     public static byte[] generateKey()
     {
-        return Cryptography.randomBytes(KEY_LENGTH);
+        return Cryptography.randomBytes(Cryptography.KEY_LENGTH);
     }
 
     /**
