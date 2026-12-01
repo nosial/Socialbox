@@ -28,7 +28,8 @@ public final class Cryptography
 {
     public static final int KEY_LENGTH = 32;
     public static final int NONCE_LENGTH = 12;
-    public static final int SEAL_OVERHEAD = NONCE_LENGTH + 16;
+    public static final int TAG_LENGTH = 16;
+    public static final int SEAL_OVERHEAD = NONCE_LENGTH + TAG_LENGTH;
     public static final int HASH_LENGTH = 32;
     public static final int PBKDF2_ITERATIONS = 600_000;
     private static final byte[] ED25519_PKCS8_PREFIX = HexFormat.of().parseHex("302e020100300506032b657004220420");
@@ -73,7 +74,7 @@ public final class Cryptography
      */
     public static SigningKeyPair signingKeyPairFromSeed(byte[] seed)
     {
-        if(seed == null || seed.length != 32)
+        if(seed == null || seed.length != KEY_LENGTH)
         {
             throw new CryptographyException("Ed25519 seeds must be 32 bytes");
         }
@@ -166,7 +167,7 @@ public final class Cryptography
      */
     public static KeyExchangeKeyPair keyExchangeKeyPairFromPrivate(byte[] privateKey)
     {
-        if(privateKey == null || privateKey.length != 32)
+        if(privateKey == null || privateKey.length != KEY_LENGTH)
         {
             throw new CryptographyException("X25519 private keys must be 32 bytes");
         }
@@ -219,6 +220,17 @@ public final class Cryptography
         {
             throw new CryptographyException("Key exchange failed", e);
         }
+    }
+
+    /**
+     * Returns the SHA-256 hash of data as lowercase hexadecimal.
+     *
+     * @param data The data.
+     * @return The hash, 64 hexadecimal digits.
+     */
+    public static String hashHex(byte[] data)
+    {
+        return java.util.HexFormat.of().formatHex(hash(data));
     }
 
     /**
@@ -412,7 +424,7 @@ public final class Cryptography
      */
     public static byte[] unseal(byte[] key, byte[] sealed, byte[] aad)
     {
-        if(sealed == null || sealed.length < NONCE_LENGTH + 16)
+        if(sealed == null || sealed.length < SEAL_OVERHEAD)
         {
             throw new CryptographyException("Sealed data is too short");
         }
