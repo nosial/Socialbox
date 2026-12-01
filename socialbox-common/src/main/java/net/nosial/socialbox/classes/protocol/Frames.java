@@ -11,10 +11,6 @@ public final class Frames
 {
     private static final int MAX_PAYLOAD = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
 
-    private Frames()
-    {
-    }
-
     /**
      * Builds a frame.
      *
