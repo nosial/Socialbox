@@ -43,7 +43,7 @@ public final class FileCryptography
      */
     public static int finalChunkSealedSize(long size, int chunkSize)
     {
-        return SyncCryptography.bucketSize((int) (size % chunkSize)) + SyncCryptography.SEAL_OVERHEAD;
+        return SyncCryptography.bucketSize((int) (size % chunkSize)) + Cryptography.SEAL_OVERHEAD;
     }
 
     /**
@@ -57,7 +57,7 @@ public final class FileCryptography
      */
     public static long sealedChunkSize(long index, long chunkCount, int chunkSize, int finalSealedSize)
     {
-        return index == chunkCount - 1 ? finalSealedSize : (long) chunkSize + SyncCryptography.SEAL_OVERHEAD;
+        return index == chunkCount - 1 ? finalSealedSize : (long) chunkSize + Cryptography.SEAL_OVERHEAD;
     }
 
     /**
@@ -70,7 +70,7 @@ public final class FileCryptography
      */
     public static long sealedFileSize(long chunkCount, int chunkSize, int finalSealedSize)
     {
-        return (chunkCount - 1) * ((long) chunkSize + SyncCryptography.SEAL_OVERHEAD) + finalSealedSize;
+        return (chunkCount - 1) * ((long) chunkSize + Cryptography.SEAL_OVERHEAD) + finalSealedSize;
     }
 
     /**
@@ -83,7 +83,7 @@ public final class FileCryptography
      */
     public static boolean isWellFormedFinalChunk(long finalSealedSize, int chunkSize)
     {
-        long padded = finalSealedSize - SyncCryptography.SEAL_OVERHEAD;
+        long padded = finalSealedSize - Cryptography.SEAL_OVERHEAD;
         return padded >= SyncCryptography.MIN_BUCKET && padded <= 2L * chunkSize && Long.bitCount(padded) == 1;
     }
 
