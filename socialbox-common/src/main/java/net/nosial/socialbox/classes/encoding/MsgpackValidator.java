@@ -30,7 +30,7 @@ public final class MsgpackValidator
      * Validates MessagePack data.
      *
      * @param data The data.
-     * @throws ProtocolException If the data breaks one of the rules.
+     * @throws SocialboxException If the data breaks one of the rules.
      */
     public static void validate(byte[] data)
     {
@@ -38,19 +38,19 @@ public final class MsgpackValidator
         {
             if(!unpacker.hasNext())
             {
-                throw new ProtocolException("Empty MessagePack value");
+                throw new IllegalArgumentException("Empty MessagePack value");
             }
 
             int[] elements = {0};
             value(unpacker, data.length, 0, elements);
             if(unpacker.hasNext())
             {
-                throw new ProtocolException("Trailing bytes after the MessagePack value");
+                throw new IllegalArgumentException("Trailing bytes after the MessagePack value");
             }
         }
         catch(IOException | MessagePackException e)
         {
-            throw new ProtocolException("Malformed MessagePack value", e);
+            throw new IllegalArgumentException("Malformed MessagePack value", e);
         }
     }
 
@@ -67,7 +67,7 @@ public final class MsgpackValidator
     {
         if(++elements[0] > MAX_ELEMENTS)
         {
-            throw new ProtocolException("Too many MessagePack values");
+            throw new IllegalArgumentException("Too many MessagePack values");
         }
 
         MessageFormat format = unpacker.getNextFormat();
@@ -82,7 +82,7 @@ public final class MsgpackValidator
                 }
                 else if(unpacker.unpackBigInteger().compareTo(MAX_INTEGER) > 0)
                 {
-                    throw new ProtocolException("Integer out of range");
+                    throw new IllegalArgumentException("Integer out of range");
                 }
             }
             case STRING -> string(unpacker, size);
@@ -112,18 +112,18 @@ public final class MsgpackValidator
                 {
                     if(unpacker.getNextFormat().getValueType() != ValueType.STRING)
                     {
-                        throw new ProtocolException("Map keys must be strings");
+                        throw new IllegalArgumentException("Map keys must be strings");
                     }
 
                     if(!keys.add(string(unpacker, size)))
                     {
-                        throw new ProtocolException("Duplicate map key");
+                        throw new IllegalArgumentException("Duplicate map key");
                     }
 
                     value(unpacker, size, depth + 1, elements);
                 }
             }
-            case EXTENSION -> throw new ProtocolException("MessagePack extension types are not allowed");
+            case EXTENSION -> throw new IllegalArgumentException("MessagePack extension types are not allowed");
         }
     }
 
@@ -150,7 +150,7 @@ public final class MsgpackValidator
         }
         catch(CharacterCodingException e)
         {
-            throw new ProtocolException("Strings must be valid UTF-8");
+            throw new IllegalArgumentException("Strings must be valid UTF-8");
         }
     }
 
@@ -165,7 +165,7 @@ public final class MsgpackValidator
     {
         if(length < 0 || length > size - unpacker.getTotalReadBytes())
         {
-            throw new ProtocolException("MessagePack length exceeds the data");
+            throw new IllegalArgumentException("MessagePack length exceeds the data");
         }
     }
 
@@ -178,7 +178,7 @@ public final class MsgpackValidator
     {
         if(depth > MAX_DEPTH)
         {
-            throw new ProtocolException("MessagePack value nested too deeply");
+            throw new IllegalArgumentException("MessagePack value nested too deeply");
         }
     }
 }
