@@ -1,4 +1,4 @@
-package net.nosial.socialbox.enums;
+package net.nosial.socialbox.enums.accounts;
 
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 

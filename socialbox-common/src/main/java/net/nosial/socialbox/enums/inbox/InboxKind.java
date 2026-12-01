@@ -1,4 +1,4 @@
-package net.nosial.socialbox.enums;
+package net.nosial.socialbox.enums.inbox;
 
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
@@ -36,13 +36,4 @@ public enum InboxKind implements NamedEnumInterface
      */
     SYSTEM;
 
-    /**
-     * Returns whether the account may turn this kind off.
-     *
-     * @return True for every known kind but {@link #SYSTEM}.
-     */
-    public boolean isSwitchable()
-    {
-        return this != UNKNOWN && this != SYSTEM;
-    }
 }

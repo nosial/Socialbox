@@ -1,4 +1,4 @@
-package net.nosial.socialbox.enums;
+package net.nosial.socialbox.enums.chats;
 
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;

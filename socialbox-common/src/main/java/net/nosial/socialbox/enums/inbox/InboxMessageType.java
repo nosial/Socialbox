@@ -1,6 +1,7 @@
-package net.nosial.socialbox.enums;
+package net.nosial.socialbox.enums.inbox;
 
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 public enum InboxMessageType implements NamedEnumInterface

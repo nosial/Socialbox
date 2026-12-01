@@ -1,5 +1,6 @@
-package net.nosial.socialbox.enums;
+package net.nosial.socialbox.enums.spaces;
 
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
 public enum SpaceType
