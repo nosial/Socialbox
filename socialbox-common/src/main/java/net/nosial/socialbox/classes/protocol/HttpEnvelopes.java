@@ -13,10 +13,6 @@ import java.util.function.Function;
 
 public final class HttpEnvelopes
 {
-    private HttpEnvelopes()
-    {
-    }
-
     /**
      * Returns the HTTP headers of an envelope header.
      *
@@ -40,7 +36,7 @@ public final class HttpEnvelopes
      *
      * @param headers Looks up a header value by name, returning null if absent.
      * @return The envelope header.
-     * @throws ProtocolException If a header is missing or malformed.
+     * @throws SocialboxException If a header is missing or malformed.
      */
     public static EnvelopeHeader fromHeaders(Function<String, String> headers)
     {
@@ -55,7 +51,7 @@ public final class HttpEnvelopes
             long timestamp = Long.parseLong(require(headers, HttpHeader.TIMESTAMP));
             if(seq < 0 || ref < 0)
             {
-                throw new ProtocolException("Sequence numbers must be below 2^63");
+                throw new IllegalArgumentException("Sequence numbers must be below 2^63");
             }
 
             EnvelopeHeader header = new EnvelopeHeader(version, type, session, seq, ref, timestamp);
@@ -64,7 +60,7 @@ public final class HttpEnvelopes
         }
         catch(IllegalArgumentException e)
         {
-            throw new ProtocolException("Malformed envelope headers", e);
+            throw new IllegalArgumentException("Malformed envelope headers", e);
         }
     }
 
@@ -74,14 +70,14 @@ public final class HttpEnvelopes
      * @param headers The header lookup.
      * @param header The header.
      * @return The trimmed value.
-     * @throws ProtocolException If the header is missing or empty.
+     * @throws SocialboxException If the header is missing or empty.
      */
     private static String require(Function<String, String> headers, HttpHeader header)
     {
         String value = headers.apply(header.getName());
         if(value == null || value.isBlank())
         {
-            throw new ProtocolException("Missing header " + header.getName());
+            throw new IllegalArgumentException("Missing header " + header.getName());
         }
 
         return value.strip();
@@ -103,7 +99,7 @@ public final class HttpEnvelopes
      *
      * @param value The value.
      * @return The envelope type.
-     * @throws ProtocolException If no type has the value.
+     * @throws SocialboxException If no type has the value.
      */
     private static EnvelopeType parseType(String value)
     {
@@ -115,6 +111,6 @@ public final class HttpEnvelopes
             }
         }
 
-        throw new ProtocolException("Unknown envelope type " + value);
+        throw new IllegalArgumentException("Unknown envelope type " + value);
     }
 }
