@@ -26,8 +26,7 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  * @param hostKey The host key that signed it.
  * @param signature The signature.
  */
-public record Standing(PeerAddress address, TypedKey sessionKey, StandingStatus status, long logSeq, byte[] logHash, long issued, long expires, TypedKey hostKey,
-                       byte[] signature) implements SignedInterface
+public record Standing(PeerAddress address, TypedKey sessionKey, StandingStatus status, long logSeq, byte[] logHash, long issued, long expires, TypedKey hostKey, byte[] signature) implements SignedInterface
 {
     /**
      * Creates a signed standing statement.
