@@ -7,12 +7,24 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 
-import java.util.regex.Pattern;
-
+/**
+ * Address of a board space.
+ * <p>
+ * A board address is represented as {@code !name@domain}. The name may be a
+ * username-like board name or the private-space name form accepted by
+ * {@link SpaceAddressInterface}. The domain identifies the server that owns the
+ * board.
+ * <p>
+ * Addresses are case-insensitive and are normalized to lower case during
+ * construction and parsing. Malformed names or domains are rejected with
+ * {@link SocialboxException} using {@link StandardError#INVALID_ADDRESS}.
+ *
+ * @param name The board name.
+ * @param domain The board domain.
+ */
 public record BoardAddress(String name, String domain) implements SpaceAddressInterface
 {
     public static final char PREFIX = '!';
-    private static final Pattern PRIVATE_NAME = Pattern.compile("^[0-9a-f]{64}$");
 
     /**
      * Validates the address on construction.
@@ -21,18 +33,10 @@ public record BoardAddress(String name, String domain) implements SpaceAddressIn
      */
     public BoardAddress
     {
-        // Addresses are case-insensitive
-        name = name == null ? null : name.toLowerCase(java.util.Locale.ROOT);
-        domain = domain == null ? null : domain.toLowerCase(java.util.Locale.ROOT);
-        if(name == null || !(Validate.username(name) || PRIVATE_NAME.matcher(name).matches()))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid board name");
-        }
-
-        if(!Validate.domain(domain))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid domain");
-        }
+        // Addresses are case-insensitive compared and stored in lower case
+        name = SpaceAddressInterface.lower(name);
+        domain = SpaceAddressInterface.lower(domain);
+        SpaceAddressInterface.requireValid("board", name, domain);
     }
 
     /**
@@ -45,18 +49,8 @@ public record BoardAddress(String name, String domain) implements SpaceAddressIn
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     public static BoardAddress parse(String address)
     {
-        if(address == null || address.length() < 4 || address.length() > 320 || address.charAt(0) != PREFIX)
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Board addresses have the form !name@domain");
-        }
-
-        int separator = address.indexOf('@');
-        if(separator <= 1 || separator != address.lastIndexOf('@'))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Board addresses have the form !name@domain");
-        }
-
-        return new BoardAddress(address.substring(1, separator), address.substring(separator + 1));
+        String[] parts = SpaceAddressInterface.split(address, PREFIX, "!name@domain");
+        return new BoardAddress(parts[0], parts[1]);
     }
 
     /**
@@ -68,17 +62,6 @@ public record BoardAddress(String name, String domain) implements SpaceAddressIn
     public static BoardAddress personal(PeerAddress owner)
     {
         return new BoardAddress(owner.username(), owner.domain());
-    }
-
-    /**
-     * Returns whether this is a private (end-to-end encrypted) board.
-     *
-     * @return True for private boards.
-     */
-    @Override
-    public boolean isPrivate()
-    {
-        return PRIVATE_NAME.matcher(this.name).matches();
     }
 
     /**
@@ -100,17 +83,6 @@ public record BoardAddress(String name, String domain) implements SpaceAddressIn
     public String thread(java.util.UUID postUuid)
     {
         return this + "#" + postUuid;
-    }
-
-    /**
-     * Returns the files container of the board's media (its address, {@code !name@domain}).
-     *
-     * @return The container.
-     */
-    @Override
-    public String container()
-    {
-        return this.toString();
     }
 
     /**
