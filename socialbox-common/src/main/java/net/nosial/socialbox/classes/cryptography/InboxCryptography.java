@@ -1,0 +1,167 @@
+package net.nosial.socialbox.classes.cryptography;
+
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.classes.encoding.LpReader;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.inbox.InboxKind;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.inbox.Delivery;
+import net.nosial.socialbox.objects.inbox.InboxStamp;
+import net.nosial.socialbox.objects.inbox.Message;
+import net.nosial.socialbox.objects.inbox.MessageSummary;
+
+import java.util.UUID;
+
+public final class InboxCryptography
+{
+    /**
+     * Seals a message for one recipient. The delivery's kind is the kind of the summary's type, signed in the stamp.
+     *
+     * @param sender The sender.
+     * @param senderSession The sender session's signing key pair, or the host key pair when a host sends a notification.
+     * @param recipient The recipient.
+     * @param encryptionKey The recipient's encryption key of the generation.
+     * @param generation The generation of that key.
+     * @param summary The summary.
+     * @param message The message.
+     * @return The delivery.
+     */
+    public static Delivery seal(PeerAddress sender, SigningKeyPair senderSession, PeerAddress recipient, TypedKey encryptionKey, long generation,
+                                MessageSummary summary, Message message)
+    {
+        UUID deliveryUuid = Uuids.generate();
+        byte[] messageKey = Cryptography.randomBytes(Cryptography.KEY_LENGTH);
+        byte[] summaryBytes = Codec.encode(Encoding.MSGPACK, summary);
+        byte[] bodyBytes = Codec.encode(Encoding.MSGPACK, message);
+        InboxKind kind = summary.type() == null ? InboxKind.UNKNOWN : summary.type().getKind();
+        InboxStamp stamp = InboxStamp.create(sender, recipient, deliveryUuid, message.messageUuid(), kind, Cryptography.hash(summaryBytes), Cryptography.hash(bodyBytes), message.date(), senderSession);
+        SealedKey key = SealCryptography.seal(DomainLabel.INBOX_KEY, keyContext(recipient, deliveryUuid, generation), recipient, encryptionKey, messageKey);
+        byte[] sealedSummary = Cryptography.seal(messageKey, SyncCryptography.pad(new LpWriter().lp(summaryBytes).lp(Codec.encode(Encoding.MSGPACK, stamp))
+                .toByteArray()), LpWriter.label(DomainLabel.INBOX_SUMMARY).uuid(deliveryUuid).toByteArray());
+        byte[] sealedBody = Cryptography.seal(messageKey, SyncCryptography.pad(bodyBytes), LpWriter.label(DomainLabel.INBOX_BODY).uuid(deliveryUuid).toByteArray());
+        return new Delivery(deliveryUuid, recipient, generation, key, sealedSummary, sealedBody, kind, sender.isBot());
+    }
+
+    /**
+     * Opens the message key of a delivery.
+     *
+     * @param recipient The recipient (this account).
+     * @param deliveryUuid The delivery.
+     * @param generation The generation it is sealed to.
+     * @param key The sealed key.
+     * @param encryptionKeyPair The account's encryption key pair of that generation.
+     * @return The message key.
+     * @throws SocialboxException If it does not open.
+     */
+    public static byte[] openKey(PeerAddress recipient, UUID deliveryUuid, long generation, SealedKey key, KeyExchangeKeyPair encryptionKeyPair)
+    {
+        if(key == null || !key.isWellFormed() || !recipient.equals(key.recipient()))
+        {
+            throw new CryptographyException("The message key is not sealed to this account");
+        }
+
+        byte[] messageKey = SealCryptography.unseal(DomainLabel.INBOX_KEY, keyContext(recipient, deliveryUuid, generation), key, encryptionKeyPair);
+        if(messageKey.length != Cryptography.KEY_LENGTH)
+        {
+            throw new CryptographyException("Malformed message key");
+        }
+
+        return messageKey;
+    }
+
+    /**
+     * Opens a sealed summary.
+     *
+     * @param messageKey The message key.
+     * @param deliveryUuid The delivery.
+     * @param sealed The sealed summary.
+     * @return The summary's encoded bytes and the stamp.
+     * @throws SocialboxException If it does not open or is malformed.
+     */
+    public static OpenedSummary openSummary(byte[] messageKey, UUID deliveryUuid, byte[] sealed)
+    {
+        byte[] plaintext = SyncCryptography.unpad(Cryptography.unseal(messageKey, sealed, LpWriter.label(DomainLabel.INBOX_SUMMARY).uuid(deliveryUuid).toByteArray()));
+
+        try
+        {
+            LpReader reader = new LpReader(plaintext);
+            byte[] summaryBytes = reader.lp();
+            byte[] stampBytes = reader.lp();
+            if(reader.hasRemaining())
+            {
+                throw new CryptographyException("Malformed summary");
+            }
+
+            return new OpenedSummary(summaryBytes,
+                    Codec.decode(Encoding.MSGPACK, summaryBytes, MessageSummary.class),
+                    Codec.decode(Encoding.MSGPACK, stampBytes, InboxStamp.class)
+            );
+        }
+        catch(IllegalArgumentException | SocialboxException e)
+        {
+            throw new CryptographyException("Malformed summary", e);
+        }
+    }
+
+    /**
+     * Opens a sealed message.
+     *
+     * @param messageKey The message key.
+     * @param deliveryUuid The delivery.
+     * @param sealed The sealed body.
+     * @return The message's encoded bytes and the message.
+     * @throws SocialboxException If it does not open or is malformed.
+     */
+    public static OpenedBody openBody(byte[] messageKey, UUID deliveryUuid, byte[] sealed)
+    {
+        byte[] bodyBytes = SyncCryptography.unpad(Cryptography.unseal(messageKey, sealed, LpWriter.label(DomainLabel.INBOX_BODY).uuid(deliveryUuid).toByteArray()));
+
+        try
+        {
+            return new OpenedBody(bodyBytes, Codec.decode(Encoding.MSGPACK, bodyBytes, Message.class));
+        }
+        catch(IllegalArgumentException e)
+        {
+            throw new CryptographyException("Malformed message", e);
+        }
+    }
+
+    /**
+     * Builds the context the message key's seal is bound to.
+     */
+    private static byte[] keyContext(PeerAddress recipient, UUID deliveryUuid, long generation)
+    {
+        return new LpWriter().str(recipient.toString()).uuid(deliveryUuid).integer(generation).toByteArray();
+    }
+
+    /**
+     * An opened summary.
+     *
+     * @param encoded The summary exactly as sealed, which the stamp's hash covers.
+     * @param summary The decoded summary.
+     * @param stamp The sender's stamp.
+     */
+    public record OpenedSummary(byte[] encoded, MessageSummary summary, InboxStamp stamp)
+    {
+    }
+
+    /**
+     * An opened message.
+     *
+     * @param encoded The message exactly as sealed, which the stamp's hash covers.
+     * @param message The decoded message.
+     */
+    public record OpenedBody(byte[] encoded, Message message)
+    {
+    }
+}
