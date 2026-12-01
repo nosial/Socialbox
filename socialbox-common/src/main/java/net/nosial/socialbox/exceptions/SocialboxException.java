@@ -4,16 +4,10 @@ import net.nosial.socialbox.enums.StandardError;
 
 import java.util.Map;
 
-/**
- * A protocol error, one of the {@link StandardError} codes. Its two subclasses say where it came from when it came.
- * A plain {@code SocialboxException} is a refusal raised on this side with the code the protocol gives it (a server
- * refusing a call, a client refusing to send what a server would refuse). Every one carries a code and optional
- * structured {@code data}; callers branch on the code. Local failures are not protocol errors: they are
- * {@link CryptographyException} (a seal or decoding failed), {@link VerificationException} (something is not genuine)
- * and the ordinary {@link IllegalArgumentException} and {@link java.io.IOException}.
- */
 public class SocialboxException extends RuntimeException
 {
+    public static final String RETRY_AFTER = "retry_after";
+
     private final StandardError error;
     private final Object data;
 
@@ -107,6 +101,16 @@ public class SocialboxException extends RuntimeException
     public Object getData(String name)
     {
         return this.data instanceof Map<?, ?> map ? map.get(name) : null;
+    }
+
+    /**
+     * Returns how long to wait before trying again, when the error says ({@code retry_after} in its data).
+     *
+     * @return Seconds, or null.
+     */
+    public Long getRetryAfter()
+    {
+        return this.getData(RETRY_AFTER) instanceof Number number ? number.longValue() : null;
     }
 
     /**
