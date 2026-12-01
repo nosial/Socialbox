@@ -14,7 +14,6 @@ import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -104,8 +103,8 @@ public final class SpaceCryptography
      */
     public static String name(SpaceType type, String domain, byte[] nonce, TypedKey accessKey, TypedKey adminKey)
     {
-        return HexFormat.of().formatHex(Cryptography.hash(LpWriter.label(type.nameLabel()).str(domain).lp(nonce).key(accessKey).key(adminKey)
-                .toByteArray()));
+        return Cryptography.hashHex(LpWriter.label(type.nameLabel()).str(domain).lp(nonce).key(accessKey).key(adminKey)
+                .toByteArray());
     }
 
     /**
@@ -186,14 +185,16 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a {@code spacesSetPolicy} call.
+     * Returns the digest of a {@code spacesSetPolicy} call: {@code int(cleanup) || uuid(picture_uuid)} (an empty string
+     * for no picture).
      *
      * @param cleanup The Auto Cleanup, in milliseconds, 0 for none.
+     * @param pictureUuid The container file that is the space's picture, null for none.
      * @return The digest.
      */
-    public static byte[] digestPolicy(long cleanup)
+    public static byte[] digestPolicy(long cleanup, java.util.UUID pictureUuid)
     {
-        return digest(new LpWriter().integer(cleanup));
+        return digest(new LpWriter().integer(cleanup).uuid(pictureUuid));
     }
 
     /**
@@ -229,7 +230,7 @@ public final class SpaceCryptography
         LpWriter writer = new LpWriter().integer(records.size());
         for(SealedRecord record : records)
         {
-            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? net.nosial.socialbox.enums.RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed()));
+            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? net.nosial.socialbox.enums.spaces.RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed()));
         }
 
         return digest(writer);
