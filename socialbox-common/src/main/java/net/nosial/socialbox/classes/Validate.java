@@ -9,17 +9,15 @@ public final class Validate
 {
     public static final int MAX_DOMAIN_LENGTH = 253;
     public static final int MAX_EMAIL_LENGTH = 254;
-
+    public static final int MAX_USERNAME_LENGTH = 32;
+    public static final int MAX_PEER_ADDRESS_LENGTH = MAX_USERNAME_LENGTH + 1 + MAX_DOMAIN_LENGTH;
+    public static final int MAX_ADDRESS_LENGTH = 320;
     private static final Pattern DOMAIN_LABEL_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
     private static final Pattern HOST_PATTERN = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$");
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9_])?$");
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
     private static final Pattern TELEPHONE_PATTERN = Pattern.compile("^\\+?[0-9]{1,3}-?[0-9]{3}-?[0-9]{3}-?[0-9]{4}$");
     private static final Pattern DATE_PATTERN = Pattern.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
-
-    private Validate()
-    {
-    }
 
     /**
      * Returns whether a domain is valid: lower case, at most {@value #MAX_DOMAIN_LENGTH} characters, at least two
