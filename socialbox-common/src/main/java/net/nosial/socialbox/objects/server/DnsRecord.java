@@ -1,11 +1,12 @@
 package net.nosial.socialbox.objects.server;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.cryptography.CryptographyRole;
-import net.nosial.socialbox.exceptions.ResolutionException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
 

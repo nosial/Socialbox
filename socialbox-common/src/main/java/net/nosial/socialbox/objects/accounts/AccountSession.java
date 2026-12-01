@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.accounts;
 
-import net.nosial.socialbox.enums.SessionStatus;
+import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 /**

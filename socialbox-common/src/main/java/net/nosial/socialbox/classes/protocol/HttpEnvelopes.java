@@ -1,8 +1,8 @@
 package net.nosial.socialbox.classes.protocol;
 
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.enums.EnvelopeType;
 import net.nosial.socialbox.enums.HttpHeader;
-import net.nosial.socialbox.exceptions.ProtocolException;
 import net.nosial.socialbox.objects.protocol.EnvelopeHeader;
 
 import java.util.LinkedHashMap;

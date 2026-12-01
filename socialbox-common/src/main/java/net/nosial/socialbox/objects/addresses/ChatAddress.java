@@ -2,8 +2,7 @@ package net.nosial.socialbox.objects.addresses;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
-import net.nosial.socialbox.classes.Validate;
-import net.nosial.socialbox.enums.SpaceType;
+import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;

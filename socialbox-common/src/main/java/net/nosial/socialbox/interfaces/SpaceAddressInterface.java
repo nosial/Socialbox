@@ -1,6 +1,9 @@
 package net.nosial.socialbox.interfaces;
 
-import net.nosial.socialbox.enums.SpaceType;
+import net.nosial.socialbox.classes.Validate;
+import net.nosial.socialbox.enums.spaces.SpaceType;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.SocialboxException;
 
 public interface SpaceAddressInterface extends AddressInterface
 {

@@ -4,7 +4,7 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.ChatMessageKind;
+import net.nosial.socialbox.enums.chats.ChatMessageKind;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;

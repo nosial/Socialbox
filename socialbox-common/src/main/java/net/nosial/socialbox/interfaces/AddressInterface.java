@@ -2,6 +2,8 @@ package net.nosial.socialbox.interfaces;
 
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 public interface AddressInterface

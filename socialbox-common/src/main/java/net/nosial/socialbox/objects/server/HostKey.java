@@ -1,8 +1,10 @@
 package net.nosial.socialbox.objects.server;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
-import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 public record HostKey(TypedKey key, long expires)

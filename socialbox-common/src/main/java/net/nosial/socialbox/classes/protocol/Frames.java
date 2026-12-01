@@ -1,8 +1,8 @@
 package net.nosial.socialbox.classes.protocol;
 
+import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.enums.FrameType;
-import net.nosial.socialbox.enums.ProtocolLimit;
-import net.nosial.socialbox.exceptions.ProtocolException;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
 
 import java.util.Arrays;

@@ -1,5 +1,8 @@
 package net.nosial.socialbox.objects.files;
 
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.classes.cryptography.FileCryptography;
+
 import java.util.UUID;
 
 /**

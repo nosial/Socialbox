@@ -6,6 +6,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -19,7 +20,6 @@ import net.nosial.socialbox.objects.sync.SyncEntry;
 
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;

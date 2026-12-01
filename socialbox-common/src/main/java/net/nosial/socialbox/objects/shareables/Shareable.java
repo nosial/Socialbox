@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.shareables;
 
-import net.nosial.socialbox.enums.ShareableType;
+import net.nosial.socialbox.enums.shareables.ShareableType;
 import net.nosial.socialbox.objects.files.FileReference;
 
 import java.util.ArrayList;

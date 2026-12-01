@@ -5,7 +5,7 @@ import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.Encoding;
-import net.nosial.socialbox.enums.SpaceType;
+import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.boards.BoardRecord;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;

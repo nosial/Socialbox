@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
-import net.nosial.socialbox.enums.InboxMessageType;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.shareables.Shareable;

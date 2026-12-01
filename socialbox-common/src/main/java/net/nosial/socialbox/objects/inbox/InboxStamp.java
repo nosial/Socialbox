@@ -2,7 +2,7 @@ package net.nosial.socialbox.objects.inbox;
 
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.InboxKind;
+import net.nosial.socialbox.enums.inbox.InboxKind;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;

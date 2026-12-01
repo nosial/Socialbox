@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects;
 
-import net.nosial.socialbox.enums.ProtocolLimit;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.StandingStatus;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;

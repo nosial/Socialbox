@@ -1,5 +1,6 @@
 package net.nosial.socialbox.enums;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.interfaces.LimitInterface;
 
 import java.util.Map;

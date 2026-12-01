@@ -6,7 +6,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.enums.SpaceType;
+import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;

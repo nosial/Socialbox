@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.shareables;
 
-import net.nosial.socialbox.enums.MediaKind;
+import net.nosial.socialbox.enums.shareables.MediaKind;
 import net.nosial.socialbox.objects.files.FileReference;
 
 /**

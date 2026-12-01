@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
-import net.nosial.socialbox.enums.InboxKind;
+import net.nosial.socialbox.enums.inbox.InboxKind;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
 

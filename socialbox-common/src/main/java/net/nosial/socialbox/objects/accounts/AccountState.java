@@ -1,10 +1,9 @@
 package net.nosial.socialbox.objects.accounts;
 
-import net.nosial.socialbox.exceptions.VerificationException;
-
-import net.nosial.socialbox.enums.AccountLogEntryType;
-import net.nosial.socialbox.enums.SessionStatus;
+import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
+import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
@@ -315,17 +314,6 @@ public final class AccountState
     public Generation getGeneration(long number)
     {
         return number < 1 || number > this.generations.size() ? null : this.generations.get((int) (number - 1));
-    }
-
-    /**
-     * Returns the current encryption key, the one others seal to.
-     *
-     * @return The key, null if no generation was started.
-     */
-    public TypedKey getEncryptionKey()
-    {
-        Generation current = this.getCurrentGeneration();
-        return current == null ? null : current.encryptionKey();
     }
 
     /**

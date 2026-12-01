@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
-import net.nosial.socialbox.enums.ChatEntityType;
+import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 import java.util.regex.Matcher;

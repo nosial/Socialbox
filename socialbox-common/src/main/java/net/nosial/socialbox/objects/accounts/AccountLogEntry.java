@@ -2,7 +2,7 @@ package net.nosial.socialbox.objects.accounts;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.AccountLogEntryType;
+import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;

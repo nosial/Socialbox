@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.spaces;
 
-import net.nosial.socialbox.enums.RecordClass;
+import net.nosial.socialbox.enums.spaces.RecordClass;
 
 import java.util.UUID;
 

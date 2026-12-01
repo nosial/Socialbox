@@ -1,6 +1,5 @@
 package net.nosial.socialbox.objects.cryptography;
 
-import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 

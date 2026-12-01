@@ -1,6 +1,6 @@
 package net.nosial.socialbox.classes.encoding;
 
-import net.nosial.socialbox.exceptions.ProtocolException;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import org.msgpack.core.MessageFormat;
 import org.msgpack.core.MessagePack;
 import org.msgpack.core.MessagePackException;

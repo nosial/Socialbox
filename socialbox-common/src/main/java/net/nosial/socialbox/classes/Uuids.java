@@ -1,7 +1,6 @@
 package net.nosial.socialbox.classes;
 
 import java.nio.ByteBuffer;
-import java.security.SecureRandom;
 import java.util.UUID;
 
 public final class Uuids

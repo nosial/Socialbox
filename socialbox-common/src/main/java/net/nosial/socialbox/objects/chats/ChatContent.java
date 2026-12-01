@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.chats;
 
-import net.nosial.socialbox.enums.ChatContentType;
+import net.nosial.socialbox.enums.chats.ChatContentType;
+import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.files.FileReference;

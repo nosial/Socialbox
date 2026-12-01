@@ -1,7 +1,7 @@
 package net.nosial.socialbox.objects.protocol;
 
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.exceptions.ProtocolException;
 
 import java.util.Arrays;
 

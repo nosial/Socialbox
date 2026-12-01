@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
-import net.nosial.socialbox.enums.AliasRole;
+import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.objects.Alias;
 
 /**
