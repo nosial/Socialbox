@@ -92,9 +92,10 @@ public class TransportException extends SocialboxException
      *
      * @return Seconds, or null.
      */
+    @Override
     public Long getRetryAfter()
     {
-        return this.retryAfter;
+        return this.retryAfter != null ? this.retryAfter : super.getRetryAfter();
     }
 
     /**
