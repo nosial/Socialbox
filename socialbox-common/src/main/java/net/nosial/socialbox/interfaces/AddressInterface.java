@@ -29,6 +29,29 @@ public interface AddressInterface
             throw new SocialboxException(StandardError.INVALID_ADDRESS, "The address is empty");
         }
 
-        return PeerAddress.parse(value);
+        return switch(value.charAt(0))
+        {
+            case BoardAddress.PREFIX -> BoardAddress.parse(value);
+            case ChatAddress.PREFIX -> ChatAddress.parse(value);
+            default -> PeerAddress.parse(value);
+        };
+    }
+
+    /**
+     * Parses an address of any kind, or returns null if it is none.
+     *
+     * @param value The address.
+     * @return The address, or null if malformed.
+     */
+    static AddressInterface tryParse(String value)
+    {
+        try
+        {
+            return parse(value);
+        }
+        catch(SocialboxException e)
+        {
+            return null;
+        }
     }
 }
