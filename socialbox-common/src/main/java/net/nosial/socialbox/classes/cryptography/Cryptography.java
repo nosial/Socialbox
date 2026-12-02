@@ -9,15 +9,23 @@ import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import org.bouncycastle.crypto.SecretWithEncapsulation;
+import org.bouncycastle.crypto.kems.MLKEMExtractor;
+import org.bouncycastle.crypto.kems.MLKEMGenerator;
+import org.bouncycastle.crypto.params.MLDSAParameters;
+import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters;
+import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters;
+import org.bouncycastle.crypto.params.MLKEMParameters;
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters;
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters;
+import org.bouncycastle.crypto.params.ParametersWithRandom;
+import org.bouncycastle.crypto.signers.MLDSASigner;
+import org.bouncycastle.math.ec.rfc7748.X25519;
 
 import java.security.*;
-import java.security.spec.NamedParameterSpec;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.HexFormat;
 import javax.crypto.Cipher;
-import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.IvParameterSpec;
@@ -27,16 +35,31 @@ import javax.crypto.spec.SecretKeySpec;
 public final class Cryptography
 {
     public static final int KEY_LENGTH = 32;
+    public static final int SEED_LENGTH = 32;
     public static final int NONCE_LENGTH = 12;
     public static final int TAG_LENGTH = 16;
     public static final int SEAL_OVERHEAD = NONCE_LENGTH + TAG_LENGTH;
     public static final int HASH_LENGTH = 32;
     public static final int PBKDF2_ITERATIONS = 600_000;
-    private static final byte[] ED25519_PKCS8_PREFIX = HexFormat.of().parseHex("302e020100300506032b657004220420");
-    private static final byte[] ED25519_X509_PREFIX = HexFormat.of().parseHex("302a300506032b6570032100");
-    private static final byte[] X25519_PKCS8_PREFIX = HexFormat.of().parseHex("302e020100300506032b656e04220420");
-    private static final byte[] X25519_X509_PREFIX = HexFormat.of().parseHex("302a300506032b656e032100");
+    private static final int MLKEM_SEED_LENGTH = 64;
+    private static final int MLKEM_PUBLIC_KEY_LENGTH = 1184;
+    private static final int MLKEM_CIPHERTEXT_LENGTH = 1088;
+    private static final int X25519_LENGTH = X25519.POINT_SIZE;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String VECTOR_ML_DSA_PUBLIC = "d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9";
+    private static final String VECTOR_KEM_PUBLIC = "844af4e4e0adac641effcaed7f15ba1b0163aea4c8685ba3b8e6c8265a39c87b";
+    private static final String VECTOR_KEM_CIPHERTEXT = "04c24a6e2d503ed4e173933691249e4673f2b0bca81c65a3fab9778035b0fdee";
+    private static final String VECTOR_KEM_SECRET = "36d963ea753b126f20ed22850b8db547dc5a59763ce50dde480a5ac32f66eee0";
+
+    /**
+     * The result of a key encapsulation: the ciphertext to send and the shared secret it carries.
+     *
+     * @param ciphertext The ciphertext.
+     * @param secret The 32 byte shared secret.
+     */
+    public record Encapsulation(byte[] ciphertext, byte[] secret)
+    {
+    }
 
     /**
      * Returns cryptographically secure random bytes.
@@ -52,17 +75,17 @@ public final class Cryptography
     }
 
     /**
-     * Generates a new random Ed25519 key pair.
+     * Generates a new random ML-DSA-65 key pair.
      *
      * @return The key pair.
      */
     public static SigningKeyPair generateSigningKeyPair()
     {
-        return signingKeyPairFromSeed(randomBytes(32));
+        return signingKeyPairFromSeed(randomBytes(SEED_LENGTH));
     }
 
     /**
-     * Derives the Ed25519 key pair of a 32 byte seed.
+     * Derives the ML-DSA-65 key pair of a 32 byte seed ({@code ML-DSA.KeyGen_internal(xi)}, FIPS 204).
      *
      * @param seed The seed.
      * @return The key pair.
@@ -70,51 +93,47 @@ public final class Cryptography
      */
     public static SigningKeyPair signingKeyPairFromSeed(byte[] seed)
     {
-        if(seed == null || seed.length != KEY_LENGTH)
+        if(seed == null || seed.length != SEED_LENGTH)
         {
-            throw new CryptographyException("Ed25519 seeds must be 32 bytes");
+            throw new CryptographyException("Signing seeds must be 32 bytes");
         }
 
         try
         {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
-            generator.initialize(NamedParameterSpec.ED25519, new FixedSecureRandom(seed));
-            KeyPair keyPair = generator.generateKeyPair();
-            return new SigningKeyPair(new TypedKey(Algorithms.ED25519, rawPublicKey(keyPair.getPublic())), seed);
+            MLDSAPrivateKeyParameters privateKey = new MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, seed);
+            return new SigningKeyPair(new TypedKey(Algorithms.ML_DSA_65, privateKey.getPublicKey()), seed, privateKey);
         }
-        catch(GeneralSecurityException e)
+        catch(RuntimeException e)
         {
-            throw new CryptographyException("Failed to derive the Ed25519 key pair", e);
+            throw new CryptographyException("Failed to derive the ML-DSA-65 key pair", e);
         }
     }
 
     /**
-     * Signs data with an Ed25519 seed.
+     * Signs data with ML-DSA-65 (hedged, empty context).
      *
-     * @param seed The 32 byte seed.
+     * @param keyPair The signing key pair.
      * @param data The data to sign.
-     * @return The 64 byte signature.
+     * @return The 3309 byte signature.
      * @throws SocialboxException If signing fails.
      */
-    public static byte[] sign(byte[] seed, byte[] data)
+    public static byte[] sign(SigningKeyPair keyPair, byte[] data)
     {
         try
         {
-            KeyFactory factory = KeyFactory.getInstance("Ed25519");
-            PrivateKey privateKey = factory.generatePrivate(new PKCS8EncodedKeySpec(concat(ED25519_PKCS8_PREFIX, seed)));
-            Signature signature = Signature.getInstance("Ed25519");
-            signature.initSign(privateKey);
-            signature.update(data);
-            return signature.sign();
+            MLDSASigner signer = new MLDSASigner();
+            signer.init(true, new ParametersWithRandom(keyPair.expanded(), RANDOM));
+            signer.update(data, 0, data.length);
+            return signer.generateSignature();
         }
-        catch(GeneralSecurityException e)
+        catch(Exception e)
         {
             throw new CryptographyException("Failed to sign data", e);
         }
     }
 
     /**
-     * Verifies an Ed25519 signature. Never throws for malformed input; returns false instead.
+     * Verifies an ML-DSA-65 signature (empty context). Never throws for malformed input; returns false instead.
      *
      * @param publicKey The signer's public key.
      * @param data The signed data.
@@ -123,99 +142,180 @@ public final class Cryptography
      */
     public static boolean verify(TypedKey publicKey, byte[] data, byte[] signature)
     {
-        if(publicKey == null || data == null || signature == null || signature.length != 64 ||
-                !publicKey.isAlgorithm(Algorithms.ED25519))
+        if(publicKey == null || data == null || signature == null || !publicKey.isAlgorithm(Algorithms.ML_DSA_65) ||
+                signature.length != Algorithms.ML_DSA_65.getOutputLength())
         {
             return false;
         }
 
         try
         {
-            KeyFactory factory = KeyFactory.getInstance("Ed25519");
-            PublicKey key = factory.generatePublic(new X509EncodedKeySpec(concat(ED25519_X509_PREFIX, publicKey.raw())));
-            Signature verifier = Signature.getInstance("Ed25519");
-            verifier.initVerify(key);
-            verifier.update(data);
-            return verifier.verify(signature);
+            MLDSASigner verifier = new MLDSASigner();
+            verifier.init(false, new MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, publicKey.raw()));
+            verifier.update(data, 0, data.length);
+            return verifier.verifySignature(signature);
         }
-        catch(GeneralSecurityException | RuntimeException e)
+        catch(RuntimeException e)
         {
             return false;
         }
     }
 
     /**
-     * Generates a new random X25519 key pair.
+     * Generates a new random hybrid key encapsulation key pair.
      *
      * @return The key pair.
      */
     public static KeyExchangeKeyPair generateKeyExchangeKeyPair()
     {
-        return keyExchangeKeyPairFromPrivate(randomBytes(32));
+        return keyExchangeKeyPairFromSeed(randomBytes(SEED_LENGTH));
     }
 
     /**
-     * Derives the X25519 key pair of a raw private key.
+     * Derives the X25519 + ML-KEM-768 key pair of a 32 byte seed. The seed expands with
+     * {@code HKDF-SHA256(salt = H(str(KEM_SEED)), ikm = seed, info = str(KEM_SEED), 96)} into the 64 byte ML-KEM seed
+     * {@code d || z} ({@code ML-KEM.KeyGen_internal}, FIPS 203) followed by the 32 byte X25519 private key.
      *
-     * @param privateKey The raw 32 byte private key.
+     * @param seed The seed.
      * @return The key pair.
-     * @throws SocialboxException If the private key is invalid.
+     * @throws SocialboxException If the seed is invalid.
      */
-    public static KeyExchangeKeyPair keyExchangeKeyPairFromPrivate(byte[] privateKey)
+    public static KeyExchangeKeyPair keyExchangeKeyPairFromSeed(byte[] seed)
     {
-        if(privateKey == null || privateKey.length != KEY_LENGTH)
+        if(seed == null || seed.length != SEED_LENGTH)
         {
-            throw new CryptographyException("X25519 private keys must be 32 bytes");
+            throw new CryptographyException("Key encapsulation seeds must be 32 bytes");
         }
 
         try
         {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("XDH");
-            generator.initialize(NamedParameterSpec.X25519, new FixedSecureRandom(privateKey));
-            KeyPair keyPair = generator.generateKeyPair();
-            return new KeyExchangeKeyPair(new TypedKey(Algorithms.X25519, rawPublicKey(keyPair.getPublic())), privateKey);
+            byte[] label = LpWriter.label(DomainLabel.KEM_SEED).toByteArray();
+            byte[] expanded = hkdf(hash(label), seed, label, MLKEM_SEED_LENGTH + X25519_LENGTH);
+            MLKEMPrivateKeyParameters mlkem = new MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, Arrays.copyOfRange(expanded, 0, MLKEM_SEED_LENGTH));
+            byte[] x25519 = Arrays.copyOfRange(expanded, MLKEM_SEED_LENGTH, expanded.length);
+            byte[] x25519Public = new byte[X25519_LENGTH];
+            X25519.generatePublicKey(x25519, 0, x25519Public, 0);
+            return new KeyExchangeKeyPair(new TypedKey(Algorithms.X25519_MLKEM768, concat(mlkem.getPublicKey(), x25519Public)), seed, mlkem, x25519);
         }
-        catch(GeneralSecurityException e)
+        catch(RuntimeException e)
         {
-            throw new CryptographyException("Failed to derive the X25519 key pair", e);
+            throw new CryptographyException("Failed to derive the key encapsulation key pair", e);
         }
     }
 
     /**
-     * Performs an X25519 key agreement.
+     * Encapsulates a fresh shared secret to a hybrid public key. The ciphertext is
+     * {@code mlkem768_ct || x25519_ephemeral_pk}; the secret is
+     * {@code deriveKey(HYBRID_KEM, lp(ciphertext) || lp(public key), ss_mlkem || ss_x25519)}.
      *
-     * @param privateKey The raw local private key.
-     * @param peerPublicKey The peer's public key.
-     * @return The 32 byte shared secret.
-     * @throws SocialboxException If the agreement fails or produces an all-zero secret.
+     * @param publicKey The recipient's public key.
+     * @return The ciphertext and the shared secret.
+     * @throws SocialboxException If the public key is not a valid hybrid key.
      */
-    public static byte[] keyExchange(byte[] privateKey, TypedKey peerPublicKey)
+    public static Encapsulation encapsulate(TypedKey publicKey)
     {
-        if(peerPublicKey == null || !peerPublicKey.isAlgorithm(Algorithms.X25519))
+        if(publicKey == null || !publicKey.isAlgorithm(Algorithms.X25519_MLKEM768))
         {
-            throw new CryptographyException("Key exchange requires an x25519 public key");
+            throw new CryptographyException("Key encapsulation requires an x25519-mlkem768 public key");
+        }
+
+        return encapsulate(publicKey, randomBytes(KEY_LENGTH), randomBytes(X25519_LENGTH));
+    }
+
+    /**
+     * Encapsulates with the given randomness: {@code ML-KEM.Encaps_internal(ek, m)} and the X25519 ephemeral private
+     * key. Only {@link #encapsulate(TypedKey)} and the test vectors call this; randomness must never be reused.
+     *
+     * @param publicKey The recipient's hybrid public key.
+     * @param m The 32 byte ML-KEM encapsulation randomness.
+     * @param ephemeral The 32 byte X25519 ephemeral private key.
+     * @return The ciphertext and the shared secret.
+     */
+    static Encapsulation encapsulate(TypedKey publicKey, byte[] m, byte[] ephemeral)
+    {
+        try
+        {
+            byte[] raw = publicKey.raw();
+            MLKEMPublicKeyParameters mlkem = new MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, Arrays.copyOfRange(raw, 0, MLKEM_PUBLIC_KEY_LENGTH));
+            SecretWithEncapsulation encapsulated = MLKEMGenerator.internalGenerateEncapsulated(mlkem, m);
+            byte[] ephemeralPublic = new byte[X25519_LENGTH];
+            X25519.generatePublicKey(ephemeral, 0, ephemeralPublic, 0);
+            byte[] x25519Secret = x25519(ephemeral, Arrays.copyOfRange(raw, MLKEM_PUBLIC_KEY_LENGTH, raw.length));
+            byte[] ciphertext = concat(encapsulated.getEncapsulation(), ephemeralPublic);
+            return new Encapsulation(ciphertext, combine(encapsulated.getSecret(), x25519Secret, ciphertext, raw));
+        }
+        catch(CryptographyException e)
+        {
+            throw e;
+        }
+        catch(RuntimeException e)
+        {
+            throw new CryptographyException("Key encapsulation failed", e);
+        }
+    }
+
+    /**
+     * Decapsulates the shared secret of a ciphertext made by {@link #encapsulate(TypedKey)}. A ciphertext that was
+     * tampered with yields an unrelated secret (ML-KEM implicit rejection), which fails the AEAD that uses it.
+     *
+     * @param keyPair The recipient's key pair.
+     * @param ciphertext The ciphertext.
+     * @return The 32 byte shared secret.
+     * @throws SocialboxException If the ciphertext is malformed.
+     */
+    public static byte[] decapsulate(KeyExchangeKeyPair keyPair, byte[] ciphertext)
+    {
+        if(ciphertext == null || ciphertext.length != Algorithms.X25519_MLKEM768.getOutputLength())
+        {
+            throw new CryptographyException("Malformed key encapsulation ciphertext");
         }
 
         try
         {
-            KeyFactory factory = KeyFactory.getInstance("XDH");
-            PrivateKey local = factory.generatePrivate(new PKCS8EncodedKeySpec(concat(X25519_PKCS8_PREFIX, privateKey)));
-            PublicKey remote = factory.generatePublic(new X509EncodedKeySpec(concat(X25519_X509_PREFIX, peerPublicKey.raw())));
-            KeyAgreement agreement = KeyAgreement.getInstance("XDH");
-            agreement.init(local);
-            agreement.doPhase(remote, true);
-            byte[] secret = agreement.generateSecret();
-            if(isAllZero(secret))
-            {
-                throw new CryptographyException("Key exchange produced an all-zero shared secret");
-            }
-
-            return secret;
+            byte[] mlkemSecret = new MLKEMExtractor(keyPair.mlkem()).extractSecret(Arrays.copyOfRange(ciphertext, 0, MLKEM_CIPHERTEXT_LENGTH));
+            byte[] x25519Secret = x25519(keyPair.x25519(), Arrays.copyOfRange(ciphertext, MLKEM_CIPHERTEXT_LENGTH, ciphertext.length));
+            return combine(mlkemSecret, x25519Secret, ciphertext, keyPair.publicKey().raw());
         }
-        catch(GeneralSecurityException e)
+        catch(CryptographyException e)
         {
-            throw new CryptographyException("Key exchange failed", e);
+            throw e;
         }
+        catch(RuntimeException e)
+        {
+            throw new CryptographyException("Key decapsulation failed", e);
+        }
+    }
+
+    /**
+     * Performs an X25519 agreement (RFC 7748), rejecting an all-zero shared secret.
+     *
+     * @param privateKey The 32 byte private key.
+     * @param publicKey The 32 byte peer public key.
+     * @return The shared secret.
+     */
+    private static byte[] x25519(byte[] privateKey, byte[] publicKey)
+    {
+        byte[] secret = new byte[X25519_LENGTH];
+        if(!X25519.calculateAgreement(privateKey, 0, publicKey, 0, secret, 0))
+        {
+            throw new CryptographyException("X25519 produced an all-zero shared secret");
+        }
+
+        return secret;
+    }
+
+    /**
+     * Combines the two halves of a hybrid key encapsulation.
+     *
+     * @param mlkemSecret The ML-KEM shared secret.
+     * @param x25519Secret The X25519 shared secret.
+     * @param ciphertext The full ciphertext.
+     * @param publicKey The full raw public key.
+     * @return The 32 byte shared secret.
+     */
+    private static byte[] combine(byte[] mlkemSecret, byte[] x25519Secret, byte[] ciphertext, byte[] publicKey)
+    {
+        return deriveKey(DomainLabel.HYBRID_KEM, new LpWriter().lp(ciphertext).lp(publicKey).toByteArray(), concat(mlkemSecret, x25519Secret));
     }
 
     /**
@@ -472,29 +572,58 @@ public final class Cryptography
     }
 
     /**
-     * Checks the platform's primitives against published test vectors (RFC 8032 section 7.1 test 1, RFC 7748 section
-     * 6.1, RFC 5869 A.1). Keys are derived from seeds through the platform's key generators, which only works with
-     * providers that read the seed the way the JDK's do; a provider that does not would silently derive different keys,
-     * so servers and clients run this once before using any key.
+     * Checks the primitives against test vectors: RFC 7748 section 6.1 (X25519), RFC 5869 A.1 (HKDF), and vectors of
+     * this protocol for seed key generation (ML-DSA-65, the hybrid KEM) and hybrid encapsulation, which other
+     * implementations reproduce with their own FIPS 203/204 primitives (see PROTOCOL.md). Servers and clients run this
+     * once before using any key.
      *
      * @throws SocialboxException If a primitive does not reproduce its test vector.
      */
     public static void selfTest()
     {
         HexFormat hex = HexFormat.of();
-        SigningKeyPair signing = signingKeyPairFromSeed(hex.parseHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
-        requireVector("Ed25519 public key", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", signing.publicKey().raw());
-        requireVector("Ed25519 signature", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f" +
-                "0595bbe24655141438e7a100b", signing.sign(new byte[0]));
-
-        KeyExchangeKeyPair alice = keyExchangeKeyPairFromPrivate(hex.parseHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"));
-        KeyExchangeKeyPair bob = keyExchangeKeyPairFromPrivate(hex.parseHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"));
-        requireVector("X25519 public key", "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", alice.publicKey().raw());
-        requireVector("X25519 shared secret", "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", alice.agree(bob.publicKey()));
+        byte[] alice = hex.parseHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        byte[] alicePublic = new byte[X25519_LENGTH];
+        X25519.generatePublicKey(alice, 0, alicePublic, 0);
+        requireVector("X25519 public key", "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", alicePublic);
+        requireVector("X25519 shared secret", "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+                x25519(alice, hex.parseHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")));
 
         requireVector("HKDF-SHA256", "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
                 hkdf(hex.parseHex("000102030405060708090a0b0c"), hex.parseHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"),
                         hex.parseHex("f0f1f2f3f4f5f6f7f8f9"), 42));
+
+        SigningKeyPair signing = signingKeyPairFromSeed(sequence(0));
+        requireVector("ML-DSA-65 public key (SHA-256)", VECTOR_ML_DSA_PUBLIC, hash(signing.publicKey().raw()));
+        byte[] message = LpWriter.label(DomainLabel.CONTENT_SIGNATURE).toByteArray();
+        if(!verify(signing.publicKey(), message, sign(signing, message)))
+        {
+            throw new CryptographyException("The platform's ML-DSA-65 does not verify its own signature; check the security provider");
+        }
+
+        KeyExchangeKeyPair kem = keyExchangeKeyPairFromSeed(sequence(32));
+        requireVector("x25519-mlkem768 public key (SHA-256)", VECTOR_KEM_PUBLIC, hash(kem.publicKey().raw()));
+        Encapsulation encapsulation = encapsulate(kem.publicKey(), sequence(64), sequence(96));
+        requireVector("x25519-mlkem768 ciphertext (SHA-256)", VECTOR_KEM_CIPHERTEXT, hash(encapsulation.ciphertext()));
+        requireVector("x25519-mlkem768 shared secret", VECTOR_KEM_SECRET, encapsulation.secret());
+        requireVector("x25519-mlkem768 decapsulation", VECTOR_KEM_SECRET, decapsulate(kem, encapsulation.ciphertext()));
+    }
+
+    /**
+     * Returns the 32 bytes {@code start, start + 1, ..., start + 31}, the seeds and randomness of the test vectors.
+     *
+     * @param start The first byte.
+     * @return The bytes.
+     */
+    static byte[] sequence(int start)
+    {
+        byte[] bytes = new byte[32];
+        for(int i = 0; i < bytes.length; i++)
+        {
+            bytes[i] = (byte) (start + i);
+        }
+
+        return bytes;
     }
 
     /**
@@ -536,58 +665,5 @@ public final class Cryptography
         }
 
         return result;
-    }
-
-    /**
-     * Extracts the raw 32 byte key from an X.509 encoded Ed25519 or X25519 public key.
-     *
-     * @param key The JDK public key.
-     * @return The raw key bytes.
-     */
-    private static byte[] rawPublicKey(PublicKey key)
-    {
-        byte[] encoded = key.getEncoded();
-        return Arrays.copyOfRange(encoded, encoded.length - 32, encoded.length);
-    }
-
-    /**
-     * Returns whether every byte is zero, in constant time.
-     *
-     * @param data The data to check.
-     * @return True if all bytes are zero.
-     */
-    private static boolean isAllZero(byte[] data)
-    {
-        int accumulator = 0;
-        for(byte b : data)
-        {
-            accumulator |= b;
-        }
-
-        return accumulator == 0;
-    }
-
-    /**
-     * A SecureRandom that returns a fixed private key, used to derive JDK key pairs from existing private keys.
-     */
-    private static final class FixedSecureRandom extends SecureRandom
-    {
-        private final byte[] value;
-
-        private FixedSecureRandom(byte[] value)
-        {
-            this.value = value.clone();
-        }
-
-        @Override
-        public void nextBytes(byte[] bytes)
-        {
-            if(bytes.length != this.value.length)
-            {
-                throw new IllegalStateException("Unexpected key generation length");
-            }
-
-            System.arraycopy(this.value, 0, bytes, 0, bytes.length);
-        }
     }
 }
