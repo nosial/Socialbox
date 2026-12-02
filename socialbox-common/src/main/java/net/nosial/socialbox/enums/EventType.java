@@ -35,6 +35,12 @@ public enum EventType implements NamedEnumInterface
     INBOX_DELIVERY("inbox.delivery"),
 
     /**
+     * Direct chat events this account sent could not be delivered and were given up (refused for good, or past their
+     * lifetime). Data: the DirectChatResult list, each with the event and the error.
+     */
+    CHAT_DELIVERY("chat.delivery"),
+
+    /**
      * A board of this server the account owns or administers changed (an entry was appended). Data: the BoardNotice.
      */
     BOARD_CHANGED("board.changed");
@@ -57,14 +63,4 @@ public enum EventType implements NamedEnumInterface
         return this.name;
     }
 
-    /**
-     * Returns the category of the event, the part of its name before the dot (e.g. {@code sync}), so
-     * clients can route events to the view they concern.
-     *
-     * @return The category.
-     */
-    public String getCategory()
-    {
-        return this.name.substring(0, this.name.indexOf('.'));
-    }
 }
