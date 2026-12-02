@@ -38,12 +38,6 @@ public enum SessionFlag implements NamedEnumInterface
             InputType.TEXT, "value", "Display name", "The name other people see"),
 
     /**
-     * Set a display picture.
-     */
-    SET_DISPLAY_PICTURE(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.DISPLAY_PICTURE,
-            InputType.TEXT, "value", "Display picture", "A URL of your profile picture"),
-
-    /**
      * Set a first name.
      */
     SET_FIRST_NAME(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.FIRST_NAME,
@@ -153,10 +147,12 @@ public enum SessionFlag implements NamedEnumInterface
             "One-time password", "Enter the code from your authenticator app"),
 
     /**
-     * The session's signing key is not in the account log yet. The client signs a {@code session_add} entry with the
-     * account key and appends it once every other challenge is done; until then the session stays limited. Clients
-     * without the account key cannot complete it.
+     * The device works briefly (a proof of work the server checks in microseconds), which servers under pressure ask of
+     * new accounts so they cannot be made in bulk. Clients answer it without asking the user.
      */
+    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethods.VERIFICATION_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
+            "Your device works for a moment to show it is not making accounts in bulk"),
+
     LOG_SESSION(Category.AUTHENTICATION, StandardMethods.APPEND_ACCOUNT_LOG, null, InputType.NONE, "entries", "Add this session",
             "Sign this session into your account with your identity");
 
@@ -168,8 +164,7 @@ public enum SessionFlag implements NamedEnumInterface
     private final String label;
     private final String description;
 
-    SessionFlag(Category category, StandardMethods method, InformationFieldName field, InputType inputType, String parameter,
-                String label, String description)
+    SessionFlag(Category category, StandardMethods method, InformationFieldName field, InputType inputType, String parameter, String label, String description)
     {
         this.category = category;
         this.method = method;
@@ -178,26 +173,6 @@ public enum SessionFlag implements NamedEnumInterface
         this.parameter = parameter;
         this.label = label;
         this.description = description;
-    }
-
-    /**
-     * Returns whether the flag is a registration step.
-     *
-     * @return True for registration steps.
-     */
-    public boolean isRegistrationFlag()
-    {
-        return this.category == Category.REGISTRATION;
-    }
-
-    /**
-     * Returns whether the flag is a second factor step of an existing account.
-     *
-     * @return True for authentication steps.
-     */
-    public boolean isAuthenticationFlag()
-    {
-        return this.category == Category.AUTHENTICATION;
     }
 
     /**
