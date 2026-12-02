@@ -5,6 +5,7 @@
 instance:
   domain: "teapot.com"
   name: "Teapot"
+  picture: "/etc/socialbox/picture.jxl"
 
 transport:
   public_host: "teapot-socialbox"
@@ -29,6 +30,7 @@ limits:
   notification_window: 10000
   cleanup_min: 2000
   max_private_members: 10
+  sync_max_records: 1000
 
 inbox:
   delivery_interval: 1000
