@@ -1,0 +1,161 @@
+package net.nosial.socialbox.enums;
+
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.interfaces.LimitInterface;
+
+public enum ProtocolConstant implements LimitInterface
+{
+    /**
+     * Requests a batch may hold.
+     */
+    MAX_BATCH_SIZE(64),
+
+    /**
+     * Clock skew tolerated between parties.
+     */
+    MAX_CLOCK_SKEW(60_000),
+
+    /**
+     * The longest a standing statement is valid.
+     */
+    MAX_STANDING_LIFETIME(600_000),
+
+    /**
+     * How long a handshake may take.
+     */
+    HANDSHAKE_TIMEOUT(30_000),
+
+    /**
+     * The replay window of a session's sequence numbers.
+     */
+    REPLAY_WINDOW(1024),
+
+    /**
+     * The size of every non-final file chunk (a power of two).
+     */
+    FILES_CHUNK_SIZE(4L * 1024 * 1024),
+
+    /**
+     * The smallest width and height of a display picture, in pixels.
+     */
+    PICTURE_MIN_DIMENSION(64),
+
+    /**
+     * Aliases one message, post or chat message carries.
+     */
+    MAX_ALIASES(50),
+
+    /**
+     * Deliveries one {@code inboxDeliver} call carries.
+     */
+    INBOX_MAX_DELIVERIES(32),
+
+    /**
+     * The sealed size of an inbox summary.
+     */
+    INBOX_MAX_SUMMARY_SIZE(16L * 1024 + Cryptography.SEAL_OVERHEAD),
+
+    /**
+     * Characters of a space's title (a board's or a group chat's settings).
+     */
+    SPACE_MAX_TITLE(300),
+
+    /**
+     * Characters of a space's description.
+     */
+    SPACE_MAX_DESCRIPTION(10_000),
+
+    /**
+     * The Auto Cleanup a new space starts with when its creator names none. (14 days)
+     */
+    SPACE_DEFAULT_CLEANUP(14L * 86_400_000),
+
+    /**
+     * Characters of a board post's title.
+     */
+    BOARD_MAX_TITLE(500),
+
+    /**
+     * Characters of a board post's or comment's text.
+     */
+    BOARD_MAX_TEXT(200_000),
+
+    /**
+     * Shareables of one board post.
+     */
+    BOARD_MAX_MEDIA(50),
+
+    /**
+     * Characters of a chat message's text.
+     */
+    CHAT_MAX_TEXT(65_536),
+
+    /**
+     * Shareable of one chat message.
+     */
+    CHAT_MAX_FILES(50),
+
+    /**
+     * Mentions of one chat message.
+     */
+    CHAT_MAX_MENTIONS(200),
+
+    /**
+     * Entity spans of one chat message.
+     */
+    CHAT_MAX_ENTITIES(2_000);
+
+    private final long value;
+
+    ProtocolConstant(long value)
+    {
+        this.value = value;
+    }
+
+    /**
+     * Returns the constant's value.
+     *
+     * @return The value.
+     */
+    public long getValue()
+    {
+        return this.value;
+    }
+
+    /**
+     * Returns the constant's value as an int.
+     *
+     * @return The value.
+     */
+    public int getInt()
+    {
+        return (int) Math.min(Integer.MAX_VALUE, this.value);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public long getMinimum()
+    {
+        return this.value;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public long getMaximum()
+    {
+        return this.value;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public long getDefault()
+    {
+        return this.value;
+    }
+}
