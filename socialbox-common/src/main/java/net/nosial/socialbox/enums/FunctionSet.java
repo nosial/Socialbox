@@ -98,36 +98,6 @@ public enum FunctionSet implements NamedEnumInterface
     }
 
     /**
-     * Returns the function set of a capability flag.
-     *
-     * @param flag The flag, such as {@code BOARDS}.
-     * @return The function set, or UNKNOWN.
-     */
-    public static FunctionSet ofFlag(String flag)
-    {
-        for(FunctionSet set : values())
-        {
-            if(set.flag.equals(flag))
-            {
-                return set;
-            }
-        }
-
-        return UNKNOWN;
-    }
-
-    /**
-     * Returns the function set's index, which places its error range: {@code -10000·n} to {@code -10000·n − 9999}. The
-     * core (index 0) owns -1 to -9999.
-     *
-     * @return The index.
-     */
-    public int getIndex()
-    {
-        return this.index;
-    }
-
-    /**
      * Returns the name of a sync collection of this function set, e.g. {@code inbox.state}.
      *
      * @param collection The collection's short name.
@@ -138,23 +108,4 @@ public enum FunctionSet implements NamedEnumInterface
         return this.name + "." + collection;
     }
 
-    /**
-     * Returns the function set an error code belongs to, by its range.
-     *
-     * @param code The error code.
-     * @return The function set, or {@link #UNKNOWN} if no known function set owns the range.
-     */
-    public static FunctionSet ofErrorCode(int code)
-    {
-        int index = code > -ERROR_RANGE_SIZE ? 0 : (-code) / ERROR_RANGE_SIZE;
-        for(FunctionSet set : values())
-        {
-            if(set.index == index)
-            {
-                return set;
-            }
-        }
-
-        return UNKNOWN;
-    }
 }
