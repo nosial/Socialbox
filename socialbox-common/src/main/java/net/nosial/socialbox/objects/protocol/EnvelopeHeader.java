@@ -35,7 +35,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      */
     public byte[] encode()
     {
-        int[] version = parseVersion(this.version);
+        int[] version = Protocol.parseVersion(this.version);
         ByteBuffer buffer = ByteBuffer.allocate(SIZE);
         buffer.put((byte) version[0]);
         buffer.put((byte) version[1]);
@@ -75,27 +75,15 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
     }
 
     /**
-     * Parses a "major.minor" protocol version into its two parts.
+     * Returns whether the envelope's timestamp is within a clock skew of a time both sides refuse
+     * envelopes outside it.
      *
-     * @param version The version, e.g. "1.0".
-     * @return The major and minor version.
-     * @throws SocialboxException If the version is malformed or a part does not fit in a byte.
+     * @param now The time to compare with, in milliseconds.
+     * @param maxClockSkew The largest difference allowed, in milliseconds.
+     * @return True if the envelope is current.
      */
-    private static int[] parseVersion(String version)
+    public boolean isFresh(long now, long maxClockSkew)
     {
-        if(version == null || !version.matches("\\d{1,3}\\.\\d{1,3}"))
-        {
-            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
-        }
-
-        int separator = version.indexOf('.');
-        int major = Integer.parseInt(version.substring(0, separator));
-        int minor = Integer.parseInt(version.substring(separator + 1));
-        if(major > 255 || minor > 255)
-        {
-            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
-        }
-
-        return new int[]{major, minor};
+        return Math.abs(now - this.timestamp) <= maxClockSkew;
     }
 }
