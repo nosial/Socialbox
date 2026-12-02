@@ -16,7 +16,6 @@
         <module>socialbox-common</module>
         <module>socialbox-client</module>
         <module>socialbox-server</module>
-        <module>socialbox-gui</module>
     </modules>
 
     <properties>
@@ -30,14 +29,28 @@
         <caffeine.version>3.3.1</caffeine.version>
         <bouncycastle.version>1.86</bouncycastle.version>
         <junit.version>6.1.3</junit.version>
+        <slf4j.version>2.0.20</slf4j.version>
+        <logback.version>1.6.6</logback.version>
         <compiler.plugin.version>3.16.0</compiler.plugin.version>
         <surefire.plugin.version>3.6.1</surefire.plugin.version>
         <shade.plugin.version>3.6.2</shade.plugin.version>
         <jar.plugin.version>3.5.1</jar.plugin.version>
+        <socialbox.test.groups></socialbox.test.groups>
+        <socialbox.test.excluded>integration,scale</socialbox.test.excluded>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
             <dependency>
                 <groupId>net.nosial</groupId>
                 <artifactId>socialbox-common</artifactId>
@@ -49,8 +62,27 @@
                 <version>${project.version}</version>
             </dependency>
             <dependency>
+                <groupId>net.nosial</groupId>
+                <artifactId>socialbox-common</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>net.nosial</groupId>
+                <artifactId>socialbox-client</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
+                <version>${jackson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson.dataformat</groupId>
+                <artifactId>jackson-dataformat-yaml</artifactId>
                 <version>${jackson.version}</version>
             </dependency>
             <dependency>
@@ -111,6 +143,13 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${surefire.plugin.version}</version>
+                    <configuration>
+                        <groups>${socialbox.test.groups}</groups>
+                        <excludedGroups>${socialbox.test.excluded}</excludedGroups>
+                        <systemPropertyVariables>
+                            <socialbox.dns.mocks>${maven.multiModuleProjectDirectory}/docker/test/dns-mocks.txt</socialbox.dns.mocks>
+                        </systemPropertyVariables>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
@@ -129,9 +168,10 @@
     <profiles>
         <profile>
             <id>integration</id>
-            <modules>
-                <module>socialbox-tests</module>
-            </modules>
+            <properties>
+                <socialbox.test.groups>integration</socialbox.test.groups>
+                <socialbox.test.excluded>scale</socialbox.test.excluded>
+            </properties>
         </profile>
     </profiles>
 
