@@ -11,11 +11,6 @@ public enum InformationFieldName implements NamedEnumInterface
     DISPLAY_NAME(PrivacyState.PUBLIC),
 
     /**
-     * A URL of the profile picture.
-     */
-    DISPLAY_PICTURE(PrivacyState.PUBLIC),
-
-    /**
      * The first name, 2 to 50 characters.
      */
     FIRST_NAME(PrivacyState.PRIVATE),
@@ -100,7 +95,6 @@ public enum InformationFieldName implements NamedEnumInterface
         return switch(this)
         {
             case DISPLAY_NAME -> SessionFlag.SET_DISPLAY_NAME;
-            case DISPLAY_PICTURE -> SessionFlag.SET_DISPLAY_PICTURE;
             case FIRST_NAME -> SessionFlag.SET_FIRST_NAME;
             case MIDDLE_NAME -> SessionFlag.SET_MIDDLE_NAME;
             case LAST_NAME -> SessionFlag.SET_LAST_NAME;
@@ -132,7 +126,7 @@ public enum InformationFieldName implements NamedEnumInterface
             case EMAIL_ADDRESS -> Validate.emailAddress(value);
             case PHONE_NUMBER -> Validate.telephoneNumber(value);
             case BIRTHDAY -> Validate.pastDate(value);
-            case URL, DISPLAY_PICTURE -> Validate.httpUrl(value);
+            case URL -> Validate.httpUrl(value);
             case STATUS -> NamedEnumInterface.isName(PresenceStatus.class, value);
             case ACCENT_COLOR -> NamedEnumInterface.isName(AccentColor.class, value);
             case LAST_SEEN -> isPastTimestamp(value);
@@ -151,6 +145,6 @@ public enum InformationFieldName implements NamedEnumInterface
         }
 
         long time = Long.parseLong(value);
-        return time <= System.currentTimeMillis() + ProtocolLimit.MAX_CLOCK_SKEW.getDefault();
+        return time <= System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getDefault();
     }
 }
