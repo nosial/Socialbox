@@ -5,8 +5,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.exceptions.CryptographyException;
-import net.nosial.socialbox.exceptions.ProtocolException;
 
 import java.util.Arrays;
 
@@ -35,8 +33,8 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
      * @param envelope The sealed envelope.
      * @param key The direction's session key.
      * @return The opened envelope.
-     * @throws CryptographyException If the envelope does not authenticate.
-     * @throws ProtocolException If the envelope is malformed.
+     * @throws SocialboxException If the envelope does not authenticate.
+     * @throws IllegalArgumentException If the envelope is malformed.
      */
     public static Envelope open(SealedEnvelope envelope, byte[] key)
     {
@@ -55,7 +53,7 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
         }
         catch(IllegalArgumentException e)
         {
-            throw new ProtocolException("Malformed envelope plaintext", e);
+            throw new IllegalArgumentException("Malformed envelope plaintext", e);
         }
     }
 

@@ -7,12 +7,11 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 
-import java.util.regex.Pattern;
+import java.util.UUID;
 
 public record ChatAddress(String name, String domain) implements SpaceAddressInterface
 {
     public static final char PREFIX = '#';
-    private static final Pattern PRIVATE_NAME = Pattern.compile("^[0-9a-f]{64}$");
 
     /**
      * Validates the address on construction.
@@ -22,17 +21,9 @@ public record ChatAddress(String name, String domain) implements SpaceAddressInt
     public ChatAddress
     {
         // Addresses are case-insensitive: compared and stored in lower case
-        name = name == null ? null : name.toLowerCase(java.util.Locale.ROOT);
-        domain = domain == null ? null : domain.toLowerCase(java.util.Locale.ROOT);
-        if(name == null || !(Validate.username(name) || PRIVATE_NAME.matcher(name).matches()))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid chat name");
-        }
-
-        if(!Validate.domain(domain))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid domain");
-        }
+        name = SpaceAddressInterface.lower(name);
+        domain = SpaceAddressInterface.lower(domain);
+        SpaceAddressInterface.requireValid("chat", name, domain);
     }
 
     /**
@@ -45,36 +36,8 @@ public record ChatAddress(String name, String domain) implements SpaceAddressInt
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     public static ChatAddress parse(String address)
     {
-        if(address == null || address.length() < 4 || address.length() > 320 || address.charAt(0) != PREFIX)
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Chat addresses have the form #name@domain");
-        }
-
-        int separator = address.indexOf('@');
-        if(separator <= 1 || separator != address.lastIndexOf('@'))
-        {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Chat addresses have the form #name@domain");
-        }
-
-        return new ChatAddress(address.substring(1, separator), address.substring(separator + 1));
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public boolean isPrivate()
-    {
-        return PRIVATE_NAME.matcher(this.name).matches();
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String container()
-    {
-        return this.toString();
+        String[] parts = SpaceAddressInterface.split(address, PREFIX, "#name@domain");
+        return new ChatAddress(parts[0], parts[1]);
     }
 
     /**
@@ -83,19 +46,9 @@ public record ChatAddress(String name, String domain) implements SpaceAddressInt
      * @param chatUuid The direct chat.
      * @return The container.
      */
-    public static String directContainer(java.util.UUID chatUuid)
+    public static String directContainer(UUID chatUuid)
     {
         return chatUuid.toString();
-    }
-
-    /**
-     * Returns the notification topic of this chat ({@code chat:#name@domain}).
-     *
-     * @return The topic.
-     */
-    public String topic()
-    {
-        return this.container();
     }
 
     /**

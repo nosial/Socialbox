@@ -12,6 +12,7 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.AddressInterface;
 
+import java.util.Locale;
 import java.util.Set;
 
 public record PeerAddress(String username, String domain) implements AddressInterface
@@ -25,8 +26,8 @@ public record PeerAddress(String username, String domain) implements AddressInte
      */
     public PeerAddress
     {
-        username = username == null ? null : username.toLowerCase(java.util.Locale.ROOT);
-        domain = domain == null ? null : domain.toLowerCase(java.util.Locale.ROOT);
+        username = username == null ? null : username.toLowerCase(Locale.ROOT);
+        domain = domain == null ? null : domain.toLowerCase(Locale.ROOT);
         if(!Validate.username(username))
         {
             throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid username");

@@ -14,6 +14,8 @@ import net.nosial.socialbox.objects.chats.ChatRecord;
 import net.nosial.socialbox.objects.chats.ChatTyping;
 import net.nosial.socialbox.objects.chats.DirectEvent;
 
+import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.UUID;
 
 public final class ChatCryptography
@@ -120,7 +122,7 @@ public final class ChatCryptography
     public static byte[] sealSignal(byte[] key, String chat, long epoch, ChatTyping signal)
     {
         byte[] sealed = Cryptography.seal(key, SyncCryptography.pad(Codec.encode(Encoding.MSGPACK, signal)), signalAad(chat, epoch));
-        return java.nio.ByteBuffer.allocate(Long.BYTES + sealed.length).putLong(epoch).put(sealed).array();
+        return ByteBuffer.allocate(Long.BYTES + sealed.length).putLong(epoch).put(sealed).array();
     }
 
     /**
@@ -137,7 +139,7 @@ public final class ChatCryptography
             throw new CryptographyException("Malformed chat signal");
         }
 
-        return java.nio.ByteBuffer.wrap(sealed).getLong();
+        return ByteBuffer.wrap(sealed).getLong();
     }
 
     /**
@@ -152,7 +154,7 @@ public final class ChatCryptography
     public static ChatTyping openSignal(byte[] key, String chat, byte[] sealed)
     {
         long epoch = signalEpoch(sealed);
-        byte[] body = java.util.Arrays.copyOfRange(sealed, Long.BYTES, sealed.length);
+        byte[] body = Arrays.copyOfRange(sealed, Long.BYTES, sealed.length);
         byte[] plaintext = SyncCryptography.unpad(Cryptography.unseal(key, body, signalAad(chat, epoch)));
         try
         {

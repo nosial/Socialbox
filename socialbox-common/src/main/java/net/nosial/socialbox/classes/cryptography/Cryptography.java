@@ -226,7 +226,7 @@ public final class Cryptography
      */
     public static String hashHex(byte[] data)
     {
-        return java.util.HexFormat.of().formatHex(hash(data));
+        return HexFormat.of().formatHex(hash(data));
     }
 
     /**

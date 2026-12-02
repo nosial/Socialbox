@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.chats;
 
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
@@ -21,7 +22,7 @@ import java.util.UUID;
  *     chat-message(a session key of author) = {chat: str, message_uuid: bytes, author: str, kind: str, target: bytes,
  *                                              reply_to: bytes, content_sha256: bytes, time: int}
  * </pre>
- * {@code chat} is a group chat's address, or {@code direct:<hex chat id>}. Edits, deletions, reactions and read
+ * {@code chat} is a group chat's address, or {@code direct:<chat id>}. Edits, deletions, reactions and read
  * markers are messages too, naming their {@code target}; a reply names the message it answers. Only the author signs
  * a message, so no server can forge or alter one; readers check the signer against the author's account log.
  *
@@ -39,11 +40,10 @@ import java.util.UUID;
 public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, ChatMessageKind kind, UUID targetUuid, UUID replyToUuid, byte[] contentSha256,
                           long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
-
     /**
-     * The longest chat name a message names.
+     * The prefix of a direct chat's name.
      */
-    public static final int MAX_CHAT = 320;
+    public static final String DIRECT_PREFIX = "direct:";
 
     /**
      * Creates a signed message.
@@ -71,11 +71,45 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
      * Returns the chat name of a direct chat.
      *
      * @param chatUuid The direct chat's id.
-     * @return {@code direct:<hex chat id>}.
+     * @return {@code direct:<chat id>}.
      */
     public static String direct(UUID chatUuid)
     {
-        return "direct:" + chatUuid;
+        return DIRECT_PREFIX + chatUuid;
+    }
+
+    /**
+     * Returns whether a chat name names a direct chat.
+     *
+     * @param chat The chat name, may be null.
+     * @return True for {@code direct:<chat id>}.
+     */
+    public static boolean isDirect(String chat)
+    {
+        return chat != null && chat.startsWith(DIRECT_PREFIX);
+    }
+
+    /**
+     * Returns the id of the direct chat a chat name names.
+     *
+     * @param chat The chat name, may be null.
+     * @return The direct chat's id, or null if the name is not a well formed direct chat name.
+     */
+    public static UUID parseDirect(String chat)
+    {
+        if(!isDirect(chat))
+        {
+            return null;
+        }
+
+        try
+        {
+            return UUID.fromString(chat.substring(DIRECT_PREFIX.length()));
+        }
+        catch(IllegalArgumentException e)
+        {
+            return null;
+        }
     }
 
     /**
@@ -114,7 +148,7 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
     @Override
     public boolean isWellFormed()
     {
-        if(this.chat == null || this.chat.isEmpty() || this.chat.length() > MAX_CHAT || !Uuids.isValid(this.messageUuid) ||
+        if(this.chat == null || this.chat.isEmpty() || this.chat.length() > Validate.MAX_ADDRESS_LENGTH || !Uuids.isValid(this.messageUuid) ||
                 this.kind == null || this.author == null || this.author.isHost() || this.contentSha256 == null ||
                 this.contentSha256.length != Cryptography.HASH_LENGTH || (this.replyToUuid != null && !Uuids.isValid(this.replyToUuid)) ||
                 (this.targetUuid != null && !Uuids.isValid(this.targetUuid)))

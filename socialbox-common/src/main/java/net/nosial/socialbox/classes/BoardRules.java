@@ -14,6 +14,8 @@ import net.nosial.socialbox.objects.boards.BoardItem;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.boards.BoardState;
 
+import java.util.Comparator;
+
 public final class BoardRules
 {
     /**
@@ -427,13 +429,13 @@ public final class BoardRules
      * @param sort The sort.
      * @return The comparator.
      */
-    public static java.util.Comparator<BoardItemView> order(BoardSort sort)
+    public static Comparator<BoardItemView> order(BoardSort sort)
     {
-        java.util.Comparator<BoardItemView> newest = java.util.Comparator.comparingLong((BoardItemView view) -> view.item().time()).reversed();
+        Comparator<BoardItemView> newest = Comparator.comparingLong((BoardItemView view) -> view.item().time()).reversed();
         return switch(sort)
         {
-            case TOP -> java.util.Comparator.comparingLong(BoardItemView::score).reversed().thenComparing(newest);
-            case HOT -> java.util.Comparator.comparing(BoardItemView::pinned).thenComparingDouble(BoardRules::hot).reversed();
+            case TOP -> Comparator.comparingLong(BoardItemView::score).reversed().thenComparing(newest);
+            case HOT -> Comparator.comparing(BoardItemView::pinned).thenComparingDouble(BoardRules::hot).reversed();
             default -> newest;
         };
     }

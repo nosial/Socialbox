@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.chats.ChatContentType;
 import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -7,6 +8,7 @@ import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.shareables.Shareable;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -106,18 +108,18 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
         }
 
         // A command entity covers exactly a command: /name or /name:bot@domain
-        if(this.entities.stream().anyMatch(entity -> entity.type() == net.nosial.socialbox.enums.ChatEntityType.COMMAND &&
+        if(this.entities.stream().anyMatch(entity -> entity.type() == ChatEntityType.COMMAND &&
                 ChatEntity.commandOf(this.text.substring(entity.offset(), entity.offset() + entity.length())) == null))
         {
             return false;
         }
 
-        if(this.reaction != null && this.reaction.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_REACTION_BYTES)
+        if(this.reaction != null && this.reaction.getBytes(StandardCharsets.UTF_8).length > MAX_REACTION_BYTES)
         {
             return false;
         }
 
-        return this.key == null || (this.key.length == 32 && this.epoch > 0);
+        return this.key == null || (this.key.length == Cryptography.KEY_LENGTH && this.epoch > 0);
     }
 
     /**

@@ -13,6 +13,7 @@ import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public record DnsRecord(String host, int port, boolean tls, CryptographyParameters crypto, List<HostKey> keys)
@@ -24,12 +25,12 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
     {
         if(!Validate.host(host))
         {
-            throw new ResolutionException("The DNS record names an invalid host");
+            throw new IllegalArgumentException( "The DNS record names an invalid host");
         }
 
         if(!Validate.port(port))
         {
-            throw new ResolutionException("The DNS record names an invalid port");
+            throw new IllegalArgumentException( "The DNS record names an invalid port");
         }
 
         keys = List.copyOf(keys);
@@ -40,13 +41,13 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
      *
      * @param txt The record text, with split strings already concatenated.
      * @return The parsed record.
-     * @throws ResolutionException If the record is not a valid SB record.
+     * @throws SocialboxException If the record is not a valid SB record.
      */
     public static DnsRecord parse(String txt)
     {
         if(txt == null)
         {
-            throw new ResolutionException("The DNS record is empty");
+            throw new IllegalArgumentException( "The DNS record is empty");
         }
 
         Map<String, String> parameters = new HashMap<>();
@@ -58,18 +59,18 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
                 continue;
             }
 
-            parameters.putIfAbsent(part.substring(0, separator).trim().toLowerCase(), part.substring(separator + 1).trim());
+            parameters.putIfAbsent(part.substring(0, separator).trim().toLowerCase(Locale.ROOT), part.substring(separator + 1).trim());
         }
 
         if(!Protocol.DNS_VERSION.equals(parameters.get("v")))
         {
-            throw new ResolutionException("The DNS record is not a Socialbox SB record");
+            throw new IllegalArgumentException( "The DNS record is not a Socialbox SB record");
         }
 
         String hostValue = parameters.get("host");
         if(hostValue == null || hostValue.isEmpty())
         {
-            throw new ResolutionException("The DNS record does not name the server's host");
+            throw new IllegalArgumentException( "The DNS record does not name the server's host");
         }
 
         // A record without a port is served on the standard web port, like any website
@@ -87,7 +88,7 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
             }
             catch(NumberFormatException e)
             {
-                throw new ResolutionException("The DNS record names an invalid port");
+                throw new IllegalArgumentException( "The DNS record names an invalid port");
             }
         }
 
@@ -97,7 +98,7 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
             String algorithm = parameters.get(role.getName());
             if(algorithm == null || algorithm.isEmpty())
             {
-                throw new ResolutionException(String.format("The DNS record does not specify the '%s' algorithm", role.getName()));
+                throw new IllegalArgumentException( String.format("The DNS record does not specify the '%s' algorithm", role.getName()));
             }
 
             cryptoMap.put(role.getName(), algorithm);
@@ -106,7 +107,7 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
         String keysValue = parameters.get("keys");
         if(keysValue == null || keysValue.isEmpty())
         {
-            throw new ResolutionException("The DNS record does not publish any host key");
+            throw new IllegalArgumentException( "The DNS record does not publish any host key");
         }
 
         List<HostKey> keys = new ArrayList<>();
@@ -120,14 +121,14 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
                 }
             }
         }
-        catch(SocialboxException e)
+        catch(SocialboxException | CryptographyException | IllegalArgumentException e)
         {
-            throw new ResolutionException("The DNS record contains a malformed host key", e);
+            throw new IllegalArgumentException("The DNS record contains a malformed host key", e);
         }
 
         if(keys.isEmpty() || keys.size() > 4)
         {
-            throw new ResolutionException("The DNS record must publish between 1 and 4 host keys");
+            throw new IllegalArgumentException( "The DNS record must publish between 1 and 4 host keys");
         }
 
         return new DnsRecord(host, port, tls, Codec.convert(cryptoMap, CryptographyParameters.class), keys);

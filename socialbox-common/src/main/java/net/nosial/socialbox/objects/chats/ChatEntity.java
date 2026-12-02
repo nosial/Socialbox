@@ -2,6 +2,7 @@ package net.nosial.socialbox.objects.chats;
 
 import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.bots.BotCommand;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,7 +19,8 @@ import java.util.regex.Pattern;
 public record ChatEntity(ChatEntityType type, int offset, int length, String url, PeerAddress mention)
 {
     public static final int MAX_URL = 8_192;
-    private static final Pattern COMMAND = Pattern.compile("^/([a-z0-9_]{1,32})(?::([a-z0-9._-]+@[a-z0-9.-]+))?$");
+    private static final Pattern COMMAND = Pattern.compile("^/(" + BotCommand.NAME_REGEX +
+            ")(?::([a-z0-9._-]+@[a-z0-9.-]+))?$");
 
     /**
      * Returns whether the entity is well formed within a text of a length.

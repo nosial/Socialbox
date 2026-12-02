@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.shareables;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
@@ -29,6 +30,6 @@ public record ContactCard(PeerAddress address, TypedKey accountKey, long logSeq,
     public boolean isWellFormed()
     {
         return this.address != null && !this.address.isHost() && this.accountKey != null && this.logSeq >= 0 && this.logHash != null &&
-                this.logHash.length == 32 && (this.displayName == null || this.displayName.length() <= MAX_NAME);
+                this.logHash.length == Cryptography.HASH_LENGTH && (this.displayName == null || this.displayName.length() <= MAX_NAME);
     }
 }

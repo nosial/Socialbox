@@ -6,6 +6,7 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.Locale;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -147,7 +148,7 @@ public final class Totp
      */
     public static byte[] base32Decode(String data)
     {
-        String normalized = data.replace("=", "").replace(" ", "").toUpperCase(java.util.Locale.ROOT);
+        String normalized = data.replace("=", "").replace(" ", "").toUpperCase(Locale.ROOT);
         ByteBuffer output = ByteBuffer.allocate(normalized.length() * 5 / 8);
         int buffer = 0;
         int bits = 0;

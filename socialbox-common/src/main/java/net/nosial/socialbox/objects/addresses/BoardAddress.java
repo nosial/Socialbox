@@ -7,6 +7,8 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 
+import java.util.UUID;
+
 /**
  * Address of a board space.
  * <p>
@@ -80,7 +82,7 @@ public record BoardAddress(String name, String domain) implements SpaceAddressIn
      * @param postUuid The post.
      * @return The topic, {@code !name@domain#<post uuid>}.
      */
-    public String thread(java.util.UUID postUuid)
+    public String thread(UUID postUuid)
     {
         return this + "#" + postUuid;
     }

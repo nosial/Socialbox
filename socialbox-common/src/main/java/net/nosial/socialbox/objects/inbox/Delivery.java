@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.inbox.InboxKind;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
@@ -29,7 +30,8 @@ public record Delivery(UUID deliveryUuid, PeerAddress recipient, long generation
     /**
      * The length of a sealed message key: the 32 byte key and the AEAD tag.
      */
-    public static final int SEALED_KEY_LENGTH = 32 + 16;
+    public static final int SEALED_KEY_LENGTH = Cryptography.KEY_LENGTH +
+            Cryptography.TAG_LENGTH;
 
     /**
      * Returns the number of bytes the delivery occupies, as counted against quotas.

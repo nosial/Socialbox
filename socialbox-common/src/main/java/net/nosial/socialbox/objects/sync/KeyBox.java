@@ -3,6 +3,8 @@ package net.nosial.socialbox.objects.sync;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
+import java.util.List;
+
 /**
  * The root secrets of every generation up to {@code generation}, sealed to one recipient: a session (identified by
  * its signing key and sealed to its kex key) or the account (sealed to the account kex key). Only the newest box of
@@ -14,7 +16,7 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  * @param chain The account's root chain, newest first (filled by the server when a session fetches its box).
  * @param box The sealed secrets.
  */
-public record KeyBox(TypedKey recipient, long generation, SealedKey box, java.util.List<RootLink> chain)
+public record KeyBox(TypedKey recipient, long generation, SealedKey box, List<RootLink> chain)
 {
     /**
      * Creates a box without the chain (as sent in an account log append).
@@ -33,6 +35,6 @@ public record KeyBox(TypedKey recipient, long generation, SealedKey box, java.ut
      */
     public KeyBox
     {
-        chain = chain == null ? java.util.List.of() : java.util.List.copyOf(chain);
+        chain = chain == null ? List.of() : List.copyOf(chain);
     }
 }

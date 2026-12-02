@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -7,6 +8,7 @@ import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -22,7 +24,11 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class SyncCryptography
 {
@@ -396,7 +402,7 @@ public final class SyncCryptography
      */
     public static List<byte[]> unwind(AccountState state, long generation, byte[] newest, List<RootLink> chain)
     {
-        java.util.Map<Long, byte[]> links = new java.util.HashMap<>();
+        Map<Long, byte[]> links = new HashMap<>();
         for(RootLink link : chain == null ? List.<RootLink>of() : chain)
         {
             if(link != null && link.sealed() != null)
@@ -405,7 +411,7 @@ public final class SyncCryptography
             }
         }
 
-        java.util.LinkedList<byte[]> secrets = new java.util.LinkedList<>();
+        LinkedList<byte[]> secrets = new LinkedList<>();
         byte[] current = newest;
         for(long g = generation; g >= 1; g--)
         {
@@ -491,11 +497,11 @@ public final class SyncCryptography
      * @return The generation to append.
      * @throws IllegalArgumentException If no session would be a member.
      */
-    public static GenerationDraft draftGeneration(PeerAddress address, AccountState state, List<AccountLogEntry> preceding, java.util.Set<TypedKey> exclude,
+    public static GenerationDraft draftGeneration(PeerAddress address, AccountState state, List<AccountLogEntry> preceding, Set<TypedKey> exclude,
                                                   byte[] previousSecret, SigningKeyPair accountKey)
     {
         AccountState next = state.apply(preceding);
-        List<TypedKey> members = next.getActiveSessions().stream().map(net.nosial.socialbox.objects.accounts.AccountSession::signingKey)
+        List<TypedKey> members = next.getActiveSessions().stream().map(AccountSession::signingKey)
                 .filter(key -> !exclude.contains(key)).toList();
         if(members.isEmpty())
         {
@@ -505,7 +511,7 @@ public final class SyncCryptography
         byte[] secret = generateRootSecret();
         long number = next.getGenerations().size() + 1;
         List<AccountLogEntry> entries = new ArrayList<>(preceding);
-        entries.add(AccountLogEntry.create(next, address, net.nosial.socialbox.enums.accounts.AccountLogEntryType.GENERATION,
+        entries.add(AccountLogEntry.create(next, address, AccountLogEntryType.GENERATION,
                 encryptionKeyPair(address, number, secret).publicKey(), null, members, accountKey));
 
         List<KeyBox> boxes = new ArrayList<>();
