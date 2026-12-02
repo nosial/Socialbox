@@ -1,12 +1,13 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.UUID;
 
 public final class Uuids
 {
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     /**
      * Returns a new time-ordered identifier (UUIDv7).
      *
@@ -14,8 +15,7 @@ public final class Uuids
      */
     public static UUID generate()
     {
-        byte[] bytes = new byte[16];
-        RANDOM.nextBytes(bytes);
+        byte[] bytes = Cryptography.randomBytes(16);
         long millis = System.currentTimeMillis();
         for(int i = 0; i < 6; i++)
         {
@@ -40,7 +40,7 @@ public final class Uuids
             throw new IllegalArgumentException("A hash of at least 16 bytes is needed");
         }
 
-        byte[] bytes = java.util.Arrays.copyOf(hash, 16);
+        byte[] bytes = Arrays.copyOf(hash, 16);
         bytes[6] = (byte) ((bytes[6] & 0x0F) | 0x80);
         bytes[8] = (byte) ((bytes[8] & 0x3F) | 0x80);
         return of(bytes);
