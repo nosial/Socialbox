@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.inbox;
 
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.inbox.InboxKind;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
@@ -98,6 +99,6 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
     {
         return this.sender != null && (!this.sender.isHost() || this.kind == InboxKind.NOTIFICATION) && this.recipient != null &&
                 !this.recipient.isHost() && Uuids.isValid(this.deliveryUuid) && Uuids.isValid(this.messageUuid) && this.kind != null && this.kind != InboxKind.UNKNOWN && this.summarySha256 != null &&
-                this.summarySha256.length == 32 && this.bodySha256 != null && this.bodySha256.length == 32;
+                this.summarySha256.length == Cryptography.HASH_LENGTH && this.bodySha256 != null && this.bodySha256.length == Cryptography.HASH_LENGTH;
     }
 }
