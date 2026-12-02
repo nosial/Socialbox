@@ -58,7 +58,22 @@ public enum HttpHeader implements NamedEnumInterface
     /**
      * The chunk index of a data plane request.
      */
-    CHUNK("Socialbox-Chunk");
+    CHUNK("Socialbox-Chunk"),
+
+    /**
+     * The proxy ticket a tunneled request travels with (proxy).
+     */
+    PROXY_TICKET("Socialbox-Proxy-Ticket"),
+
+    /**
+     * The target server's path a tunneled request is for (proxy).
+     */
+    PROXY_PATH("Socialbox-Proxy-Path"),
+
+    /**
+     * A peer server's attestation that it forwards the request for one of its users
+     */
+    PEER("Socialbox-Peer");
 
     private final String name;
 
@@ -76,5 +91,16 @@ public enum HttpHeader implements NamedEnumInterface
     public String getName()
     {
         return this.name;
+    }
+
+    /**
+     * Returns whether a header is one of the protocol's own: its name starts with {@code Socialbox-} (any case).
+     *
+     * @param name The header name.
+     * @return True for the protocol's headers.
+     */
+    public static boolean isProtocolHeader(String name)
+    {
+        return name != null && name.regionMatches(true, 0, "Socialbox-", 0, "Socialbox-".length());
     }
 }
