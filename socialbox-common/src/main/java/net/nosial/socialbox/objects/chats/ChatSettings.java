@@ -22,7 +22,7 @@ import net.nosial.socialbox.objects.files.FileReference;
  * @param remote Whether accounts of other domains may write.
  * @param cleanup Auto Cleanup, content inactive for longer than this is removed by the origin (ms); 0 keeps it. On by
  *                default (two weeks); pinned content and governance are always kept.
- * @param picture The group's display picture (core section 12.1), a file of the group's container; null if none.
+ * @param picture The group's display picture, a file of the group's container; null if none.
  */
 public record ChatSettings(String title, String description, SpacePosting posting, SpaceJoin join, boolean files, boolean reactions, int slowMode,
                            boolean history, boolean listed, boolean remote, long cleanup, FileReference picture) implements SpaceSettingsInterface
