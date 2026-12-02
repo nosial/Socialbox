@@ -188,12 +188,6 @@ public enum StandardError implements CodedEnumInterface
     SYNC_CONFLICT(-6000),
 
     /**
-     * A notification response names a notification this server did not send to the caller, or an action it does not
-     * have.
-     */
-    NOTIFICATION_INVALID(-7000),
-
-    /**
      * The file's upload is not complete.
      */
     FILE_NOT_COMPLETE(-10001),
@@ -214,6 +208,11 @@ public enum StandardError implements CodedEnumInterface
     CHUNK_INVALID(-10004),
 
     /**
+     * A file cannot be a display picture (section 12.1); {@code data.reason} names the rule it breaks.
+     */
+    PICTURE_INVALID(-10005),
+
+    /**
      * The recipient does not exist or cannot receive mail.
      */
     RECIPIENT_NOT_FOUND(-20001),
@@ -232,11 +231,6 @@ public enum StandardError implements CodedEnumInterface
      * The chat's slow mode allows no message from this account yet.
      */
     CHAT_SLOW_MODE(-40007),
-
-    /**
-     * The direct chat relay no longer holds what the cursor asks for: catch up from another device.
-     */
-    CHAT_RELAY_RESET(-40008),
 
     /**
      * The recipient's server holds no direct chat between these accounts yet (the recipient has not registered it).
@@ -456,6 +450,58 @@ public enum StandardError implements CodedEnumInterface
             case SERVER_ERROR -> 500;
             case SERVER_UNAVAILABLE -> 503;
             default -> throw new IllegalStateException(this + " is an RPC error and has no HTTP status");
+        };
+    }
+
+    /**
+     * Returns the transport error an HTTP status stands for when an answer carries no transport code (an intermediary,
+     * or a server's front end, answered): the reverse of {@link #getHttpStatus()}, with anything unknown meaning the
+     * server is unavailable.
+     *
+     * @param status The HTTP status.
+     * @return The transport error.
+     */
+    public static StandardError fromHttpStatus(int status)
+    {
+        return switch(status)
+        {
+            case 400 -> RPC_BAD_REQUEST;
+            case 401 -> SESSION_NOT_FOUND;
+            case 403 -> HANDSHAKE_REFUSED;
+            case 404 -> TRANSPORT_DISABLED;
+            case 413 -> REQUEST_TOO_LARGE;
+            case 429 -> TOO_MANY_REQUESTS;
+            case 500 -> SERVER_ERROR;
+            default -> SERVER_UNAVAILABLE;
+        };
+    }
+
+    /**
+     * Returns the HTTP status the data plane ({@code /data}, core section 6.7) answers an RPC error with; its answers
+     * carry the error's own code in the {@code Socialbox-Error} header, so the status only helps intermediaries.
+     *
+     * @return The HTTP status.
+     */
+    public int getDataPlaneStatus()
+    {
+        return switch(this)
+        {
+            case TRANSFER_INVALID,
+                 NOT_FOUND,
+                 ACCESS_INVALID,
+                 PROXY_TICKET_INVALID -> 404;
+            case FORBIDDEN,
+                 UNAUTHORIZED,
+                 PROXY_REFUSED -> 403;
+            case FILE_NOT_COMPLETE,
+                 FILE_IMMUTABLE,
+                 CONFLICT -> 409;
+            case LIMIT_EXCEEDED,
+                 QUOTA_EXCEEDED -> 413;
+            case RATE_LIMITED -> 429;
+            case INTERNAL_SERVER_ERROR,
+                 UNKNOWN -> 500;
+            default -> this.isTransport() ? this.getHttpStatus() : 400;
         };
     }
 }
