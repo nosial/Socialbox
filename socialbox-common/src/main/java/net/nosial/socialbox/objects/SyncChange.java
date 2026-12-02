@@ -1,7 +1,7 @@
 package net.nosial.socialbox.objects;
 
 /**
- * One changed record of an account's sync store, as announced by a {@code sync.changed} event. The event only says
+ * One changed record of an account's sync store, as carried by the {@code sync} update stream. The stream only says
  * that a record changed; sessions fetch the record itself to learn what changed.
  *
  * @param recordId The opaque identifier of the record.
