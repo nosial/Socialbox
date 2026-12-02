@@ -1,6 +1,5 @@
 package net.nosial.socialbox.objects.spaces;
 
-
 /**
  * The secrets of one epoch of a private space. Every member holds the member secret; the owner and administrators who
  * manage members also hold the administrator secret.
