@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.enums.spaces.RecordClass;
 import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -192,7 +193,7 @@ public final class SpaceCryptography
      * @param pictureUuid The container file that is the space's picture, null for none.
      * @return The digest.
      */
-    public static byte[] digestPolicy(long cleanup, java.util.UUID pictureUuid)
+    public static byte[] digestPolicy(long cleanup, UUID pictureUuid)
     {
         return digest(new LpWriter().integer(cleanup).uuid(pictureUuid));
     }
@@ -230,7 +231,7 @@ public final class SpaceCryptography
         LpWriter writer = new LpWriter().integer(records.size());
         for(SealedRecord record : records)
         {
-            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? net.nosial.socialbox.enums.spaces.RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed()));
+            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed()));
         }
 
         return digest(writer);
