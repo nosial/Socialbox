@@ -18,18 +18,18 @@ public record SealedEnvelope(EnvelopeHeader header, byte[] payload)
     /**
      * The smallest payload: a nonce and an authentication tag.
      */
-    public static final int MIN_PAYLOAD_SIZE = Cryptography.NONCE_LENGTH + 16;
+    public static final int MIN_PAYLOAD_SIZE = Cryptography.SEAL_OVERHEAD;
 
     /**
      * Validates the parts.
      *
-     * @throws ProtocolException If a part is missing or the payload is too short.
+     * @throws SocialboxException If a part is missing or the payload is too short.
      */
     public SealedEnvelope
     {
         if(header == null || payload == null || payload.length < MIN_PAYLOAD_SIZE)
         {
-            throw new ProtocolException("Envelope is too short");
+            throw new IllegalArgumentException("Envelope is too short");
         }
     }
 
@@ -38,7 +38,7 @@ public record SealedEnvelope(EnvelopeHeader header, byte[] payload)
      *
      * @param envelope The envelope bytes.
      * @return The envelope.
-     * @throws ProtocolException If the envelope is malformed.
+     * @throws SocialboxException If the envelope is malformed.
      */
     public static SealedEnvelope fromBytes(byte[] envelope)
     {
