@@ -8,6 +8,6 @@ package net.nosial.socialbox.objects.sync;
  * @param generation The root secret generation the value is sealed under.
  * @param value The sealed, padded value, null to delete the record.
  */
-public record SyncWrite(byte[] recordId, long expectedRevision, int generation, byte[] value)
+public record SyncWrite(byte[] recordId, long expectedRevision, long generation, byte[] value)
 {
 }
