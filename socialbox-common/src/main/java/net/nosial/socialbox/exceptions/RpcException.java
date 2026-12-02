@@ -32,14 +32,4 @@ public class RpcException extends SocialboxException
     {
         return this.method;
     }
-
-    /**
-     * Returns how long to wait before calling again, for a {@code RATE_LIMITED} answer.
-     *
-     * @return Seconds, or null.
-     */
-    public Long getRetryAfter()
-    {
-        return this.getData("retry_after") instanceof Number number ? number.longValue() : null;
-    }
 }
