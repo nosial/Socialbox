@@ -21,7 +21,7 @@ public enum ServerProperty implements LimitInterface
     /**
      * The largest sealed piece of content (a mail body, a chat message, a board or private-space record, a sync value).
      */
-    MAX_CONTENT_SIZE(1024 + 28, 16L * 1024 * 1024 + 28, 2L * 1024 * 1024 + 28),
+    MAX_CONTENT_SIZE(1024 + Cryptography.SEAL_OVERHEAD, 16L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD, 2L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD),
 
     /**
      * Recipients of one mail.
@@ -54,6 +54,16 @@ public enum ServerProperty implements LimitInterface
      * How long an idle session lives.
      */
     SESSION_LIFETIME(3_600_000L, 365L * 24 * 3_600_000, 14L * 24 * 3_600_000),
+
+    /**
+     * The largest display picture (plaintext bytes) the server publishes (section 12.1); always within one file chunk.
+     */
+    MAX_PICTURE_SIZE(64L * 1024, 1024L * 1024, 256L * 1024),
+
+    /**
+     * The largest width and height of a display picture, in pixels (section 12.1).
+     */
+    MAX_PICTURE_DIMENSION(256, 2048, 1024),
 
     /**
      * Whether the server registers new accounts.
