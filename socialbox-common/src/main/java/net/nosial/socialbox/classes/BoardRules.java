@@ -1,0 +1,440 @@
+package net.nosial.socialbox.classes;
+
+import net.nosial.socialbox.enums.boards.BoardSort;
+import net.nosial.socialbox.objects.boards.BoardItemView;
+import net.nosial.socialbox.enums.boards.BoardEntryType;
+import net.nosial.socialbox.enums.boards.BoardItemKind;
+import net.nosial.socialbox.enums.boards.BoardKind;
+import net.nosial.socialbox.enums.spaces.SpacePosting;
+import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.boards.BoardEntry;
+import net.nosial.socialbox.objects.boards.BoardItem;
+import net.nosial.socialbox.objects.boards.BoardSettings;
+import net.nosial.socialbox.objects.boards.BoardState;
+
+public final class BoardRules
+{
+    /**
+     * Where an item answers or acts on another, what the rules need to know about that other item.
+     *
+     * @param author The other item's author.
+     * @param kind The other item's kind.
+     * @param deleted Whether it was deleted.
+     */
+    public record Target(PeerAddress author, BoardItemKind kind, boolean deleted)
+    {
+    }
+
+    /**
+     * Returns whether an account has a permission ({@link SpaceRoles#has}).
+     *
+     * @param state The board.
+     * @param account The account.
+     * @param permission The permission.
+     * @return True if it has it.
+     */
+    public static boolean has(BoardState state, PeerAddress account, SpacePermission permission)
+    {
+        return SpaceRoles.has(state, account, permission);
+    }
+
+    /**
+     * Returns whether an account may write at all, not banned, and of the board's domain unless the board lets other
+     * domains write (the owner and administrators always may).
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if it may write.
+     */
+    public static boolean canWrite(BoardState state, PeerAddress account)
+    {
+        if(account == null || !state.exists())
+        {
+            return false;
+        }
+
+        SpaceRole role = state.roleOf(account);
+        if(role == SpaceRole.BANNED || state.isDeleted())
+        {
+            return false;
+        }
+
+        return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || state.getSettings().remote() || account.domain().equals(state.getBoard().domain());
+    }
+
+    /**
+     * Returns whether an account takes part, anyone on a public or personal board (where nobody joins), and the
+     * owner, administrators and members of a private board. Bots take part only as administrators (the owner invites
+     * them as such, never into a private board). Whether it may write at all is {@link #canWrite}.
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if it takes part.
+     */
+    public static boolean participates(BoardState state, PeerAddress account)
+    {
+        SpaceRole role = state.roleOf(account);
+        if(account != null && account.isBot())
+        {
+            // A bot takes part only as an administrator, invited by whoever manages members, with the permissions it was
+            // invited with
+            return role == SpaceRole.ADMIN;
+        }
+
+        if(!state.isPrivate())
+        {
+            return true;
+        }
+
+        return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER;
+    }
+
+    /**
+     * Returns whether an account may start a post (or add a file to the library, when the board takes media).
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if allowed.
+     */
+    public static boolean canPost(BoardState state, PeerAddress account)
+    {
+        if(!canWrite(state, account) || state.getMutedBy(account) != null)
+        {
+            return false;
+        }
+
+        SpaceRole role = state.roleOf(account);
+        return switch(state.getSettings().posting())
+        {
+            case OWNERS -> role == SpaceRole.OWNER;
+            case ADMINS -> has(state, account, SpacePermission.POST);
+            case MEMBERS -> role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER;
+            case EVERYONE -> participates(state, account);
+        };
+    }
+
+    /**
+     * Returns whether an account may add files to the board's library, whoever may post, while the board takes media.
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if allowed.
+     */
+    public static boolean canAddFiles(BoardState state, PeerAddress account)
+    {
+        return state.exists() && state.getSettings().media() && canPost(state, account);
+    }
+
+    /**
+     * Returns whether an account may comment.
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if allowed.
+     */
+    public static boolean canComment(BoardState state, PeerAddress account)
+    {
+        return canWrite(state, account) && state.getMutedBy(account) == null && state.getSettings().comments() && participates(state, account);
+    }
+
+    /**
+     * Returns whether an account may vote.
+     *
+     * @param state The board.
+     * @param account The account.
+     * @return True if allowed.
+     */
+    public static boolean canVote(BoardState state, PeerAddress account)
+    {
+        return canWrite(state, account) && state.getMutedBy(account) == null && state.getSettings().votes() && participates(state, account);
+    }
+
+    /**
+     * Returns whether an account may moderate an item of an author ({@link SpaceRoles#canModerate}).
+     *
+     * @param state The board.
+     * @param actor The moderating account.
+     * @param author The item's author.
+     * @return True if allowed, given the matching permission.
+     */
+    public static boolean canModerate(BoardState state, PeerAddress actor, PeerAddress author)
+    {
+        return SpaceRoles.canModerate(state, actor, author);
+    }
+
+    /**
+     * Decides whether a log entry is allowed for its actor. Chaining and signatures are checked by
+     * {@link BoardState#apply(BoardEntry)}; that an entry acting on an item names its real author is checked with
+     * {@link #checkItemEntry} wherever the items are known.
+     *
+     * @param state The board before the entry.
+     * @param entry The entry.
+     * @return Why it is refused, null if allowed.
+     */
+    public static String checkEntry(BoardState state, BoardEntry entry)
+    {
+        String refusal = checkPublic(state, entry);
+        if(refusal != null)
+        {
+            return refusal;
+        }
+
+        if((entry.type() == BoardEntryType.CREATE || entry.type() == BoardEntryType.SETTINGS) && entry.settings() != null)
+        {
+            refusal = Pictures.checkSpacePicture(entry.settings().picture(), entry.board().domain());
+            if(refusal != null)
+            {
+                return refusal;
+            }
+        }
+
+        PeerAddress actor = entry.actor();
+        PeerAddress target = entry.target();
+        if(entry.type() == BoardEntryType.CREATE)
+        {
+            if(state.exists() || state.getKind() == BoardKind.PERSONAL || entry.seq() != 0 || entry.settings() == null || !entry.settings().isValid())
+            {
+                return "Only a new community or private board is created, at the start of its log, with valid settings";
+            }
+
+            if(actor != null && actor.isBot())
+            {
+                return "Bots never own a board";
+            }
+
+            return null;
+        }
+
+        if(!state.exists())
+        {
+            return "The board does not exist yet";
+        }
+
+        if(state.isDeleted())
+        {
+            return "The board was deleted";
+        }
+
+        return switch(entry.type())
+        {
+            case SETTINGS -> entry.settings() != null && entry.settings().isValid() && has(state, actor, SpacePermission.SETTINGS) ? null :
+                    "Not allowed to change the settings";
+            case ROLE -> SpaceRoles.checkRole(state, actor, target, entry.role(), entry.permissions());
+            case TRANSFER -> SpaceRoles.checkTransfer(state, actor, target, state.getKind() != BoardKind.PERSONAL);
+            case INVITE -> SpaceRoles.checkInvite(state, actor, target, entry.role(), entry.permissions());
+            case WITHDRAW, DECLINE -> SpaceRoles.checkMembership(state, entry.type().getName(), actor, target);
+            case LEAVE -> SpaceRoles.checkMembership(state, entry.type().getName(), actor, target);
+            case BAN, UNBAN, MUTE, UNMUTE -> SpaceRoles.checkRestriction(state, entry.type().getName(), actor, target, entry.until(), entry.time());
+            case JOIN -> checkJoin(state, actor);
+            case DELETE -> state.getKind() == BoardKind.PERSONAL ? "A personal board lasts as long as its account" : SpaceRoles.checkDelete(state, actor);
+            case REMOVE_ITEM, RESTORE_ITEM, LOCK, UNLOCK -> entry.itemUuid() != null && has(state, actor, SpacePermission.MODERATE) &&
+                    canModerate(state, actor, target) ? null : "Not allowed to moderate this item";
+            case PIN, UNPIN -> entry.itemUuid() != null && has(state, actor, SpacePermission.PIN) && canModerate(state, actor, target) ? null :
+                    "Not allowed to pin this item";
+            case REKEY, PURGE -> state.getKind() == BoardKind.PRIVATE && has(state, actor, SpacePermission.MEMBERS) ? null :
+                    "Only the owner and administrators who manage members rekey or purge a private board";
+            default -> "Unknown entry type";
+        };
+    }
+
+    /**
+     * Checks a join, an invited account accepts its invitation (bots never join private boards).
+     */
+    private static String checkJoin(BoardState state, PeerAddress actor)
+    {
+        if(state.roleOf(actor) != SpaceRole.VISITOR || !canWrite(state, actor) || !state.getInvited().contains(actor))
+        {
+            return state.isPrivate() ? "A private board is joined by accepting an invitation" : "Not allowed to join";
+        }
+
+        return actor.isBot() && state.isPrivate() ? "Bots never join private boards" : SpaceRoles.checkAcceptance(state, actor);
+    }
+
+    /**
+     * Checks what a public or personal board refuses because it has no members, a join other than an administrator
+     * accepting its invitation, an invitation or role as member, a visitor leaving, and settings (or a creation) that
+     * let only members post. The origin maps these refusals to {@code FORBIDDEN}; {@link #checkEntry} applies them
+     * too, so a log holding such an entry does not replay.
+     *
+     * @param state The board before the entry.
+     * @param entry The entry.
+     * @return Why it is refused, null if allowed (or if the board is private).
+     */
+    public static String checkPublic(BoardState state, BoardEntry entry)
+    {
+        String noMembers = "A public board has no members: everyone posts (a discussion) or its administrators do (a broadcast)";
+        if(entry.type() == BoardEntryType.CREATE)
+        {
+            return entry.settings() != null && entry.settings().posting() == SpacePosting.MEMBERS && state.getKind() != BoardKind.PRIVATE ? noMembers : null;
+        }
+
+        if(!state.exists() || state.isPrivate())
+        {
+            return null;
+        }
+
+        PeerAddress actor = entry.actor();
+        return switch(entry.type())
+        {
+            case JOIN -> state.getInvitation(actor) == null || !state.getInvitation(actor).isAdmin() ?
+                    "Nobody joins a public board: follow it instead (administrators join by accepting their invitation)" : null;
+            case INVITE -> entry.role() != SpaceRole.ADMIN ? "A public board has no members: invite administrators" : null;
+            case ROLE -> entry.role() == SpaceRole.MEMBER ? "A public board has no members" : null;
+            case LEAVE -> state.roleOf(actor) == SpaceRole.VISITOR ? "Only administrators leave a public board" : null;
+            case SETTINGS -> entry.settings() != null && entry.settings().posting() == SpacePosting.MEMBERS ? noMembers : null;
+            default -> null;
+        };
+    }
+
+    /**
+     * Checks an entry that acts on an item against the item itself, it must exist, the entry must name its author as
+     * the target, and only posts are locked or pinned. Called wherever the items are known, by the origin of a public
+     * board, and by the members of a private board on the records they replayed.
+     *
+     * @param entry The entry.
+     * @param item The item it acts on, null if unknown.
+     * @return Why it is refused, null if allowed (or if the entry does not act on an item).
+     */
+    public static String checkItemEntry(BoardEntry entry, Target item)
+    {
+        if(!actsOnItem(entry.type()))
+        {
+            return null;
+        }
+
+        if(item == null)
+        {
+            return "The entry acts on an item that does not exist";
+        }
+
+        if(!item.author().equals(entry.target()))
+        {
+            return "The entry does not name the item's author";
+        }
+
+        boolean postsOnly = entry.type() == BoardEntryType.PIN || entry.type() == BoardEntryType.UNPIN || entry.type() == BoardEntryType.LOCK ||
+                entry.type() == BoardEntryType.UNLOCK;
+        return postsOnly && item.kind() != BoardItemKind.POST ? "Only posts are pinned or locked" : null;
+    }
+
+    /**
+     * Returns whether an entry type acts on an item.
+     *
+     * @param type The type.
+     * @return True for removals, restorations, pins and locks.
+     */
+    public static boolean actsOnItem(BoardEntryType type)
+    {
+        return switch(type)
+        {
+            case REMOVE_ITEM, RESTORE_ITEM, PIN, UNPIN, LOCK, UNLOCK -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Decides whether an item is allowed for its author.
+     *
+     * @param state The board.
+     * @param item The item.
+     * @param target What the item answers or acts on (null for posts and files, and when it does not exist).
+     * @param mediaCount The number of files the item's content carries.
+     * @return Why it is refused, null if allowed.
+     */
+    public static String checkItem(BoardState state, BoardItem item, Target target, int mediaCount)
+    {
+        PeerAddress author = item.author();
+        BoardSettings settings = state.getSettings();
+        if(mediaCount > 0 && !settings.media())
+        {
+            return "The board does not take files";
+        }
+
+        return switch(item.kind())
+        {
+            case POST -> canPost(state, author) ? null : "Not allowed to post on this board";
+            case FILE ->
+            {
+                if(!settings.media())
+                {
+                    yield "The board does not take files";
+                }
+
+                if(mediaCount != 1)
+                {
+                    yield "A library entry holds exactly one file";
+                }
+
+                yield canAddFiles(state, author) ? null : "Not allowed to add files to this board";
+            }
+            case COMMENT ->
+            {
+                if(!settings.comments())
+                {
+                    yield "The board does not take comments";
+                }
+
+                if(target == null || target.deleted() || state.isRemoved(item.parentUuid()))
+                {
+                    yield "The answered item does not exist";
+                }
+
+                if(state.isLocked(item.rootUuid()))
+                {
+                    yield "The post is locked";
+                }
+
+                yield canComment(state, author) ? null : "Not allowed to comment on this board";
+            }
+            case EDIT, DELETE ->
+            {
+                if(target == null || target.deleted() || !author.equals(target.author()) || !canWrite(state, author))
+                {
+                    yield "Only authors edit or delete their own items";
+                }
+
+                if(item.kind() == BoardItemKind.EDIT && state.getMutedBy(author) != null)
+                {
+                    yield "Muted on this board";
+                }
+
+                yield item.kind() == BoardItemKind.EDIT && target.kind() == BoardItemKind.FILE && mediaCount != 1 ?
+                        "A library entry holds exactly one file" : null;
+            }
+            default -> "Unknown item kind";
+        };
+    }
+
+    /**
+     * Returns the hot score of a post, the order of magnitude of its score, plus its age in units of 12.5 hours. Origins
+     * rank public boards with it and clients rank private boards with it, so both orders agree.
+     *
+     * @param view The post.
+     * @return The score.
+     */
+    public static double hot(BoardItemView view)
+    {
+        double order = Math.log10(Math.max(Math.abs(view.score()), 1));
+        return Math.signum(view.score()) * order + view.item().time() / 1000.0 / 45_000.0;
+    }
+
+    /**
+     * Returns the order of posts for a sort, newest first; highest score first (newest breaking ties); or pinned first,
+     * then hottest.
+     *
+     * @param sort The sort.
+     * @return The comparator.
+     */
+    public static java.util.Comparator<BoardItemView> order(BoardSort sort)
+    {
+        java.util.Comparator<BoardItemView> newest = java.util.Comparator.comparingLong((BoardItemView view) -> view.item().time()).reversed();
+        return switch(sort)
+        {
+            case TOP -> java.util.Comparator.comparingLong(BoardItemView::score).reversed().thenComparing(newest);
+            case HOT -> java.util.Comparator.comparing(BoardItemView::pinned).thenComparingDouble(BoardRules::hot).reversed();
+            default -> newest;
+        };
+    }
+}
