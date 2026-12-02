@@ -14,7 +14,7 @@ public record HostKey(TypedKey key, long expires)
      *
      * @param value The value, e.g. "ed25519:abc/1798761600" or "ed25519:abc" (never expires).
      * @return The host key.
-     * @throws CryptographyException If the key is malformed.
+     * @throws SocialboxException If the key is malformed.
      */
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     public static HostKey parse(String value)
