@@ -57,6 +57,11 @@ public final class Protocol
     public static final String CONTENT_TYPE_SEALED = "application/vnd.socialbox.sealed";
 
     /**
+     * The content type of every display picture, a bare JPEG XL codestream.
+     */
+    public static final String PICTURE_CONTENT_TYPE = "image/jxl";
+
+    /**
      * The username every server uses when it acts as a client of another server.
      */
     public static final String HOST_USERNAME = "host";
@@ -70,19 +75,39 @@ public final class Protocol
      */
     public static boolean isCompatible(String version)
     {
-        if(version == null)
+        try
+        {
+            return parseVersion(version)[0] == parseVersion(VERSION)[0];
+        }
+        catch(IllegalArgumentException e)
         {
             return false;
         }
-
-        int dot = version.indexOf('.');
-        String major = dot < 0 ? version : version.substring(0, dot);
-        return VERSION.substring(0, VERSION.indexOf('.')).equals(major)
-                && (dot < 0 || version.substring(dot + 1).chars().allMatch(Character::isDigit))
-                && !major.isEmpty() && major.chars().allMatch(Character::isDigit);
     }
 
-    private Protocol()
+    /**
+     * Parses a "major.minor" protocol version into its two parts, each 0 to 255 (envelope headers carry them as one
+     * byte each). Every version anywhere in the protocol is read with this.
+     *
+     * @param version The version, e.g. "1.0".
+     * @return The major and minor version.
+     * @throws IllegalArgumentException If the version is malformed or a part does not fit in a byte.
+     */
+    public static int[] parseVersion(String version)
     {
+        if(version == null || !version.matches("\\d{1,3}\\.\\d{1,3}"))
+        {
+            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
+        }
+
+        int separator = version.indexOf('.');
+        int major = Integer.parseInt(version.substring(0, separator));
+        int minor = Integer.parseInt(version.substring(separator + 1));
+        if(major > 255 || minor > 255)
+        {
+            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
+        }
+
+        return new int[]{major, minor};
     }
 }
