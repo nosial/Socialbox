@@ -5,6 +5,7 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.interfaces.FileKey;
 
 import java.io.ByteArrayInputStream;
 import java.io.Closeable;
