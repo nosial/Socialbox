@@ -8,10 +8,6 @@ import net.nosial.socialbox.objects.server.ServerHello;
 
 public final class Transcript
 {
-    private Transcript()
-    {
-    }
-
     /**
      * Computes the transcript hash of a handshake.
      *
@@ -31,7 +27,7 @@ public final class Transcript
                 .str(clientHello.clientName())
                 .str(clientHello.clientVersion())
                 .uuid(serverHello.sessionUuid())
-                .key(serverHello.ephemeralKey())
+                .lp(serverHello.encapsulation() == null ? new byte[0] : serverHello.encapsulation())
                 .key(serverHello.hostKey());
         return Cryptography.hash(writer.toByteArray());
     }
