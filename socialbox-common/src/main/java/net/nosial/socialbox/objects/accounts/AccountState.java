@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -88,7 +89,8 @@ public final class AccountState
     public AccountState apply(AccountLogEntry entry)
     {
         if(entry == null || !entry.isWellFormed() || !this.address.equals(entry.address()) || entry.seq() != this.hashes.size() ||
-                !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.timestamp() < this.timestamp)
+                !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.timestamp() < this.timestamp ||
+                entry.timestamp() > System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
         {
             throw invalid("The entry is malformed or does not follow the log");
         }
