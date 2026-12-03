@@ -17,7 +17,9 @@ public enum AccountLogEntryType implements NamedEnumInterface
     SESSION_ADD,
 
     /**
-     * Revokes the session whose signing key is {@code key}, signed by the account key. Final.
+     * Revokes the session whose signing key is {@code key}, signed by the account key. Final. Names the account's
+     * relationship list heads ({@code blocks_head}, {@code revocations_head}), past which nothing the session signed
+     * counts.
      */
     SESSION_REVOKE,
 
