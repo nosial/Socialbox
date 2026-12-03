@@ -158,7 +158,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     {
         return this.algorithm == algorithmName;
     }
-    
+
     /**
      * The algorithm and seed of a private key string.
      *
