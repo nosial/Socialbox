@@ -1,7 +1,6 @@
 package net.nosial.socialbox.enums;
 
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
-import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 public enum EventType implements NamedEnumInterface

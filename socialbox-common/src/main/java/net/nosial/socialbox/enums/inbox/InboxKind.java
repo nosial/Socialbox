@@ -34,6 +34,6 @@ public enum InboxKind implements NamedEnumInterface
     /**
      * Messages function sets need to keep working; always accepted.
      */
-    SYSTEM;
+    SYSTEM
 
 }
