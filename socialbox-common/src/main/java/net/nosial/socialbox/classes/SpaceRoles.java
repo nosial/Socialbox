@@ -123,9 +123,10 @@ public final class SpaceRoles
             return "Unban the account first";
         }
 
-        if(targetRole == SpaceRole.VISITOR && role != SpaceRole.VISITOR)
+        if(targetRole == SpaceRole.VISITOR)
         {
-            return "Accounts become members by accepting an invitation, or by joining an open space";
+            return role == SpaceRole.VISITOR ? "The account is not a member" :
+                    "Accounts become members by accepting an invitation, or by joining an open space";
         }
 
         boolean leaders = role == SpaceRole.ADMIN || targetRole == SpaceRole.ADMIN;
@@ -244,6 +245,11 @@ public final class SpaceRoles
             return "Bots never own a space";
         }
 
+        if(target != null && state.getMutedBy(target) != null)
+        {
+            return "Unmute the account first";
+        }
+
         SpaceRole targetRole = state.roleOf(target);
         return target != null && (targetRole == SpaceRole.MEMBER || targetRole == SpaceRole.ADMIN) ? null : "The space is handed to one of its members or administrators";
     }
@@ -266,13 +272,38 @@ public final class SpaceRoles
         {
             case "invite" -> checkInvite(state, actor, target, null, null);
             case "ban", "unban", "mute", "unmute" -> checkRestriction(state, type, actor, target, 0, state.now());
-            case "withdraw" -> target != null && has(state, actor, SpacePermission.MEMBERS) && state.getInvited().contains(target) ? null :
-                    "Not allowed to withdraw this invitation";
+            case "withdraw" -> checkWithdraw(state, actor, target);
             case "decline" -> state.getInvited().contains(actor) ? null : "Not invited";
             case "leave" -> actorRole == SpaceRole.MEMBER || actorRole == SpaceRole.ADMIN ? null :
                     actorRole == SpaceRole.OWNER ? "The owner hands the space on before leaving" : "Not a member that can leave";
             default -> "";
         };
+    }
+
+    /**
+     * Decides a withdrawal, whoever manages members withdraws a member invitation; an invitation as administrator only
+     * its inviter, the owner, or an administrator that could have given it ({@link #checkGrant}), so nobody takes back
+     * an offer of powers beyond its own.
+     *
+     * @param state The space.
+     * @param actor The withdrawing account.
+     * @param target The invited account.
+     * @return Why it is refused, null if allowed.
+     */
+    public static String checkWithdraw(SpaceStateInterface state, PeerAddress actor, PeerAddress target)
+    {
+        if(target == null || !has(state, actor, SpacePermission.MEMBERS) || !state.getInvited().contains(target))
+        {
+            return "Not allowed to withdraw this invitation";
+        }
+
+        SpaceInvitation invitation = state.getInvitation(target);
+        if(invitation == null || !invitation.isAdmin() || actor.equals(invitation.by()) || checkGrant(state, actor, invitation.permissions()) == null)
+        {
+            return null;
+        }
+
+        return "Only the inviter, or whoever could give the same permissions, withdraws an invitation as administrator";
     }
 
     /**
