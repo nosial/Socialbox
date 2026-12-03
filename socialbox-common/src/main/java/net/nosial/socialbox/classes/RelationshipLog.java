@@ -76,13 +76,14 @@ public final class RelationshipLog
                     blockList ? "block list" : "revocation list", address));
         }
 
-        RelationshipLog log = new RelationshipLog(address, blockList, pin.seq());
-        log.requireSigned(state, entry);
         if(!entry.isWellFormed() || !address.equals(entry.address()) || entry.type().isBlockList() != blockList)
         {
             throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("The %s of %s is broken at entry %d",
                     blockList ? "block list" : "revocation list", address, pin.seq()));
         }
+
+        RelationshipLog log = new RelationshipLog(address, blockList, pin.seq());
+        log.requireSigned(state, entry);
 
         if(entry.type() == RelationshipEntryType.UNBLOCK)
         {
@@ -143,7 +144,8 @@ public final class RelationshipLog
     }
 
     /**
-     * Verifies and applies entries in order.
+     * Verifies and applies entries in order. Not atomic: when an entry fails, those before it stay applied, so a
+     * caller that catches the failure discards this list rather than reuse it.
      *
      * @param state The account's verified state, which lists every session that signed.
      * @param entries The entries that follow this list.
@@ -219,12 +221,42 @@ public final class RelationshipLog
     private void requireSigned(AccountState state, RelationshipEntry entry)
     {
         AccountSession session = state == null || !this.address.equals(state.getAddress()) ? null : state.getSession(entry.signer());
-        if(session == null || session.added() > entry.timestamp() || (session.revoked() != 0 && session.revoked() <= entry.timestamp()) ||
-                !entry.verifySignature())
+        if(session == null || session.added() > entry.timestamp() || !isWithinRevocation(session, entry) || !entry.verifySignature())
         {
             throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("Entry %d of the %s of %s is not signed by one of its sessions",
                     entry.seq(), this.blockList ? "block list" : "revocation list", this.address));
         }
+
+        // Each revocation fixed the list as it stood then: a list that differs at that position was rewritten
+        for(AccountSession revoked : state.getSessions())
+        {
+            RelationshipHead head = this.blockList ? revoked.blocksHead() : revoked.revocationsHead();
+            if(head != null && head.seq() == entry.seq() && !Arrays.equals(head.hash(), entry.hash()))
+            {
+                throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("The %s of %s differs at entry %d from the one a " +
+                        "session revocation named", this.blockList ? "block list" : "revocation list", this.address, entry.seq()));
+            }
+        }
+    }
+
+    /**
+     * Returns whether a session may have signed an entry: an active session any, a revoked one only entries up to the
+     * list head its revocation named (signed by the account key, and checked against the list by its server under the
+     * same lock as appends), so a revoked key cannot add entries later, whatever time it signs.
+     *
+     * @param session The signing session.
+     * @param entry The entry.
+     * @return True if the entry lies within what the session could sign.
+     */
+    public static boolean isWithinRevocation(AccountSession session, RelationshipEntry entry)
+    {
+        if(session.isActive())
+        {
+            return true;
+        }
+
+        RelationshipHead head = entry.type().isBlockList() ? session.blocksHead() : session.revocationsHead();
+        return head != null && entry.seq() <= head.seq();
     }
 
     /**
