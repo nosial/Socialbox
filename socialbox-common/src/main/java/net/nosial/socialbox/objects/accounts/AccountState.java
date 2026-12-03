@@ -118,7 +118,7 @@ public final class AccountState
                     throw invalid("The session was added before");
                 }
 
-                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.timestamp(), 0, SessionStatus.ACTIVE));
+                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.timestamp(), 0, SessionStatus.ACTIVE, null, null));
             }
             case SESSION_REVOKE ->
             {
@@ -129,7 +129,7 @@ public final class AccountState
                 }
 
                 newSessions.put(entry.key(), new AccountSession(session.signingKey(), session.kexKey(), session.added(), entry.timestamp(),
-                        SessionStatus.REVOKED));
+                        SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead()));
             }
             case GENERATION ->
             {
