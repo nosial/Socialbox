@@ -48,7 +48,7 @@ public final class SyncCryptography
      */
     public static KeyExchangeKeyPair accountKexKeyPair(PeerAddress address, SigningKeyPair accountKeyPair)
     {
-        return Cryptography.keyExchangeKeyPairFromPrivate(Cryptography.deriveKey(DomainLabel.ACCOUNT_KEX,
+        return Cryptography.keyExchangeKeyPairFromSeed(Cryptography.deriveKey(DomainLabel.ACCOUNT_KEX,
                 new LpWriter().str(address.toString()).toByteArray(), accountKeyPair.seed()));
     }
 
@@ -72,7 +72,7 @@ public final class SyncCryptography
      */
     public static KeyExchangeKeyPair encryptionKeyPair(PeerAddress address, long generation, byte[] rootSecret)
     {
-        return Cryptography.keyExchangeKeyPairFromPrivate(Cryptography.deriveKey(DomainLabel.ENCRYPTION_KEY,
+        return Cryptography.keyExchangeKeyPairFromSeed(Cryptography.deriveKey(DomainLabel.ENCRYPTION_KEY,
                 new LpWriter().str(address.toString()).integer(generation).toByteArray(), rootSecret));
     }
 
