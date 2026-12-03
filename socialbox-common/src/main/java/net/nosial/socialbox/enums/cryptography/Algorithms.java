@@ -5,14 +5,18 @@ import net.nosial.socialbox.interfaces.NamedEnumInterface;
 public enum Algorithms implements NamedEnumInterface
 {
     /**
-     * Ed25519 signatures (RFC 8032, pure). 32 byte public key and seed, 64 byte signature.
+     * ML-DSA-65 signatures (FIPS 204, pure, empty context), NIST security category 3. The private key is the 32 byte
+     * seed {@code xi} of {@code ML-DSA.KeyGen_internal}; 1952 byte public key, 3309 byte signature.
      */
-    ED25519("ed25519"),
+    ML_DSA_65("ml-dsa-65", 1952, 3309),
 
     /**
-     * X25519 key agreement (RFC 7748). 32 byte keys; an all-zero shared secret is rejected.
+     * Hybrid key encapsulation of ML-KEM-768 (FIPS 203) and X25519 (RFC 7748): secure while either one holds. The
+     * private key is a 32 byte seed; the public key is {@code mlkem768_pk (1184) || x25519_pk (32)} and the
+     * ciphertext {@code mlkem768_ct (1088) || x25519_ephemeral_pk (32)}. The shared secret combines both halves with
+     * HKDF, bound to the ciphertext and the public key.
      */
-    X25519("x25519"),
+    X25519_MLKEM768("x25519-mlkem768", 1216, 1120),
 
     /**
      * HKDF with HMAC-SHA256 (RFC 5869).
@@ -40,14 +44,54 @@ public enum Algorithms implements NamedEnumInterface
     PBKDF2_SHA256("pbkdf2-sha256");
 
     private final String name;
+    private final int publicKeyLength;
+    private final int outputLength;
+
     Algorithms(String name)
     {
+        this(name, 0, 0);
+    }
+
+    Algorithms(String name, int publicKeyLength, int outputLength)
+    {
         this.name = name;
+        this.publicKeyLength = publicKeyLength;
+        this.outputLength = outputLength;
     }
 
     @Override
     public String getName()
     {
         return this.name;
+    }
+
+    /**
+     * Returns whether this algorithm has public keys (a signature or key encapsulation algorithm).
+     *
+     * @return True for public key algorithms.
+     */
+    public boolean isPublicKey()
+    {
+        return this.publicKeyLength > 0;
+    }
+
+    /**
+     * Returns the length of a raw public key.
+     *
+     * @return The length in bytes, 0 for algorithms without public keys.
+     */
+    public int getPublicKeyLength()
+    {
+        return this.publicKeyLength;
+    }
+
+    /**
+     * Returns the length of a signature (signature algorithms) or a ciphertext (key encapsulation algorithms).
+     *
+     * @return The length in bytes, 0 for algorithms without public keys.
+     */
+    public int getOutputLength()
+    {
+        return this.outputLength;
     }
 }
