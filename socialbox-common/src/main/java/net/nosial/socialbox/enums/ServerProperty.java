@@ -66,6 +66,22 @@ public enum ServerProperty implements LimitInterface
     MAX_PICTURE_DIMENSION(256, 2048, 1024),
 
     /**
+     * The most frames an animated display picture may have (section 12.1); a still picture is one frame.
+     */
+    MAX_PICTURE_FRAMES(2, 1_000, 120),
+
+    /**
+     * The longest one loop of an animated display picture may play, in milliseconds (section 12.1).
+     */
+    MAX_PICTURE_DURATION(1_000, 60_000, 10_000),
+
+    /**
+     * The most pixels a display picture may decode to, over all its frames: frames times width times height
+     * (section 12.1). Never less than a still at the largest {@link #MAX_PICTURE_DIMENSION}.
+     */
+    MAX_PICTURE_PIXELS(2048L * 2048, 256L * 1024 * 1024, 16L * 1024 * 1024),
+
+    /**
      * Whether the server registers new accounts.
      */
     REGISTRATION(0, 1, 0, true);
