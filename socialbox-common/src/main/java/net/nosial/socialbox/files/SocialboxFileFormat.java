@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public record SocialboxFile(String mime, Map<String, Object> properties, byte[] object, Map<String, Blob> blobs)
+public record SocialboxFileFormat(String mime, Map<String, Object> properties, byte[] object, Map<String, Blob> blobs)
 {
     public static final String MAIL = "socialbox/mail";
     public static final String MAIL_EXTENSION = ".sbm";
@@ -57,7 +57,7 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
     /**
      * Normalizes the maps.
      */
-    public SocialboxFile
+    public SocialboxFileFormat
     {
         Map<String, Object> clean = new LinkedHashMap<>(properties == null ? Map.of() : properties);
         clean.remove("protection");
@@ -75,9 +75,9 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
      * @param blobs The blobs, may be null.
      * @return The file.
      */
-    public static SocialboxFile of(String mime, Map<String, Object> properties, Object object, Map<String, Blob> blobs)
+    public static SocialboxFileFormat of(String mime, Map<String, Object> properties, Object object, Map<String, Blob> blobs)
     {
-        return new SocialboxFile(mime, properties, Codec.encode(Encoding.MSGPACK, object), blobs);
+        return new SocialboxFileFormat(mime, properties, Codec.encode(Encoding.MSGPACK, object), blobs);
     }
 
     /**
@@ -117,7 +117,7 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
      * @return This file.
      * @throws IllegalArgumentException Otherwise.
      */
-    public SocialboxFile require(String mime)
+    public SocialboxFileFormat require(String mime)
     {
         if(!mime.equals(this.mime))
         {
@@ -318,7 +318,7 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
      * @throws CryptographyException If the key is wrong.
      * @throws VerificationException If the file was changed.
      */
-    public static SocialboxFile fromBytes(byte[] bytes, FileKey key)
+    public static SocialboxFileFormat fromBytes(byte[] bytes, FileKey key)
     {
         try(Reader reader = new Reader(new MemoryChannel(bytes), key))
         {
@@ -337,7 +337,7 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
      * @param password The password, may be null for a file in the clear.
      * @return The file.
      */
-    public static SocialboxFile fromBytes(byte[] bytes, String password)
+    public static SocialboxFileFormat fromBytes(byte[] bytes, String password)
     {
         return fromBytes(bytes, password == null ? null : FileKey.password(password));
     }
@@ -350,7 +350,7 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
      * @return The file.
      * @throws IOException If reading fails.
      */
-    public static SocialboxFile load(Path path, FileKey key) throws IOException
+    public static SocialboxFileFormat load(Path path, FileKey key) throws IOException
     {
         try(Reader reader = open(path, key))
         {
@@ -539,11 +539,11 @@ public record SocialboxFile(String mime, Map<String, Object> properties, byte[] 
          *
          * @return The file.
          */
-        public SocialboxFile toFile()
+        public SocialboxFileFormat toFile()
         {
             Map<String, Blob> loaded = new LinkedHashMap<>();
             this.blobs.forEach((name, info) -> loaded.put(name, new Blob(info.contentType(), Blobs.readAll(this.channel, this.header, this.fileKey, info))));
-            return new SocialboxFile(this.header.mime(), this.header.properties(), this.object, loaded);
+            return new SocialboxFileFormat(this.header.mime(), this.header.properties(), this.object, loaded);
         }
 
         /**
