@@ -77,7 +77,10 @@ public record ArchiveRecord(String key, long seq, String type, long time, boolea
     }
 
     /**
-     * Returns the record with a sequence number.
+     * Returns this record with the specified sequence number.
+     *
+     * @param seq The sequence number.
+     * @return The record with the specified sequence number.
      */
     ArchiveRecord withSeq(long seq)
     {
@@ -85,7 +88,10 @@ public record ArchiveRecord(String key, long seq, String type, long time, boolea
     }
 
     /**
-     * Returns the record with its blobs.
+     * Returns this record with the specified blob references.
+     *
+     * @param blobs The blob references.
+     * @return The record with the specified blob references.
      */
     ArchiveRecord withBlobs(List<BlobReference> blobs)
     {
