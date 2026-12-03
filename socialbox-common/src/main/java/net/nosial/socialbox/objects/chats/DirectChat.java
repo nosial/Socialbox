@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * A direct chat as the account's devices keep it, one record of the sealed {@code chat.direct} collection: who it is
+ * A direct chat as the account's devices keep it, one record of the sealed {@code chats.direct} collection: who it is
  * with and its keys, so every device opens it.
  *
  * @param chatUuid The chat (16 bytes).

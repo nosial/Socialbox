@@ -8,13 +8,13 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 import java.security.MessageDigest;
 import java.util.Arrays;
 
-public record TypedKey(Algorithms algorithm, byte[] raw)
+public record TypedKey(Algorithm algorithm, byte[] raw)
 {
     /**
      * Validates the key on construction.
@@ -88,7 +88,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
             throw new CryptographyException("Private key is missing its algorithm prefix");
         }
 
-        Algorithms algorithm = algorithmOf(value.substring(0, separator));
+        Algorithm algorithm = algorithmOf(value.substring(0, separator));
         byte[] seed;
         try
         {
@@ -114,7 +114,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      * @param seed The 32 byte seed.
      * @return The private key string.
      */
-    public static String formatPrivate(Algorithms algorithm, byte[] seed)
+    public static String formatPrivate(Algorithm algorithm, byte[] seed)
     {
         return algorithm.getName() + ":" + Base64Url.encode(seed);
     }
@@ -126,9 +126,9 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      * @return The algorithm.
      * @throws SocialboxException If no algorithm has the name.
      */
-    private static Algorithms algorithmOf(String name)
+    private static Algorithm algorithmOf(String name)
     {
-        Algorithms algorithm = NamedEnumInterface.fromName(Algorithms.class, name);
+        Algorithm algorithm = NamedEnumInterface.fromName(Algorithm.class, name);
         if(algorithm != null)
         {
             return algorithm;
@@ -154,7 +154,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      * @param algorithmName The algorithm name to compare.
      * @return True if the algorithm matches.
      */
-    public boolean isAlgorithm(Algorithms algorithmName)
+    public boolean isAlgorithm(Algorithm algorithmName)
     {
         return this.algorithm == algorithmName;
     }
@@ -165,7 +165,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
      * @param algorithm The algorithm.
      * @param seed The 32 byte seed.
      */
-    public record PrivateSeed(Algorithms algorithm, byte[] seed)
+    public record PrivateSeed(Algorithm algorithm, byte[] seed)
     {
     }
 
@@ -203,7 +203,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
             return true;
         }
 
-        if(!(other instanceof TypedKey(Algorithms otherAlgorithm, byte[] otherRaw)))
+        if(!(other instanceof TypedKey(Algorithm otherAlgorithm, byte[] otherRaw)))
         {
             return false;
         }

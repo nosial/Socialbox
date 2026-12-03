@@ -24,7 +24,7 @@ public enum EventType implements NamedEnumInterface
     FILES_CHANGED("files.changed"),
 
     /**
-     * The account's incoming settings changed (which kinds of messages it accepts). Data: the new {@code InboxSettings}.
+     * The account's incoming settings changed (which types of messages it accepts). Data: the new {@code InboxSettings}.
      */
     INBOX_SETTINGS("inbox.settings"),
 
@@ -37,12 +37,12 @@ public enum EventType implements NamedEnumInterface
      * Direct chat events this account sent could not be delivered and were given up (refused for good, or past their
      * lifetime). Data: the DirectChatResult list, each with the event and the error.
      */
-    CHAT_DELIVERY("chat.delivery"),
+    CHAT_DELIVERY("chats.delivery"),
 
     /**
      * A board of this server the account owns or administers changed (an entry was appended). Data: the BoardNotice.
      */
-    BOARD_CHANGED("board.changed");
+    BOARD_CHANGED("boards.changed");
 
     private final String name;
 

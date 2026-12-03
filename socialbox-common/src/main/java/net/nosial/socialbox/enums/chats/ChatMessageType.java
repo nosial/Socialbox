@@ -3,10 +3,10 @@ package net.nosial.socialbox.enums.chats;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum ChatMessageKind implements NamedEnumInterface
+public enum ChatMessageType implements NamedEnumInterface
 {
     /**
-     * A kind this implementation does not know; such a message is ignored.
+     * A type this implementation does not know; such a message is ignored.
      */
     @JsonEnumDefaultValue
     UNKNOWN,

@@ -6,7 +6,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 public interface SpaceEntryInterface extends SignedInterface
 {
     /**
-     * Returns the entry's type, an enum constant whose name is shared by every kind of space for membership entries
+     * Returns the entry's type, an enum constant whose name is shared by every type of space for membership entries
      * ({@code CREATE}, {@code ROLE}, {@code INVITE}, ...).
      *
      * @return The type.

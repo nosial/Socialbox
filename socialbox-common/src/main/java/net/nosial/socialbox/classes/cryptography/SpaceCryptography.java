@@ -40,7 +40,7 @@ public final class SpaceCryptography
     /**
      * Derives an epoch's member access key.
      *
-     * @param type The kind of space.
+     * @param type The type of space.
      * @param nonce The space's creation nonce.
      * @param epoch The epoch.
      * @param memberSecret The member secret.
@@ -54,7 +54,7 @@ public final class SpaceCryptography
     /**
      * Derives an epoch's administrator key.
      *
-     * @param type The kind of space.
+     * @param type The type of space.
      * @param nonce The space's creation nonce.
      * @param epoch The epoch.
      * @param adminSecret The administrator secret.
@@ -68,7 +68,7 @@ public final class SpaceCryptography
     /**
      * Derives the owner key, which is not bound to an epoch.
      *
-     * @param type The kind of space.
+     * @param type The type of space.
      * @param nonce The space's creation nonce.
      * @param ownerSecret The owner secret.
      * @return The key pair.
@@ -81,7 +81,7 @@ public final class SpaceCryptography
     /**
      * Derives an epoch's content key.
      *
-     * @param type The kind of space.
+     * @param type The type of space.
      * @param nonce The space's creation nonce.
      * @param epoch The epoch.
      * @param memberSecret The member secret.
@@ -95,7 +95,7 @@ public final class SpaceCryptography
     /**
      * Derives a private space's name from its creation nonce and first keys.
      *
-     * @param type The kind of space.
+     * @param type The type of space.
      * @param domain The origin's domain.
      * @param nonce The creation nonce.
      * @param accessKey The first epoch's access key.
@@ -221,7 +221,7 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a spacesPutSealed call: every record's identifier, epoch and the hash of its bytes.
+     * Returns the digest of a spacesPutRecords call: every record's identifier, epoch and the hash of its bytes.
      *
      * @param records The records.
      * @return The digest.
@@ -238,7 +238,7 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a spacesGetSealed call.
+     * Returns the digest of a spacesGetRecords call.
      *
      * @param after The cursor.
      * @param limit The page size, 0 for the server's.
@@ -263,7 +263,7 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a spacesPurgeSealed call.
+     * Returns the digest of a spacesDeleteRecords call.
      *
      * @param recordUuids The records.
      * @return The digest.

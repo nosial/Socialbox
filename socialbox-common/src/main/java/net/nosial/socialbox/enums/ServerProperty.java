@@ -39,16 +39,16 @@ public enum ServerProperty implements LimitInterface
     MAX_PAGE(10, 5_000, 500),
 
     /**
-     * Update streams one {@code pollUpdates} or {@code subscribeUpdates} call may name (section 15); clients split
+     * Update streams one {@code updatesPoll} or {@code updatesSubscribe} call may name (section 15); clients split
      * larger sets into calls of at most this many.
      */
     UPDATES_MAX_STREAMS(1, 1_000, 128),
 
     /**
-     * How long a typing signal holds (chat section 4.1): receivers drop a typist this long after its last signal, and
+     * How long a typing signal holds (chats section 4.1): receivers drop a typist this long after its last signal, and
      * clients send the signal again every two thirds of it while their user types.
      */
-    CHAT_TYPING_TTL(2_000, 30_000, 6_000),
+    CHATS_TYPING_TTL(2_000, 30_000, 6_000),
 
     /**
      * How long an idle session lives.

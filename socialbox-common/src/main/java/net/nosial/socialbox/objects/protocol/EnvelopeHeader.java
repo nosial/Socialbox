@@ -8,7 +8,7 @@ import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
-public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid, long seq, long ref, long timestamp)
+public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid, long seq, long ref, long time)
 {
     public static final int SIZE = 43;
     public static final long MAX_SEQ = Long.MAX_VALUE;
@@ -44,7 +44,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
         buffer.putLong(this.sessionUuid.getLeastSignificantBits());
         buffer.putLong(this.seq);
         buffer.putLong(this.ref);
-        buffer.putLong(this.timestamp);
+        buffer.putLong(this.time);
         return buffer.array();
     }
 
@@ -75,7 +75,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
     }
 
     /**
-     * Returns whether the envelope's timestamp is within a clock skew of a time both sides refuse
+     * Returns whether the envelope's time is within a clock skew of a time both sides refuse
      * envelopes outside it.
      *
      * @param now The time to compare with, in milliseconds.
@@ -84,6 +84,6 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      */
     public boolean isFresh(long now, long maxClockSkew)
     {
-        return Math.abs(now - this.timestamp) <= maxClockSkew;
+        return Math.abs(now - this.time) <= maxClockSkew;
     }
 }

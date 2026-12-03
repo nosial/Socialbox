@@ -3,10 +3,10 @@ package net.nosial.socialbox.enums.shareables;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum MediaKind implements NamedEnumInterface
+public enum MediaType implements NamedEnumInterface
 {
     /**
-     * A kind of a newer protocol minor; shown as a plain file.
+     * A type of a newer protocol minor; shown as a plain file.
      */
     @JsonEnumDefaultValue
     UNKNOWN("unknown"),
@@ -28,7 +28,7 @@ public enum MediaKind implements NamedEnumInterface
 
     private final String name;
 
-    MediaKind(String name)
+    MediaType(String name)
     {
         this.name = name;
     }

@@ -8,12 +8,12 @@ public enum SpaceType
     /**
      * Boards ({@code !name@domain}).
      */
-    BOARD(FunctionSet.BOARD, DomainLabel.BOARD_NAME, DomainLabel.BOARD_ACCESS, DomainLabel.BOARD_ADMIN, DomainLabel.BOARD_OWNER, DomainLabel.BOARD_CONTENT),
+    BOARD(FunctionSet.BOARDS, DomainLabel.BOARD_NAME, DomainLabel.BOARD_ACCESS, DomainLabel.BOARD_ADMIN, DomainLabel.BOARD_OWNER, DomainLabel.BOARD_CONTENT),
 
     /**
      * Group chats ({@code #name@domain}).
      */
-    CHAT(FunctionSet.CHAT, DomainLabel.CHAT_NAME, DomainLabel.CHAT_ACCESS, DomainLabel.CHAT_ADMIN, DomainLabel.CHAT_OWNER, DomainLabel.CHAT_CONTENT);
+    CHAT(FunctionSet.CHATS, DomainLabel.CHAT_NAME, DomainLabel.CHAT_ACCESS, DomainLabel.CHAT_ADMIN, DomainLabel.CHAT_OWNER, DomainLabel.CHAT_CONTENT);
 
     private final FunctionSet functionSet;
     private final DomainLabel name;
@@ -33,7 +33,7 @@ public enum SpaceType
     }
 
     /**
-     * Returns the function set that runs this kind of space.
+     * Returns the function set that runs this type of space.
      *
      * @return The function set.
      */

@@ -3,7 +3,7 @@ package net.nosial.socialbox.client.abstracts;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.enums.StandardError;
-import net.nosial.socialbox.enums.StandardMethods;
+import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.SocialboxException;
 
 import java.util.LinkedHashMap;
@@ -33,7 +33,7 @@ public abstract class AbstractMethods
      * @return The result, null if the server returned none.
      * @throws SocialboxException If the server answered with an error.
      */
-    protected <T> T call(StandardMethods method, Map<String, Object> parameters, Class<T> type)
+    protected <T> T call(StandardMethod method, Map<String, Object> parameters, Class<T> type)
     {
         return this.client.call(method, parameters, type);
     }
@@ -48,7 +48,7 @@ public abstract class AbstractMethods
      * @return The result, null if the server returned none.
      * @throws SocialboxException If the server answered with an error.
      */
-    protected <T> T call(StandardMethods method, Map<String, Object> parameters, TypeReference<T> type)
+    protected <T> T call(StandardMethod method, Map<String, Object> parameters, TypeReference<T> type)
     {
         return this.client.call(method, parameters, type);
     }
@@ -61,7 +61,7 @@ public abstract class AbstractMethods
      * @return True if the server returned true.
      * @throws SocialboxException If the server answered with an error.
      */
-    protected boolean callBoolean(StandardMethods method, Map<String, Object> parameters)
+    protected boolean callBoolean(StandardMethod method, Map<String, Object> parameters)
     {
         return Boolean.TRUE.equals(this.client.call(method, parameters, Boolean.class));
     }
@@ -74,7 +74,7 @@ public abstract class AbstractMethods
      * @return True if the answer was correct, false if not.
      * @throws SocialboxException If the server answered with any other error.
      */
-    protected boolean callAnswer(StandardMethods method, Map<String, Object> parameters)
+    protected boolean callAnswer(StandardMethod method, Map<String, Object> parameters)
     {
         try
         {

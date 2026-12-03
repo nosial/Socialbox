@@ -23,10 +23,10 @@ public final class AccountState
     private final Map<TypedKey, AccountSession> sessions;
     private final List<Generation> generations;
     private final List<byte[]> hashes;
-    private final long timestamp;
+    private final long time;
 
     private AccountState(PeerAddress address, TypedKey accountKey, TypedKey accountKexKey, Map<TypedKey, AccountSession> sessions,
-                         List<Generation> generations, List<byte[]> hashes, long timestamp)
+                         List<Generation> generations, List<byte[]> hashes, long time)
     {
         this.address = address;
         this.accountKey = accountKey;
@@ -34,7 +34,7 @@ public final class AccountState
         this.sessions = sessions;
         this.generations = generations;
         this.hashes = hashes;
-        this.timestamp = timestamp;
+        this.time = time;
     }
 
     /**
@@ -89,8 +89,8 @@ public final class AccountState
     public AccountState apply(AccountLogEntry entry)
     {
         if(entry == null || !entry.isWellFormed() || !this.address.equals(entry.address()) || entry.seq() != this.hashes.size() ||
-                !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.timestamp() < this.timestamp ||
-                entry.timestamp() > System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
+                !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.time() < this.time ||
+                entry.time() > System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
         {
             throw invalid("The entry is malformed or does not follow the log");
         }
@@ -118,7 +118,7 @@ public final class AccountState
                     throw invalid("The session was added before");
                 }
 
-                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.timestamp(), 0, SessionStatus.ACTIVE, null, null));
+                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.time(), 0, SessionStatus.ACTIVE, null, null));
             }
             case SESSION_REVOKE ->
             {
@@ -128,7 +128,7 @@ public final class AccountState
                     throw invalid("Only added sessions can be revoked, once");
                 }
 
-                newSessions.put(entry.key(), new AccountSession(session.signingKey(), session.kexKey(), session.added(), entry.timestamp(),
+                newSessions.put(entry.key(), new AccountSession(session.signingKey(), session.kexKey(), session.added(), entry.time(),
                         SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead()));
             }
             case GENERATION ->
@@ -148,7 +148,7 @@ public final class AccountState
                 }
 
                 List<Generation> extended = new ArrayList<>(this.generations);
-                extended.add(new Generation(this.generations.size() + 1, entry.key(), entry.members(), entry.signer(), entry.timestamp()));
+                extended.add(new Generation(this.generations.size() + 1, entry.key(), entry.members(), entry.signer(), entry.time()));
                 newGenerations = Collections.unmodifiableList(extended);
             }
             case ACCOUNT_KEY_ROTATE ->
@@ -166,7 +166,7 @@ public final class AccountState
         List<byte[]> newHashes = new ArrayList<>(this.hashes);
         newHashes.add(entry.hash());
         return new AccountState(this.address, newAccountKey, newAccountKexKey, Collections.unmodifiableMap(newSessions), newGenerations,
-                Collections.unmodifiableList(newHashes), entry.timestamp());
+                Collections.unmodifiableList(newHashes), entry.time());
     }
 
     /**
@@ -359,13 +359,13 @@ public final class AccountState
     }
 
     /**
-     * Returns the timestamp of the last entry.
+     * Returns the time of the last entry.
      *
-     * @return The timestamp (ms), 0 for an empty log.
+     * @return The time (ms), 0 for an empty log.
      */
-    public long getTimestamp()
+    public long getTime()
     {
-        return this.timestamp;
+        return this.time;
     }
 
     private static VerificationException invalid(String message)

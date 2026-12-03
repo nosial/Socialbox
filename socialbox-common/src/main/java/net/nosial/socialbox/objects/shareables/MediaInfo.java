@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.shareables;
 
-import net.nosial.socialbox.enums.shareables.MediaKind;
+import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.objects.files.FileReference;
 
 /**
@@ -8,14 +8,14 @@ import net.nosial.socialbox.objects.files.FileReference;
  * file's bytes against its declared content type and decode only formats they allow, and a mismatch shows the file as
  * a plain file.
  *
- * @param kind What the file is.
+ * @param type What the file is.
  * @param width The width in pixels, null if unknown.
  * @param height The height in pixels, null if unknown.
  * @param durationMs The duration of a video or recording, null if none.
  * @param preview A smaller rendering (a thumbnail, a poster frame), hosted where the file is; null if none.
  * @param placeholder A tiny inline rendering shown while loading (at most {@value #MAX_PLACEHOLDER} bytes), null if none.
  */
-public record MediaInfo(MediaKind kind, Integer width, Integer height, Long durationMs, FileReference preview, byte[] placeholder)
+public record MediaInfo(MediaType type, Integer width, Integer height, Long durationMs, FileReference preview, byte[] placeholder)
 {
     /**
      * The largest inline placeholder, in bytes.
@@ -39,7 +39,7 @@ public record MediaInfo(MediaKind kind, Integer width, Integer height, Long dura
      */
     public boolean isWellFormed()
     {
-        return this.kind != null && (this.width == null || (this.width > 0 && this.width <= MAX_DIMENSION)) &&
+        return this.type != null && (this.width == null || (this.width > 0 && this.width <= MAX_DIMENSION)) &&
                 (this.height == null || (this.height > 0 && this.height <= MAX_DIMENSION)) &&
                 (this.durationMs == null || (this.durationMs >= 0 && this.durationMs <= 1L << 40)) &&
                 (this.placeholder == null || this.placeholder.length <= MAX_PLACEHOLDER) &&

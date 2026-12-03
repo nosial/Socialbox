@@ -6,8 +6,8 @@ package net.nosial.socialbox.objects.contacts;
  *
  * @param seq The newest entry's position.
  * @param hash The newest entry's hash.
- * @param timestamp The newest entry's time (ms).
+ * @param time The newest entry's time (ms).
  */
-public record RelationshipHead(long seq, byte[] hash, long timestamp)
+public record RelationshipHead(long seq, byte[] hash, long time)
 {
 }

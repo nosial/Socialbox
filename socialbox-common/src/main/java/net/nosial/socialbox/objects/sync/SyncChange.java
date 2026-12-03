@@ -1,4 +1,4 @@
-package net.nosial.socialbox.objects;
+package net.nosial.socialbox.objects.sync;
 
 /**
  * One changed record of an account's sync store, as carried by the {@code sync} update stream. The stream only says

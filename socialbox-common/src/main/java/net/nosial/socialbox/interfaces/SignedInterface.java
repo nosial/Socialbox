@@ -2,7 +2,7 @@ package net.nosial.socialbox.interfaces;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 public interface SignedInterface
@@ -60,6 +60,6 @@ public interface SignedInterface
     {
         TypedKey signer = this.signer();
         byte[] signature = this.signature();
-        return this.isWellFormed() && signer != null && signer.isAlgorithm(Algorithms.ML_DSA_65) && signature != null && Cryptography.verify(signer, this.tbs(), signature);
+        return this.isWellFormed() && signer != null && signer.isAlgorithm(Algorithm.ML_DSA_65) && signature != null && Cryptography.verify(signer, this.tbs(), signature);
     }
 }

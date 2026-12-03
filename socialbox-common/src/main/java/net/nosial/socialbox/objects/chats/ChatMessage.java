@@ -5,7 +5,7 @@ import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.chats.ChatMessageKind;
+import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
@@ -17,9 +17,9 @@ import java.util.Arrays;
 import java.util.UUID;
 
 /**
- * A chat message, the same signed object in every kind of chat:
+ * A chat message, the same signed object in every type of chat:
  * <pre>
- *     chat-message(a session key of author) = {chat: str, message_uuid: bytes, author: str, kind: str, target: bytes,
+ *     chat-message(a session key of author) = {chat: str, message_uuid: bytes, author: str, type: str, target: bytes,
  *                                              reply_to: bytes, content_sha256: bytes, time: int}
  * </pre>
  * {@code chat} is a group chat's address, or {@code direct:<chat id>}. Edits, deletions, reactions and read
@@ -29,7 +29,7 @@ import java.util.UUID;
  * @param chat The chat.
  * @param messageUuid 16 random bytes.
  * @param author The author.
- * @param kind What it does.
+ * @param type What it does.
  * @param targetUuid The message an edit, deletion, reaction or read marker acts on, null otherwise.
  * @param replyToUuid The message it answers, null if none.
  * @param contentSha256 The hash of the encoded content (of empty bytes when there is none).
@@ -37,7 +37,7 @@ import java.util.UUID;
  * @param signer The author's session key.
  * @param signature The signature.
  */
-public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, ChatMessageKind kind, UUID targetUuid, UUID replyToUuid, byte[] contentSha256,
+public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, ChatMessageType type, UUID targetUuid, UUID replyToUuid, byte[] contentSha256,
                           long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
@@ -50,21 +50,21 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
      *
      * @param chat The chat.
      * @param author The author.
-     * @param kind What it does.
+     * @param type What it does.
      * @param targetUuid The message acted on, may be null.
      * @param replyToUuid The message answered, may be null.
      * @param content The content, may be null.
      * @param session The author's session key pair.
      * @return The message.
      */
-    public static ChatMessage create(String chat, PeerAddress author, ChatMessageKind kind, UUID targetUuid, UUID replyToUuid, ChatContent content,
+    public static ChatMessage create(String chat, PeerAddress author, ChatMessageType type, UUID targetUuid, UUID replyToUuid, ChatContent content,
                                      SigningKeyPair session)
     {
         UUID messageUuid = Uuids.generate();
         byte[] hash = Cryptography.hash(encode(content));
         long time = System.currentTimeMillis();
-        ChatMessage unsigned = new ChatMessage(chat, messageUuid, author, kind, targetUuid, replyToUuid, hash, time, session.publicKey(), new byte[0]);
-        return new ChatMessage(chat, messageUuid, author, kind, targetUuid, replyToUuid, hash, time, session.publicKey(), session.sign(unsigned.tbs()));
+        ChatMessage unsigned = new ChatMessage(chat, messageUuid, author, type, targetUuid, replyToUuid, hash, time, session.publicKey(), new byte[0]);
+        return new ChatMessage(chat, messageUuid, author, type, targetUuid, replyToUuid, hash, time, session.publicKey(), session.sign(unsigned.tbs()));
     }
 
     /**
@@ -133,7 +133,7 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
                 .str(this.chat)
                 .uuid(this.messageUuid)
                 .str(this.author == null ? null : this.author.toString())
-                .str(this.kind == null ? null : this.kind.getName())
+                .str(this.type == null ? null : this.type.getName())
                 .uuid(this.targetUuid)
                 .uuid(this.replyToUuid)
                 .lp(this.contentSha256)
@@ -149,14 +149,14 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
     public boolean isWellFormed()
     {
         if(this.chat == null || this.chat.isEmpty() || this.chat.length() > Validate.MAX_ADDRESS_LENGTH || !Uuids.isValid(this.messageUuid) ||
-                this.kind == null || this.author == null || this.author.isHost() || this.contentSha256 == null ||
+                this.type == null || this.author == null || this.author.isHost() || this.contentSha256 == null ||
                 this.contentSha256.length != Cryptography.HASH_LENGTH || (this.replyToUuid != null && !Uuids.isValid(this.replyToUuid)) ||
                 (this.targetUuid != null && !Uuids.isValid(this.targetUuid)))
         {
             return false;
         }
 
-        return switch(this.kind)
+        return switch(this.type)
         {
             case MESSAGE -> this.targetUuid == null;
             case EDIT, DELETE, REACTION, READ -> this.targetUuid != null;

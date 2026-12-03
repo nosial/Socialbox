@@ -39,13 +39,13 @@ public enum FunctionSet implements NamedEnumInterface
     /**
      * Boards: community, personal and private (end-to-end encrypted) boards of signed posts, comments and votes.
      */
-    BOARD("board", "BOARDS", 3),
+    BOARDS("boards", "BOARDS", 3),
 
     /**
      * Chats: end-to-end encrypted direct chats between two accounts, public group chats and private (end-to-end
      * encrypted) group chats of signed messages.
      */
-    CHAT("chat", "CHATS", 4),
+    CHATS("chats", "CHATS", 4),
 
     /**
      * The proxy: the home server tunnels its accounts' own end-to-end sessions to other Socialbox servers, so those

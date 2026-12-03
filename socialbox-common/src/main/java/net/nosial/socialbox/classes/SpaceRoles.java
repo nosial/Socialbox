@@ -257,7 +257,7 @@ public final class SpaceRoles
     /**
      * Decides the membership entries every space shares that name no role or time, withdraw, decline and leave (and,
      * for callers that have no role or time to give, invite, ban, unban, mute and unmute). Joining depends on each
-     * kind's settings, so it is decided there, with {@link #checkAcceptance}.
+     * type's settings, so it is decided there, with {@link #checkAcceptance}.
      *
      * @param state The space.
      * @param type The entry's name ({@code invite}, {@code withdraw}, ...).
@@ -378,7 +378,7 @@ public final class SpaceRoles
      *
      * @param state The space.
      * @param actor The accepting account.
-     * @return Why it is refused, null if allowed (or if the account is not invited, which each kind decides).
+     * @return Why it is refused, null if allowed (or if the account is not invited, which each type decides).
      */
     public static String checkAcceptance(SpaceStateInterface state, PeerAddress actor)
     {

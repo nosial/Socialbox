@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * The address of a space, a board ({@code !name@domain}) or a group chat ({@code #name@domain}). Both kinds share one
+ * The address of a space, a board ({@code !name@domain}) or a group chat ({@code #name@domain}). Both types share one
  * shape: a prefix, a name (a username-like name, or 64 hexadecimal digits for a private space), {@code @}, a domain,
  * compared and stored in lower case.
  */
@@ -28,7 +28,7 @@ public interface SpaceAddressInterface extends AddressInterface
     String name();
 
     /**
-     * Returns the kind of space, which names its function set and domain labels.
+     * Returns the type of space, which names its function set and domain labels.
      *
      * @return The type.
      */
@@ -78,16 +78,16 @@ public interface SpaceAddressInterface extends AddressInterface
     /**
      * Refuses a malformed space name or domain (already lower-cased).
      *
-     * @param kind The kind of space, for the message ("board", "chat").
+     * @param type The type of space, for the message ("board", "chat").
      * @param name The name.
      * @param domain The domain.
      * @throws SocialboxException With {@link StandardError#INVALID_ADDRESS}.
      */
-    static void requireValid(String kind, String name, String domain)
+    static void requireValid(String type, String name, String domain)
     {
         if(name == null || !(Validate.username(name) || PRIVATE_NAME.matcher(name).matches()))
         {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid " + kind + " name");
+            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Invalid " + type + " name");
         }
 
         if(!Validate.domain(domain))
@@ -100,7 +100,7 @@ public interface SpaceAddressInterface extends AddressInterface
      * Splits a space address into its name and domain.
      *
      * @param address The address.
-     * @param prefix The kind's prefix.
+     * @param prefix The type's prefix.
      * @param form The address form, for the message ("!name@domain").
      * @return The name and the domain.
      * @throws SocialboxException With {@link StandardError#INVALID_ADDRESS} if malformed.
@@ -111,7 +111,7 @@ public interface SpaceAddressInterface extends AddressInterface
         if(address == null || address.length() < 4 || address.length() > Validate.MAX_ADDRESS_LENGTH || address.charAt(0) != prefix ||
                 separator <= 1 || separator != address.lastIndexOf('@'))
         {
-            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Addresses of this kind have the form " + form);
+            throw new SocialboxException(StandardError.INVALID_ADDRESS, "Addresses of this type have the form " + form);
         }
 
         return new String[]{address.substring(1, separator), address.substring(separator + 1)};

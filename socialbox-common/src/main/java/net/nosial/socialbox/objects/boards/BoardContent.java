@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.boards;
 
-import net.nosial.socialbox.enums.boards.BoardItemKind;
+import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.shareables.Shareable;
@@ -79,21 +79,21 @@ public record BoardContent(String title, String text, String html, List<Shareabl
     }
 
     /**
-     * Returns whether the content has the shape of an item of a kind, within the board limits: posts have a title,
+     * Returns whether the content has the shape of an item of a type, within the board limits: posts have a title,
      * comments a text, library files exactly one file (and only they a folder), every shareable is well formed, and
      * the title, text, HTML and items stay within their limits. Origins check it before storing; members of a private
      * board check it as they replay.
      *
-     * @param shape The item's kind (an edit has its target's kind).
+     * @param shape The item's type (an edit has its target's type).
      * @param maxTitle The longest title.
      * @param maxText The longest text or HTML.
      * @param maxMedia The most items.
      * @return True if it fits.
      */
-    public boolean fits(BoardItemKind shape, long maxTitle, long maxText, long maxMedia)
+    public boolean fits(BoardItemType shape, long maxTitle, long maxText, long maxMedia)
     {
-        boolean library = shape == BoardItemKind.FILE;
-        boolean post = shape == BoardItemKind.POST;
+        boolean library = shape == BoardItemType.FILE;
+        boolean post = shape == BoardItemType.POST;
         return !((post && (this.title == null || this.title.isBlank())) || (this.title != null && this.title.length() > maxTitle) ||
                 (!post && !library && this.title != null) || (!post && !library && (this.text == null || this.text.isBlank())) ||
                 (library && (this.items.size() != 1 || Shareable.filesOf(this.items).size() != 1)) ||

@@ -77,12 +77,12 @@ public final class ChatMentions
         List<ChatEntity> entities = new ArrayList<>(content.entities());
         for(Span span : spans)
         {
-            if(entities.size() >= ProtocolConstant.CHAT_MAX_ENTITIES.getValue())
+            if(entities.size() >= ProtocolConstant.CHATS_MAX_ENTITIES.getValue())
             {
                 break;
             }
 
-            if(!mentions.contains(span.address()) && mentions.size() >= ProtocolConstant.CHAT_MAX_MENTIONS.getValue())
+            if(!mentions.contains(span.address()) && mentions.size() >= ProtocolConstant.CHATS_MAX_MENTIONS.getValue())
             {
                 continue;
             }

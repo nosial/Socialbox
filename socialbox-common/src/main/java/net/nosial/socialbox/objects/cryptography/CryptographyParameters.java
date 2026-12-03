@@ -2,7 +2,7 @@ package net.nosial.socialbox.objects.cryptography;
 
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.StandardError;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.cryptography.CryptographyRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
 
@@ -13,9 +13,9 @@ public record CryptographyParameters(String sign, String kex, String kdf, String
     /**
      * The parameters every SB implementation supports.
      */
-    public static final CryptographyParameters DEFAULT = new CryptographyParameters(Algorithms.ML_DSA_65.getName(),
-            Algorithms.X25519_MLKEM768.getName(), Algorithms.HKDF_SHA256.getName(), Algorithms.CHACHA20_POLY1305.getName(),
-            Algorithms.SHA256.getName(), Algorithms.HMAC_SHA256.getName(), Algorithms.PBKDF2_SHA256.getName());
+    public static final CryptographyParameters DEFAULT = new CryptographyParameters(Algorithm.ML_DSA_65.getName(),
+            Algorithm.X25519_MLKEM768.getName(), Algorithm.HKDF_SHA256.getName(), Algorithm.CHACHA20_POLY1305.getName(),
+            Algorithm.SHA256.getName(), Algorithm.HMAC_SHA256.getName(), Algorithm.PBKDF2_SHA256.getName());
 
     /**
      * Returns the algorithm configured for the given role.

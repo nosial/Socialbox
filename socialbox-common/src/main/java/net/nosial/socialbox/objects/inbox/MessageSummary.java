@@ -12,7 +12,7 @@ import java.util.UUID;
  * @param type The message type.
  * @param from The sender.
  * @param subject The subject, may be null.
- * @param date When it was sent (ms), equal to the stamp's time.
+ * @param time When it was sent (ms), equal to the stamp's time.
  * @param snippet The start of the text, may be null.
  * @param attachments The number of attachments.
  * @param threadUuid The thread the message belongs to (16 bytes), the message id of its first message.
@@ -20,7 +20,7 @@ import java.util.UUID;
  * @param shared What the message mainly shares (its first shareable), so clients file it under Shared before
  *               opening the body; null if it shares nothing.
  */
-public record MessageSummary(InboxMessageType type, PeerAddress from, String subject, long date, String snippet, int attachments, UUID threadUuid,
+public record MessageSummary(InboxMessageType type, PeerAddress from, String subject, long time, String snippet, int attachments, UUID threadUuid,
                              UUID messageUuid, SharedCategory shared)
 {
 }

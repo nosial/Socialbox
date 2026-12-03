@@ -21,7 +21,7 @@ public enum BotFeature implements NamedEnumInterface
     INBOX("inbox"),
 
     /**
-     * Sends notifications (as mail of kind notification).
+     * Sends notifications (as mail of type notification).
      */
     NOTIFICATIONS("notifications"),
 

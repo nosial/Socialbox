@@ -73,37 +73,37 @@ public enum ProtocolConstant implements LimitInterface
     /**
      * Characters of a board post's title.
      */
-    BOARD_MAX_TITLE(500),
+    BOARDS_MAX_TITLE(500),
 
     /**
      * Characters of a board post's or comment's text.
      */
-    BOARD_MAX_TEXT(200_000),
+    BOARDS_MAX_TEXT(200_000),
 
     /**
      * Shareables of one board post.
      */
-    BOARD_MAX_MEDIA(50),
+    BOARDS_MAX_MEDIA(50),
 
     /**
      * Characters of a chat message's text.
      */
-    CHAT_MAX_TEXT(65_536),
+    CHATS_MAX_TEXT(65_536),
 
     /**
      * Shareable of one chat message.
      */
-    CHAT_MAX_FILES(50),
+    CHATS_MAX_FILES(50),
 
     /**
      * Mentions of one chat message.
      */
-    CHAT_MAX_MENTIONS(200),
+    CHATS_MAX_MENTIONS(200),
 
     /**
      * Entity spans of one chat message.
      */
-    CHAT_MAX_ENTITIES(2_000);
+    CHATS_MAX_ENTITIES(2_000);
 
     private final long value;
 

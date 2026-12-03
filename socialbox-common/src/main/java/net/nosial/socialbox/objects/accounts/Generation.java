@@ -11,9 +11,9 @@ import java.util.List;
  * @param encryptionKey The account encryption key derived from the generation's root secret.
  * @param members The signing keys of the sessions the generation includes.
  * @param signer The key that started the generation: the account key or a session key.
- * @param timestamp When the generation started (ms).
+ * @param time When the generation started (ms).
  */
-public record Generation(int number, TypedKey encryptionKey, List<TypedKey> members, TypedKey signer, long timestamp)
+public record Generation(int number, TypedKey encryptionKey, List<TypedKey> members, TypedKey signer, long time)
 {
     /**
      * Returns whether the generation includes a session.

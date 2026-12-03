@@ -2,7 +2,7 @@ package net.nosial.socialbox.enums;
 
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum StandardMethods implements NamedEnumInterface
+public enum StandardMethod implements NamedEnumInterface
 {
     /**
      * Checks that the server is reachable.
@@ -12,7 +12,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Returns the signed server information.
      */
-    GET_SERVER_INFORMATION("getServerInformation"),
+    GET_SERVER_INFO("getServerInfo"),
 
     /**
      * Lists the methods the session may call on the current transport.
@@ -152,7 +152,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Returns every information field.
      */
-    SETTINGS_GET_INFORMATION_FIELDS("settingsGetInformationFields"),
+    SETTINGS_LIST_INFORMATION_FIELDS("settingsListInformationFields"),
 
     /**
      * Returns whether an information field is set.
@@ -193,7 +193,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Lists the account's sessions as its account log describes them.
      */
-    SETTINGS_GET_SESSIONS("settingsGetSessions"),
+    SETTINGS_LIST_SESSIONS("settingsListSessions"),
 
     /**
      * Answers the password challenge.
@@ -228,7 +228,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Returns the newest key box sealed to the calling session or to the account kex key.
      */
-    GET_KEY_BOX("getKeyBox"),
+    SYNC_GET_KEY_BOX("syncGetKeyBox"),
 
     /**
      * Unsubscribes the caller from notification threads this server sends (or subscribes again).
@@ -238,7 +238,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Returns which of the given notification threads of this server the caller unsubscribed from.
      */
-    NOTIFICATIONS_GET_MUTED("notificationsGetMuted"),
+    NOTIFICATIONS_LIST_MUTED("notificationsListMuted"),
 
     /**
      * Creates a private space from its nonce and first keys (anonymous, with an administrator proof).
@@ -248,12 +248,12 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Appends sealed records to a private space, with a member access proof.
      */
-    SPACES_PUT_SEALED("spacesPutSealed"),
+    SPACES_PUT_RECORDS("spacesPutRecords"),
 
     /**
      * Returns a private space's sealed records after a cursor, with a member access proof.
      */
-    SPACES_GET_SEALED("spacesGetSealed"),
+    SPACES_GET_RECORDS("spacesGetRecords"),
 
     /**
      * Moves a private space to new keys, with an administrator or owner proof.
@@ -263,7 +263,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Deletes sealed records of a private space, with an administrator or owner proof.
      */
-    SPACES_PURGE_SEALED("spacesPurgeSealed"),
+    SPACES_DELETE_RECORDS("spacesDeleteRecords"),
 
     /**
      * Replaces a private space's owner key, proving the current one.
@@ -300,23 +300,23 @@ public enum StandardMethods implements NamedEnumInterface
      * Reads update streams after positions in one call (the account's journal, mailbox, sync store and direct chat
      * relay, and spaces of the server), waiting for the first change up to a timeout (long-polling, any transport).
      */
-    POLL_UPDATES("pollUpdates"),
+    UPDATES_POLL("updatesPoll"),
 
     /**
      * Chooses the update streams and event types the session follows by default and is pushed.
      */
-    SET_UPDATES("setUpdates"),
+    UPDATES_SET("updatesSet"),
 
     /**
      * Pushes update streams to the connection, replaying what came after given positions first (streaming
      * transports only).
      */
-    SUBSCRIBE_UPDATES("subscribeUpdates"),
+    UPDATES_SUBSCRIBE("updatesSubscribe"),
 
     /**
      * Stops pushing update streams to the connection (streaming transports only).
      */
-    UNSUBSCRIBE_UPDATES("unsubscribeUpdates"),
+    UPDATES_UNSUBSCRIBE("updatesUnsubscribe"),
 
     /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
@@ -362,7 +362,7 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Lists the peers a file is granted to.
      */
-    FILES_GET_GRANTS("filesGetGrants", FunctionSet.FILES),
+    FILES_LIST_GRANTS("filesListGrants", FunctionSet.FILES),
 
     /**
      * Sends sealed deliveries: stores those for local accounts and queues the others for delivery.
@@ -398,214 +398,214 @@ public enum StandardMethods implements NamedEnumInterface
     /**
      * Lists the statuses and receipts of the account's outgoing deliveries after a cursor.
      */
-    INBOX_GET_DELIVERIES("inboxGetDeliveries", FunctionSet.INBOX),
+    INBOX_LIST_DELIVERIES("inboxListDeliveries", FunctionSet.INBOX),
 
     /**
-     * Returns which kinds of messages the account accepts.
+     * Returns which types of messages the account accepts.
      */
     INBOX_GET_SETTINGS("inboxGetSettings", FunctionSet.INBOX),
 
     /**
-     * Changes which kinds of messages the account accepts.
+     * Changes which types of messages the account accepts.
      */
     INBOX_SET_SETTINGS("inboxSetSettings", FunctionSet.INBOX),
 
     /**
      * Returns what the origin server holds of a public or personal board.
      */
-    BOARDS_RESOLVE("boardsResolve", FunctionSet.BOARD),
+    BOARDS_RESOLVE("boardsResolve", FunctionSet.BOARDS),
 
     /**
      * Returns a public or personal board's signed log after a seq.
      */
-    BOARDS_GET_LOG("boardsGetLog", FunctionSet.BOARD),
+    BOARDS_GET_LOG("boardsGetLog", FunctionSet.BOARDS),
 
     /**
      * Lists a board's posts, newest, top or hot first.
      */
-    BOARDS_LIST_POSTS("boardsListPosts", FunctionSet.BOARD),
+    BOARDS_LIST_POSTS("boardsListPosts", FunctionSet.BOARDS),
 
     /**
      * Returns the comments of a post in the order they were written.
      */
-    BOARDS_GET_COMMENTS("boardsGetComments", FunctionSet.BOARD),
+    BOARDS_LIST_COMMENTS("boardsListComments", FunctionSet.BOARDS),
 
     /**
      * Returns posts and comments by identifier.
      */
-    BOARDS_GET_ITEMS("boardsGetItems", FunctionSet.BOARD),
+    BOARDS_GET_ITEMS("boardsGetItems", FunctionSet.BOARDS),
 
     /**
      * Returns the caller's own votes on items.
      */
-    BOARDS_GET_MY_VOTES("boardsGetMyVotes", FunctionSet.BOARD),
+    BOARDS_GET_MY_VOTES("boardsGetMyVotes", FunctionSet.BOARDS),
 
     /**
      * Lists the server's listed community boards.
      */
-    BOARDS_DIRECTORY("boardsDirectory", FunctionSet.BOARD),
+    BOARDS_LIST_DIRECTORY("boardsListDirectory", FunctionSet.BOARDS),
 
     /**
      * Returns what changed on several boards of this server after cursors, for timelines.
      */
-    BOARDS_CHANGES("boardsChanges", FunctionSet.BOARD),
+    BOARDS_LIST_CHANGES("boardsListChanges", FunctionSet.BOARDS),
 
     /**
      * Creates a community board from its signed CREATE entry.
      */
-    BOARDS_CREATE("boardsCreate", FunctionSet.BOARD),
+    BOARDS_CREATE("boardsCreate", FunctionSet.BOARDS),
 
     /**
      * Appends signed entries to a board's log: settings, roles, membership, bans and moderation.
      */
-    BOARDS_APPEND("boardsAppend", FunctionSet.BOARD),
+    BOARDS_APPEND("boardsAppend", FunctionSet.BOARDS),
 
     /**
      * Submits a signed post, comment, edit or deletion with its content.
      */
-    BOARDS_SUBMIT("boardsSubmit", FunctionSet.BOARD),
+    BOARDS_SEND("boardsSend", FunctionSet.BOARDS),
 
     /**
      * Submits a signed vote.
      */
-    BOARDS_VOTE("boardsVote", FunctionSet.BOARD),
+    BOARDS_VOTE("boardsVote", FunctionSet.BOARDS),
 
     /**
      * Lists the files of a public or personal board's library.
      */
-    BOARDS_LIST_FILES("boardsListFiles", FunctionSet.BOARD),
+    BOARDS_LIST_FILES("boardsListFiles", FunctionSet.BOARDS),
 
     /**
      * Creates a public group chat from its signed CREATE entry.
      */
-    CHATS_CREATE("chatsCreate", FunctionSet.CHAT),
+    CHATS_CREATE("chatsCreate", FunctionSet.CHATS),
 
     /**
      * Appends signed governance entries to a public group chat's log.
      */
-    CHATS_APPEND("chatsAppend", FunctionSet.CHAT),
+    CHATS_APPEND("chatsAppend", FunctionSet.CHATS),
 
     /**
      * Joins a public group chat (its roster).
      */
-    CHATS_JOIN("chatsJoin", FunctionSet.CHAT),
+    CHATS_JOIN("chatsJoin", FunctionSet.CHATS),
 
     /**
      * Asks to join a public group chat that takes members by invitation.
      */
-    CHATS_REQUEST_JOIN("chatsRequestJoin", FunctionSet.CHAT),
+    CHATS_REQUEST_JOIN("chatsRequestJoin", FunctionSet.CHATS),
 
     /**
      * Lists the requests to join a public group chat, for those who manage its members.
      */
-    CHATS_LIST_REQUESTS("chatsListRequests", FunctionSet.CHAT),
+    CHATS_LIST_REQUESTS("chatsListRequests", FunctionSet.CHATS),
 
     /**
      * Dismisses a request to join a public group chat without inviting.
      */
-    CHATS_DISMISS_REQUEST("chatsDismissRequest", FunctionSet.CHAT),
+    CHATS_DELETE_REQUEST("chatsDeleteRequest", FunctionSet.CHATS),
 
     /**
      * Leaves a public group chat.
      */
-    CHATS_LEAVE("chatsLeave", FunctionSet.CHAT),
+    CHATS_LEAVE("chatsLeave", FunctionSet.CHATS),
 
     /**
      * Sends a signed message (or edit, deletion, reaction) to a public group chat.
      */
-    CHATS_SEND("chatsSend", FunctionSet.CHAT),
+    CHATS_SEND("chatsSend", FunctionSet.CHATS),
 
     /**
      * Returns a public group chat's messages before or after a position.
      */
-    CHATS_HISTORY("chatsHistory", FunctionSet.CHAT),
+    CHATS_LIST_HISTORY("chatsListHistory", FunctionSet.CHATS),
 
     /**
      * Returns messages of a public group chat by id.
      */
-    CHATS_GET_MESSAGES("chatsGetMessages", FunctionSet.CHAT),
+    CHATS_GET_MESSAGES("chatsGetMessages", FunctionSet.CHATS),
 
     /**
      * Returns what changed in public group chats after cursors: log entries and messages.
      */
-    CHATS_CHANGES("chatsChanges", FunctionSet.CHAT),
+    CHATS_LIST_CHANGES("chatsListChanges", FunctionSet.CHATS),
 
     /**
      * Returns a public group chat's recent roster events (joins and leaves) before a change position, newest first.
      */
-    CHATS_ROSTER_HISTORY("chatsRosterHistory", FunctionSet.CHAT),
+    CHATS_LIST_ROSTER_HISTORY("chatsListRosterHistory", FunctionSet.CHATS),
 
     /**
      * Returns what the origin holds of a public group chat.
      */
-    CHATS_RESOLVE("chatsResolve", FunctionSet.CHAT),
+    CHATS_RESOLVE("chatsResolve", FunctionSet.CHATS),
 
     /**
      * Returns a public group chat's signed log.
      */
-    CHATS_GET_LOG("chatsGetLog", FunctionSet.CHAT),
+    CHATS_GET_LOG("chatsGetLog", FunctionSet.CHATS),
 
     /**
      * Lists the listed public group chats of this server.
      */
-    CHATS_DIRECTORY("chatsDirectory", FunctionSet.CHAT),
+    CHATS_LIST_DIRECTORY("chatsListDirectory", FunctionSet.CHATS),
 
     /**
      * Lists a public group chat's members.
      */
-    CHATS_MEMBERS("chatsMembers", FunctionSet.CHAT),
+    CHATS_LIST_MEMBERS("chatsListMembers", FunctionSet.CHATS),
 
     /**
      * Lists the file and media messages of a public group chat.
      */
-    CHATS_LIST_FILES("chatsListFiles", FunctionSet.CHAT),
+    CHATS_LIST_FILES("chatsListFiles", FunctionSet.CHATS),
 
     /**
      * Sends an ephemeral signal (typing) to a chat; nothing is stored.
      */
-    CHATS_SIGNAL("chatsSignal", FunctionSet.CHAT),
+    CHATS_SIGNAL("chatsSignal", FunctionSet.CHATS),
 
     /**
      * Registers a direct chat with a peer on the account's own server.
      */
-    CHATS_OPEN_DIRECT("chatsOpenDirect", FunctionSet.CHAT),
+    CHATS_OPEN_DIRECT("chatsOpenDirect", FunctionSet.CHATS),
 
     /**
      * Forgets a direct chat on the account's own server.
      */
-    CHATS_CLOSE_DIRECT("chatsCloseDirect", FunctionSet.CHAT),
+    CHATS_CLOSE_DIRECT("chatsCloseDirect", FunctionSet.CHATS),
 
     /**
      * Lists the direct chats registered on the account's own server.
      */
-    CHATS_LIST_DIRECT("chatsListDirect", FunctionSet.CHAT),
+    CHATS_LIST_DIRECT("chatsListDirect", FunctionSet.CHATS),
 
     /**
      * Sends sealed events of a direct chat: kept for the sender's devices and delivered to the peer's server.
      */
-    CHATS_SEND_DIRECT("chatsSendDirect", FunctionSet.CHAT),
+    CHATS_SEND_DIRECT("chatsSendDirect", FunctionSet.CHATS),
 
     /**
      * Accepts sealed direct chat events from another server's host for local accounts.
      */
-    CHATS_DELIVER("chatsDeliver", FunctionSet.CHAT),
+    CHATS_DELIVER("chatsDeliver", FunctionSet.CHATS),
 
     /**
      * Accepts a sealed typing signal of a direct chat from another server's host for a local account; nothing is
      * stored.
      */
-    CHATS_DELIVER_SIGNAL("chatsDeliverSignal", FunctionSet.CHAT),
+    CHATS_DELIVER_SIGNAL("chatsDeliverSignal", FunctionSet.CHATS),
 
     /**
      * Registers, for a local account, a direct chat a bot of another server's host opened with the account's trust
      * grant.
      */
-    CHATS_ADMIT_DIRECT("chatsAdmitDirect", FunctionSet.CHAT),
+    CHATS_ADMIT_DIRECT("chatsAdmitDirect", FunctionSet.CHATS),
 
     /**
      * Records how far this device stored the account's direct chat events, so the server can forget them.
      */
-    CHATS_ACK("chatsAck", FunctionSet.CHAT),
+    CHATS_ACK("chatsAck", FunctionSet.CHATS),
 
     /**
      * Opens a tunnel through the home server to another Socialbox server, for the session's own end-to-end session
@@ -661,7 +661,7 @@ public enum StandardMethods implements NamedEnumInterface
      *
      * @param methodName The RPC method name.
      */
-    StandardMethods(String methodName)
+    StandardMethod(String methodName)
     {
         this(methodName, FunctionSet.CORE);
     }
@@ -672,7 +672,7 @@ public enum StandardMethods implements NamedEnumInterface
      * @param methodName The RPC method name.
      * @param functionSet The function set the method belongs to.
      */
-    StandardMethods(String methodName, FunctionSet functionSet)
+    StandardMethod(String methodName, FunctionSet functionSet)
     {
         this.methodName = methodName;
         this.functionSet = functionSet;

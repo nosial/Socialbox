@@ -8,10 +8,10 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
  *
  * @param chat The chat's address, or {@code direct:<hex chat id>}.
  * @param from The sender, in a public chat; null otherwise.
- * @param kind What it signals ({@code typing}).
+ * @param type What it signals ({@code typing}).
  * @param sealed The sealed signal of a private or direct chat, null otherwise.
  */
-public record ChatSignal(String chat, PeerAddress from, String kind, byte[] sealed)
+public record ChatSignal(String chat, PeerAddress from, String type, byte[] sealed)
 {
     public static final String TYPING = "typing";
 }

@@ -25,7 +25,7 @@ import java.util.UUID;
  * @param cc The copied recipients.
  * @param bcc The blind copied recipients this copy may know of.
  * @param subject The subject, may be null.
- * @param date When it was sent (ms).
+ * @param time When it was sent (ms).
  * @param inReplyToUuid The message id it answers, may be null.
  * @param referenceUuids The message ids of the thread it answers, oldest first.
  * @param content The type's content.
@@ -34,7 +34,7 @@ import java.util.UUID;
  *                replace {@code from}.
  */
 public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, PeerAddress from, List<PeerAddress> to,
-                      List<PeerAddress> cc, List<PeerAddress> bcc, String subject, long date, UUID inReplyToUuid, List<UUID> referenceUuids,
+                      List<PeerAddress> cc, List<PeerAddress> bcc, String subject, long time, UUID inReplyToUuid, List<UUID> referenceUuids,
                       Map<String, Object> content, List<Shareable> items,
                       List<MessageAlias> aliases)
 {

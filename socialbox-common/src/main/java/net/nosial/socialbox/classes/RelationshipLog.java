@@ -26,7 +26,7 @@ public final class RelationshipLog
     private final List<byte[]> hashes = new ArrayList<>();
     private final Set<String> current = new LinkedHashSet<>();
     private final long base;
-    private long timestamp;
+    private long time;
 
     /**
      * Creates an empty relationship log for the specified account and list type.
@@ -95,7 +95,7 @@ public final class RelationshipLog
         }
 
         log.hashes.add(entry.hash());
-        log.timestamp = entry.timestamp();
+        log.time = entry.time();
         return log;
     }
 
@@ -182,7 +182,7 @@ public final class RelationshipLog
         }
 
         this.hashes.add(entry.hash());
-        this.timestamp = entry.timestamp();
+        this.time = entry.time();
         return this;
     }
 
@@ -197,7 +197,7 @@ public final class RelationshipLog
     {
         if(entry == null || !entry.isWellFormed() || !this.address.equals(entry.address()) || entry.type().isBlockList() != this.blockList ||
                 entry.seq() != this.base + this.hashes.size() || !Arrays.equals(entry.prev(), this.hashes.isEmpty() ? new byte[0] : this.hashes.getLast()) ||
-                entry.timestamp() < this.timestamp)
+                entry.time() < this.time)
         {
             throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("The %s of %s is broken at entry %d",
                     this.blockList ? "block list" : "revocation list", this.address, this.base + this.hashes.size()));
@@ -211,17 +211,17 @@ public final class RelationshipLog
     }
 
     /**
-     * Requires the relationship entry to be signed by an active session of this log's account at the entry timestamp.
+     * Requires the relationship entry to be signed by an active session of this log's account at the entry time.
      *
      * @param state The verified account state containing the signing sessions.
      * @param entry The relationship entry whose signer and signature are verified.
      * @throws VerificationException With INTEGRITY if the account state does not match this log, the signer is not an
-     * active session at the entry timestamp, or the entry signature is invalid.
+     * active session at the entry time, or the entry signature is invalid.
      */
     private void requireSigned(AccountState state, RelationshipEntry entry)
     {
         AccountSession session = state == null || !this.address.equals(state.getAddress()) ? null : state.getSession(entry.signer());
-        if(session == null || session.added() > entry.timestamp() || !isWithinRevocation(session, entry) || !entry.verifySignature())
+        if(session == null || session.added() > entry.time() || !isWithinRevocation(session, entry) || !entry.verifySignature())
         {
             throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("Entry %d of the %s of %s is not signed by one of its sessions",
                     entry.seq(), this.blockList ? "block list" : "revocation list", this.address));
@@ -282,7 +282,7 @@ public final class RelationshipLog
      */
     public synchronized RelationshipHead getHead()
     {
-        return this.hashes.isEmpty() ? null : new RelationshipHead(this.base + this.hashes.size() - 1, this.hashes.getLast(), this.timestamp);
+        return this.hashes.isEmpty() ? null : new RelationshipHead(this.base + this.hashes.size() - 1, this.hashes.getLast(), this.time);
     }
 
     /**

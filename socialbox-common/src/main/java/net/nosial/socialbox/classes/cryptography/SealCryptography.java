@@ -4,7 +4,7 @@ import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
@@ -18,7 +18,7 @@ public final class SealCryptography
     /**
      * Seals a secret to one account.
      *
-     * @param label The domain separation label of the kind of seal, for example the label of the kind of secret being sealed.
+     * @param label The domain separation label of the type of seal, for example the label of the type of secret being sealed.
      * @param context The bytes the seal is bound to.
      * @param recipient The account the seal is for.
      * @param encryptionKey The recipient's encryption public key.
@@ -28,7 +28,7 @@ public final class SealCryptography
      */
     public static SealedKey seal(DomainLabel label, byte[] context, PeerAddress recipient, TypedKey encryptionKey, byte[] secret)
     {
-        if(encryptionKey == null || !encryptionKey.isAlgorithm(Algorithms.X25519_MLKEM768))
+        if(encryptionKey == null || !encryptionKey.isAlgorithm(Algorithm.X25519_MLKEM768))
         {
             throw new CryptographyException(recipient + " has no encryption key");
         }

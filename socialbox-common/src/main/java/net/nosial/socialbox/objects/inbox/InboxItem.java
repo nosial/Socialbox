@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
-import net.nosial.socialbox.enums.inbox.InboxKind;
+import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
 
 import java.util.UUID;
@@ -19,13 +19,13 @@ import java.util.UUID;
  * @param received When it arrived (ms).
  * @param modseq Its position in the mailbox's change sequence.
  * @param deleted Whether it is a tombstone.
- * @param kind The kind it was delivered as; the client checks it against the sealed stamp and type.
+ * @param category The category it was delivered as; the client checks it against the sealed stamp and type.
  * @param bot Whether the delivery says it is from a bot; the stamp\'s sender must agree.
  * @param forgotten With {@code deleted}: the server let the message go after the account's devices stored it (not a
  *                  deletion). A device that kept it keeps it; one that did not asks the account's other devices.
  */
 public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
-                        long modseq, boolean deleted, InboxKind kind, boolean bot, boolean forgotten)
+                        long modseq, boolean deleted, InboxCategory category, boolean bot, boolean forgotten)
 {
     /**
      * Makes an item that was not forgotten.
@@ -40,12 +40,12 @@ public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, Seale
      * @param received When it arrived.
      * @param modseq Its position.
      * @param deleted Whether it is a tombstone.
-     * @param kind Its kind.
+     * @param category Its category.
      * @param bot Whether it is from a bot.
      */
     public InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
-                     long modseq, boolean deleted, InboxKind kind, boolean bot)
+                     long modseq, boolean deleted, InboxCategory category, boolean bot)
     {
-        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, kind, bot, false);
+        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, category, bot, false);
     }
 }

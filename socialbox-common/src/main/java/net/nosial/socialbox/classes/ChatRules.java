@@ -1,7 +1,7 @@
 package net.nosial.socialbox.classes;
 
 import net.nosial.socialbox.enums.chats.ChatEntryType;
-import net.nosial.socialbox.enums.chats.ChatMessageKind;
+import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -23,13 +23,13 @@ public final class ChatRules
     public static final String ALIAS_REFUSAL = "Only bots and hosts speak for aliases";
 
     /**
-     * What a message acts on: the author, kind and state of the target message.
+     * What a message acts on: the author, type and state of the target message.
      *
      * @param author The target's author.
-     * @param kind The target's kind.
+     * @param type The target's type.
      * @param deleted Whether the target was deleted.
      */
-    public record Target(PeerAddress author, ChatMessageKind kind, boolean deleted)
+    public record Target(PeerAddress author, ChatMessageType type, boolean deleted)
     {
     }
 
@@ -324,11 +324,11 @@ public final class ChatRules
             return ALIAS_REFUSAL;
         }
 
-        return switch(message.kind())
+        return switch(message.type())
         {
             case MESSAGE -> postRefusal(state, author, joined) != null ? postRefusal(state, author, joined) : content == null || !content.hasBody() ?
                     "A message says something" : content.reaction() != null || content.key() != null ? "Not a message's content" : null;
-            case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || target.kind() != ChatMessageKind.MESSAGE ?
+            case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || target.type() != ChatMessageType.MESSAGE ?
                     "Only authors edit their own messages" : content == null || !content.hasBody() ? "An edit says something" :
                     canPost(state, author, joined) ? null : "Not allowed to write in this chat";
             case DELETE -> target == null || target.deleted() || !author.equals(target.author()) ? "Only authors delete their own messages" :
@@ -340,7 +340,7 @@ public final class ChatRules
                     yield "The chat does not take reactions";
                 }
 
-                if(target == null || target.deleted() || target.kind() != ChatMessageKind.MESSAGE)
+                if(target == null || target.deleted() || target.type() != ChatMessageType.MESSAGE)
                 {
                     yield "Reactions answer an existing message";
                 }
@@ -384,7 +384,7 @@ public final class ChatRules
             return ALIAS_REFUSAL;
         }
 
-        return switch(message.kind())
+        return switch(message.type())
         {
             case MESSAGE -> content == null || !content.hasBody() ? "A message says something" : null;
             case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || content == null || !content.hasBody() ?
@@ -393,7 +393,7 @@ public final class ChatRules
             case REACTION -> target == null || content == null || content.reaction() == null ? "A reaction names an emoji and a message" : null;
             case READ, JOIN -> null;
             case REKEY -> content == null || content.key() == null ? "A rekey carries the next key" : null;
-            default -> "Unknown message kind";
+            default -> "Unknown message type";
         };
     }
 

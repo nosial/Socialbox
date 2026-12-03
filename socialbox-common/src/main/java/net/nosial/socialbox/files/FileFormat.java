@@ -439,7 +439,7 @@ public final class FileFormat
                 {
                     byte[] salt = Cryptography.randomBytes(16);
                     byte[] kek = Cryptography.pbkdf2(password.password(), salt, Cryptography.PBKDF2_ITERATIONS, Cryptography.KEY_LENGTH);
-                    wrap.put("kind", "password");
+                    wrap.put("type", "password");
                     wrap.put("kdf", KDF);
                     wrap.put("iterations", Cryptography.PBKDF2_ITERATIONS);
                     wrap.put("salt", salt);
@@ -447,7 +447,7 @@ public final class FileFormat
                 }
                 case FileKey.Secret secret ->
                 {
-                    wrap.put("kind", "secret");
+                    wrap.put("type", "secret");
                     wrap.put("id", secret.id());
                     wrap.put("key", Cryptography.seal(secret.key(), fileKey, keyAad(mime, secret.id())));
                 }
@@ -492,7 +492,7 @@ public final class FileFormat
 
             try
             {
-                if(key instanceof FileKey.Password password && "password".equals(wrap.get("kind")) && KDF.equals(wrap.get("kdf")) &&
+                if(key instanceof FileKey.Password password && "password".equals(wrap.get("type")) && KDF.equals(wrap.get("kdf")) &&
                         wrap.get("salt") instanceof byte[] salt && wrap.get("iterations") instanceof Number iterations &&
                         iterations.intValue() >= Cryptography.PBKDF2_ITERATIONS)
                 {
@@ -500,7 +500,7 @@ public final class FileFormat
                     return Cryptography.unseal(kek, wrapped, keyAad(header.mime(), "password"));
                 }
 
-                if(key instanceof FileKey.Secret secret && "secret".equals(wrap.get("kind")) && secret.id().equals(wrap.get("id")))
+                if(key instanceof FileKey.Secret secret && "secret".equals(wrap.get("type")) && secret.id().equals(wrap.get("id")))
                 {
                     return Cryptography.unseal(secret.key(), wrapped, keyAad(header.mime(), secret.id()));
                 }
@@ -527,7 +527,7 @@ public final class FileFormat
         {
             for(Object entry : wraps)
             {
-                if(entry instanceof Map<?, ?> wrap && "secret".equals(wrap.get("kind")) && wrap.get("id") instanceof String id)
+                if(entry instanceof Map<?, ?> wrap && "secret".equals(wrap.get("type")) && wrap.get("id") instanceof String id)
                 {
                     ids.add(id);
                 }

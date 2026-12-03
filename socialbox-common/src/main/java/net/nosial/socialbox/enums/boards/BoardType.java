@@ -3,10 +3,10 @@ package net.nosial.socialbox.enums.boards;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum BoardKind implements NamedEnumInterface
+public enum BoardType implements NamedEnumInterface
 {
     /**
-     * A kind this implementation does not know.
+     * A type this implementation does not know.
      */
     @JsonEnumDefaultValue
     UNKNOWN,

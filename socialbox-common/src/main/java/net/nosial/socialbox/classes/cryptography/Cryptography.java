@@ -4,7 +4,7 @@ import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
@@ -101,7 +101,7 @@ public final class Cryptography
         try
         {
             MLDSAPrivateKeyParameters privateKey = new MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, seed);
-            return new SigningKeyPair(new TypedKey(Algorithms.ML_DSA_65, privateKey.getPublicKey()), seed, privateKey);
+            return new SigningKeyPair(new TypedKey(Algorithm.ML_DSA_65, privateKey.getPublicKey()), seed, privateKey);
         }
         catch(RuntimeException e)
         {
@@ -142,8 +142,8 @@ public final class Cryptography
      */
     public static boolean verify(TypedKey publicKey, byte[] data, byte[] signature)
     {
-        if(publicKey == null || data == null || signature == null || !publicKey.isAlgorithm(Algorithms.ML_DSA_65) ||
-                signature.length != Algorithms.ML_DSA_65.getOutputLength())
+        if(publicKey == null || data == null || signature == null || !publicKey.isAlgorithm(Algorithm.ML_DSA_65) ||
+                signature.length != Algorithm.ML_DSA_65.getOutputLength())
         {
             return false;
         }
@@ -195,7 +195,7 @@ public final class Cryptography
             byte[] x25519 = Arrays.copyOfRange(expanded, MLKEM_SEED_LENGTH, expanded.length);
             byte[] x25519Public = new byte[X25519_LENGTH];
             X25519.generatePublicKey(x25519, 0, x25519Public, 0);
-            return new KeyExchangeKeyPair(new TypedKey(Algorithms.X25519_MLKEM768, concat(mlkem.getPublicKey(), x25519Public)), seed, mlkem, x25519);
+            return new KeyExchangeKeyPair(new TypedKey(Algorithm.X25519_MLKEM768, concat(mlkem.getPublicKey(), x25519Public)), seed, mlkem, x25519);
         }
         catch(RuntimeException e)
         {
@@ -214,7 +214,7 @@ public final class Cryptography
      */
     public static Encapsulation encapsulate(TypedKey publicKey)
     {
-        if(publicKey == null || !publicKey.isAlgorithm(Algorithms.X25519_MLKEM768))
+        if(publicKey == null || !publicKey.isAlgorithm(Algorithm.X25519_MLKEM768))
         {
             throw new CryptographyException("Key encapsulation requires an x25519-mlkem768 public key");
         }
@@ -265,7 +265,7 @@ public final class Cryptography
      */
     public static byte[] decapsulate(KeyExchangeKeyPair keyPair, byte[] ciphertext)
     {
-        if(ciphertext == null || ciphertext.length != Algorithms.X25519_MLKEM768.getOutputLength())
+        if(ciphertext == null || ciphertext.length != Algorithm.X25519_MLKEM768.getOutputLength())
         {
             throw new CryptographyException("Malformed key encapsulation ciphertext");
         }
@@ -411,10 +411,10 @@ public final class Cryptography
 
     /**
      * Derives a 32 byte key bound to a label and a context: HKDF-SHA256 with {@code H(str(label) || lp(context))} as
-     * salt and {@code str(label)} as info. Every derived key of the protocol goes through here, each kind with its
+     * salt and {@code str(label)} as info. Every derived key of the protocol goes through here, each type with its
      * own label.
      *
-     * @param label The label of the key's kind.
+     * @param label The label of the key's type.
      * @param context The bytes the key is bound to, such as an address or a chat identifier.
      * @param ikm The input keying material.
      * @return The 32 byte key.

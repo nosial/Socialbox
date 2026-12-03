@@ -444,7 +444,7 @@ public record SocialboxFileFormat(String mime, Map<String, Object> properties, b
                         }
                     }
 
-                    // Sections of kinds this reader does not know are skipped, and still counted
+                    // Sections of types this reader does not know are skipped, and still counted
                     sections++;
                     offset = frame.end();
                 }

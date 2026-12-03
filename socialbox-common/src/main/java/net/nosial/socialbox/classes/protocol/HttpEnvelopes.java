@@ -27,7 +27,7 @@ public final class HttpEnvelopes
         headers.put(HttpHeader.SESSION.getName(), header.sessionUuid().toString());
         headers.put(HttpHeader.SEQUENCE.getName(), Long.toString(header.seq()));
         headers.put(HttpHeader.REFERENCE.getName(), Long.toString(header.ref()));
-        headers.put(HttpHeader.TIMESTAMP.getName(), Long.toString(header.timestamp()));
+        headers.put(HttpHeader.TIMESTAMP.getName(), Long.toString(header.time()));
         return headers;
     }
 
@@ -48,13 +48,13 @@ public final class HttpEnvelopes
             UUID session = UUID.fromString(require(headers, HttpHeader.SESSION));
             long seq = Long.parseUnsignedLong(require(headers, HttpHeader.SEQUENCE));
             long ref = Long.parseUnsignedLong(require(headers, HttpHeader.REFERENCE));
-            long timestamp = Long.parseLong(require(headers, HttpHeader.TIMESTAMP));
+            long time = Long.parseLong(require(headers, HttpHeader.TIMESTAMP));
             if(seq < 0 || ref < 0)
             {
                 throw new IllegalArgumentException("Sequence numbers must be below 2^63");
             }
 
-            EnvelopeHeader header = new EnvelopeHeader(version, type, session, seq, ref, timestamp);
+            EnvelopeHeader header = new EnvelopeHeader(version, type, session, seq, ref, time);
             header.encode();
             return header;
         }

@@ -26,8 +26,8 @@ dns:
     mallory.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=f2NDgTua8mO9oaIFkSR1tkmJ8GHxYcQWgTCTtKVk-6w/0"
 
 limits:
-  notification_delay: 2000
-  notification_window: 10000
+  notifications_delay: 2000
+  notifications_window: 10000
   cleanup_min: 2000
   max_private_members: 10
   sync_max_records: 1000

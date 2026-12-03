@@ -3,7 +3,7 @@ package net.nosial.socialbox.objects.accounts;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -30,12 +30,12 @@ import java.util.List;
  * @param blocksHead The account's block list head when a {@code session_revoke} was signed, null for an empty list and
  *                   for every other type: entries the revoked session signed are valid only up to it (section 14).
  * @param revocationsHead The grant revocation list head likewise.
- * @param timestamp When the entry was signed (ms); never goes backwards.
+ * @param time When the entry was signed (ms); never goes backwards.
  * @param signer The key that signed the entry.
  * @param signature The signature.
  */
 public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
-                              List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long timestamp,
+                              List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long time,
                               TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
@@ -90,10 +90,10 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     {
         long seq = head == null || head.isEmpty() ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.isEmpty() ? new byte[0] : head.getHash();
-        long timestamp = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTimestamp());
-        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, timestamp,
+        long time = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTime());
+        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, time,
                 signerKeyPair.publicKey(), new byte[0]);
-        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, timestamp,
+        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, time,
                 signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
     }
 
@@ -131,7 +131,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
 
         writeHead(writer, this.blocksHead);
         writeHead(writer, this.revocationsHead);
-        return writer.integer(this.timestamp).key(this.signer).toByteArray();
+        return writer.integer(this.time).key(this.signer).toByteArray();
     }
 
     /**
@@ -142,14 +142,14 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     {
         if(this.address == null || this.address.isHost() || this.type == null || this.key == null || this.seq < 0 || this.prev == null ||
                 (this.seq == 0) != (this.prev.length == 0) || (this.seq > 0 && this.prev.length != Cryptography.HASH_LENGTH) ||
-                this.signer == null || !this.signer.isAlgorithm(Algorithms.ML_DSA_65))
+                this.signer == null || !this.signer.isAlgorithm(Algorithm.ML_DSA_65))
         {
             return false;
         }
 
         boolean generation = this.type == AccountLogEntryType.GENERATION;
         if(generation == this.members.isEmpty() || this.members.size() > MAX_MEMBERS ||
-                this.members.stream().anyMatch(member -> member == null || !member.isAlgorithm(Algorithms.ML_DSA_65)) ||
+                this.members.stream().anyMatch(member -> member == null || !member.isAlgorithm(Algorithm.ML_DSA_65)) ||
                 new HashSet<>(this.members).size() != this.members.size())
         {
             return false;
@@ -162,16 +162,16 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
         }
 
         boolean hasKex = this.type == AccountLogEntryType.GENESIS || this.type == AccountLogEntryType.SESSION_ADD || this.type == AccountLogEntryType.ACCOUNT_KEY_ROTATE;
-        if(hasKex == (this.kexKey == null) || (hasKex && !this.kexKey.isAlgorithm(Algorithms.X25519_MLKEM768)))
+        if(hasKex == (this.kexKey == null) || (hasKex && !this.kexKey.isAlgorithm(Algorithm.X25519_MLKEM768)))
         {
             return false;
         }
 
         return switch(this.type)
         {
-            case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithms.ML_DSA_65);
-            case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithms.ML_DSA_65);
-            case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithms.X25519_MLKEM768);
+            case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithm.ML_DSA_65);
+            case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithm.ML_DSA_65);
+            case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithm.X25519_MLKEM768);
         };
     }
 
@@ -180,7 +180,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
      */
     private static void writeHead(LpWriter writer, RelationshipHead head)
     {
-        writer.integer(head == null ? -1 : head.seq()).lp(head == null ? new byte[0] : head.hash()).integer(head == null ? 0 : head.timestamp());
+        writer.integer(head == null ? -1 : head.seq()).lp(head == null ? new byte[0] : head.hash()).integer(head == null ? 0 : head.time());
     }
 
     /**
@@ -188,6 +188,6 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
      */
     private static boolean isValidHead(RelationshipHead head)
     {
-        return head == null || (head.seq() >= 0 && head.hash() != null && head.hash().length == Cryptography.HASH_LENGTH && head.timestamp() > 0);
+        return head == null || (head.seq() >= 0 && head.hash() != null && head.hash().length == Cryptography.HASH_LENGTH && head.time() > 0);
     }
 }

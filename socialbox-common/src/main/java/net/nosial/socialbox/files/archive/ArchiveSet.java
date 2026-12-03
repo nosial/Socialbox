@@ -608,13 +608,13 @@ public final class ArchiveSet implements Closeable
      * Considers an archive record for inclusion in the current page of results.
      * <p>
      * Ignores records whose key has already been seen, records marked as deleted,
-     * and records whose timestamp is not older than the specified cutoff. Eligible
+     * and records whose time is not older than the specified cutoff. Eligible
      * records are added to the page until the limit is reached. Once the page is
      * full, only records newer than the oldest record currently in the page replace
      * that oldest record.
      *
      * @param record the archive record to evaluate
-     * @param before the exclusive timestamp cutoff; only records older than this value are eligible
+     * @param before the exclusive time cutoff; only records older than this value are eligible
      * @param limit the maximum number of records to keep in the page
      * @param seen the set of record keys already encountered
      * @param page the priority queue containing the selected records

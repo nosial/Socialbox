@@ -3,8 +3,8 @@ package net.nosial.socialbox.classes;
 import net.nosial.socialbox.enums.boards.BoardSort;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
-import net.nosial.socialbox.enums.boards.BoardItemKind;
-import net.nosial.socialbox.enums.boards.BoardKind;
+import net.nosial.socialbox.enums.boards.BoardItemType;
+import net.nosial.socialbox.enums.boards.BoardType;
 import net.nosial.socialbox.enums.spaces.SpacePosting;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -23,10 +23,10 @@ public final class BoardRules
      * Where an item answers or acts on another, what the rules need to know about that other item.
      *
      * @param author The other item's author.
-     * @param kind The other item's kind.
+     * @param type The other item's type.
      * @param deleted Whether it was deleted.
      */
-    public record Target(PeerAddress author, BoardItemKind kind, boolean deleted)
+    public record Target(PeerAddress author, BoardItemType type, boolean deleted)
     {
     }
 
@@ -197,7 +197,7 @@ public final class BoardRules
         PeerAddress target = entry.target();
         if(entry.type() == BoardEntryType.CREATE)
         {
-            if(state.exists() || state.getKind() == BoardKind.PERSONAL || entry.seq() != 0 || entry.settings() == null || !entry.settings().isValid())
+            if(state.exists() || state.getType() == BoardType.PERSONAL || entry.seq() != 0 || entry.settings() == null || !entry.settings().isValid())
             {
                 return "Only a new community or private board is created, at the start of its log, with valid settings";
             }
@@ -225,18 +225,18 @@ public final class BoardRules
             case SETTINGS -> entry.settings() != null && entry.settings().isValid() && has(state, actor, SpacePermission.SETTINGS) ? null :
                     "Not allowed to change the settings";
             case ROLE -> SpaceRoles.checkRole(state, actor, target, entry.role(), entry.permissions());
-            case TRANSFER -> SpaceRoles.checkTransfer(state, actor, target, state.getKind() != BoardKind.PERSONAL);
+            case TRANSFER -> SpaceRoles.checkTransfer(state, actor, target, state.getType() != BoardType.PERSONAL);
             case INVITE -> SpaceRoles.checkInvite(state, actor, target, entry.role(), entry.permissions());
             case WITHDRAW, DECLINE -> SpaceRoles.checkMembership(state, entry.type().getName(), actor, target);
             case LEAVE -> SpaceRoles.checkMembership(state, entry.type().getName(), actor, target);
             case BAN, UNBAN, MUTE, UNMUTE -> SpaceRoles.checkRestriction(state, entry.type().getName(), actor, target, entry.until(), entry.time());
             case JOIN -> checkJoin(state, actor);
-            case DELETE -> state.getKind() == BoardKind.PERSONAL ? "A personal board lasts as long as its account" : SpaceRoles.checkDelete(state, actor);
+            case DELETE -> state.getType() == BoardType.PERSONAL ? "A personal board lasts as long as its account" : SpaceRoles.checkDelete(state, actor);
             case REMOVE_ITEM, RESTORE_ITEM, LOCK, UNLOCK -> entry.itemUuid() != null && has(state, actor, SpacePermission.MODERATE) &&
                     canModerate(state, actor, target) ? null : "Not allowed to moderate this item";
             case PIN, UNPIN -> entry.itemUuid() != null && has(state, actor, SpacePermission.PIN) && canModerate(state, actor, target) ? null :
                     "Not allowed to pin this item";
-            case REKEY, PURGE -> state.getKind() == BoardKind.PRIVATE && has(state, actor, SpacePermission.MEMBERS) ? null :
+            case REKEY, PURGE -> state.getType() == BoardType.PRIVATE && has(state, actor, SpacePermission.MEMBERS) ? null :
                     "Only the owner and administrators who manage members rekey or purge a private board";
             default -> "Unknown entry type";
         };
@@ -273,7 +273,7 @@ public final class BoardRules
         String noMembers = "A public board has no members: everyone posts (a discussion) or its administrators do (a broadcast)";
         if(entry.type() == BoardEntryType.CREATE)
         {
-            return entry.settings() != null && entry.settings().posting() == SpacePosting.MEMBERS && state.getKind() != BoardKind.PRIVATE ? noMembers : null;
+            return entry.settings() != null && entry.settings().posting() == SpacePosting.MEMBERS && state.getType() != BoardType.PRIVATE ? noMembers : null;
         }
 
         if(!state.exists() || state.isPrivate())
@@ -322,7 +322,7 @@ public final class BoardRules
 
         boolean postsOnly = entry.type() == BoardEntryType.PIN || entry.type() == BoardEntryType.UNPIN || entry.type() == BoardEntryType.LOCK ||
                 entry.type() == BoardEntryType.UNLOCK;
-        return postsOnly && item.kind() != BoardItemKind.POST ? "Only posts are pinned or locked" : null;
+        return postsOnly && item.type() != BoardItemType.POST ? "Only posts are pinned or locked" : null;
     }
 
     /**
@@ -358,7 +358,7 @@ public final class BoardRules
             return "The board does not take files";
         }
 
-        return switch(item.kind())
+        return switch(item.type())
         {
             case POST -> canPost(state, author) ? null : "Not allowed to post on this board";
             case FILE ->
@@ -401,15 +401,15 @@ public final class BoardRules
                     yield "Only authors edit or delete their own items";
                 }
 
-                if(item.kind() == BoardItemKind.EDIT && state.getMutedBy(author) != null)
+                if(item.type() == BoardItemType.EDIT && state.getMutedBy(author) != null)
                 {
                     yield "Muted on this board";
                 }
 
-                yield item.kind() == BoardItemKind.EDIT && target.kind() == BoardItemKind.FILE && mediaCount != 1 ?
+                yield item.type() == BoardItemType.EDIT && target.type() == BoardItemType.FILE && mediaCount != 1 ?
                         "A library entry holds exactly one file" : null;
             }
-            default -> "Unknown item kind";
+            default -> "Unknown item type";
         };
     }
 

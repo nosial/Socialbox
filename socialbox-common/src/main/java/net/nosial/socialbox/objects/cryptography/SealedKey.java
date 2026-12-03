@@ -1,6 +1,6 @@
 package net.nosial.socialbox.objects.cryptography;
 
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 /**
@@ -21,6 +21,6 @@ public record SealedKey(PeerAddress recipient, byte[] encapsulation, byte[] wrap
     public boolean isWellFormed()
     {
         return this.recipient != null && !this.recipient.isHost() && this.encapsulation != null &&
-                this.encapsulation.length == Algorithms.X25519_MLKEM768.getOutputLength() && this.wrappedKey != null && this.wrappedKey.length > 0;
+                this.encapsulation.length == Algorithm.X25519_MLKEM768.getOutputLength() && this.wrappedKey != null && this.wrappedKey.length > 0;
     }
 }

@@ -3,10 +3,10 @@ package net.nosial.socialbox.enums.inbox;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum InboxKind implements NamedEnumInterface
+public enum InboxCategory implements NamedEnumInterface
 {
     /**
-     * A kind this implementation does not know. Servers refuse deliveries of unknown kinds.
+     * A category this implementation does not know. Servers refuse deliveries of unknown categories.
      */
     @JsonEnumDefaultValue
     UNKNOWN,

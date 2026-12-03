@@ -84,7 +84,7 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
     }
 
     /**
-     * Returns whether the content is well formed within limits, for a message of a kind.
+     * Returns whether the content is well formed within limits, for a message of a type.
      *
      * @param maxText The longest text.
      * @param maxFiles The most files.

@@ -25,7 +25,7 @@ public enum SignatureStatus implements NamedEnumInterface
     REVOKED,
 
     /**
-     * The session or the signed timestamp expired.
+     * The session or the signed time expired.
      */
     EXPIRED,
 

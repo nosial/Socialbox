@@ -22,79 +22,79 @@ public enum SessionFlag implements NamedEnumInterface
     /**
      * Set a password, required in addition to the key when creating sessions.
      */
-    SET_PASSWORD(Category.REGISTRATION, StandardMethods.SETTINGS_SET_PASSWORD, null, InputType.PASSWORD, "password",
+    SET_PASSWORD(Category.REGISTRATION, StandardMethod.SETTINGS_SET_PASSWORD, null, InputType.PASSWORD, "password",
             "Password", "Choose a password that is required in addition to your key when you sign in"),
 
     /**
      * Set up a one-time password app, required in addition to the key when creating sessions.
      */
-    SET_OTP(Category.REGISTRATION, StandardMethods.SETTINGS_SET_OTP, null, InputType.NONE, null,
+    SET_OTP(Category.REGISTRATION, StandardMethod.SETTINGS_SET_OTP, null, InputType.NONE, null,
             "Authenticator app", "Set up an authenticator app that is required in addition to your key when you sign in"),
 
     /**
      * Set a display name.
      */
-    SET_DISPLAY_NAME(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.DISPLAY_NAME,
+    SET_DISPLAY_NAME(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.DISPLAY_NAME,
             InputType.TEXT, "value", "Display name", "The name other people see"),
 
     /**
      * Set a first name.
      */
-    SET_FIRST_NAME(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.FIRST_NAME,
+    SET_FIRST_NAME(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.FIRST_NAME,
             InputType.TEXT, "value", "First name", "Your first name"),
 
     /**
      * Set a middle name.
      */
-    SET_MIDDLE_NAME(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.MIDDLE_NAME,
+    SET_MIDDLE_NAME(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.MIDDLE_NAME,
             InputType.TEXT, "value", "Middle name", "Your middle name"),
 
     /**
      * Set a last name.
      */
-    SET_LAST_NAME(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.LAST_NAME,
+    SET_LAST_NAME(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.LAST_NAME,
             InputType.TEXT, "value", "Last name", "Your last name"),
 
     /**
      * Set an email address.
      */
-    SET_EMAIL(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.EMAIL_ADDRESS,
+    SET_EMAIL(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.EMAIL_ADDRESS,
             InputType.TEXT, "value", "Email address", "Your email address"),
 
     /**
      * Set a phone number.
      */
-    SET_PHONE(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.PHONE_NUMBER,
+    SET_PHONE(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.PHONE_NUMBER,
             InputType.TEXT, "value", "Phone number", "Your phone number"),
 
     /**
      * Set a birthday.
      */
-    SET_BIRTHDAY(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.BIRTHDAY,
+    SET_BIRTHDAY(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.BIRTHDAY,
             InputType.TEXT, "value", "Birthday", "Your birthday as YYYY-MM-DD"),
 
     /**
      * Set a website URL.
      */
-    SET_URL(Category.REGISTRATION, StandardMethods.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.URL,
+    SET_URL(Category.REGISTRATION, StandardMethod.SETTINGS_ADD_INFORMATION_FIELD, InformationFieldName.URL,
             InputType.TEXT, "value", "Website", "A URL of your website"),
 
     /**
      * Accept the privacy policy (readable through getPrivacyPolicy).
      */
-    VER_PRIVACY_POLICY(Category.REGISTRATION, StandardMethods.ACCEPT_PRIVACY_POLICY, null, InputType.NONE, null,
+    VER_PRIVACY_POLICY(Category.REGISTRATION, StandardMethod.ACCEPT_PRIVACY_POLICY, null, InputType.NONE, null,
             "Privacy Policy", "Read and accept the privacy policy"),
 
     /**
      * Accept the terms of service (readable through getTermsOfService).
      */
-    VER_TERMS_OF_SERVICE(Category.REGISTRATION, StandardMethods.ACCEPT_TERMS_OF_SERVICE, null, InputType.NONE, null,
+    VER_TERMS_OF_SERVICE(Category.REGISTRATION, StandardMethod.ACCEPT_TERMS_OF_SERVICE, null, InputType.NONE, null,
             "Terms of Service", "Read and accept the terms of service"),
 
     /**
      * Accept the community guidelines (readable through getCommunityGuidelines).
      */
-    VER_COMMUNITY_GUIDELINES(Category.REGISTRATION, StandardMethods.ACCEPT_COMMUNITY_GUIDELINES, null, InputType.NONE, null,
+    VER_COMMUNITY_GUIDELINES(Category.REGISTRATION, StandardMethod.ACCEPT_COMMUNITY_GUIDELINES, null, InputType.NONE, null,
             "Community Guidelines", "Read and accept the community guidelines"),
 
     /**
@@ -137,34 +137,34 @@ public enum SessionFlag implements NamedEnumInterface
     /**
      * Enter the account password (second factor).
      */
-    VER_PASSWORD(Category.AUTHENTICATION, StandardMethods.VERIFICATION_PASSWORD_AUTHENTICATION, null, InputType.PASSWORD,
+    VER_PASSWORD(Category.AUTHENTICATION, StandardMethod.VERIFICATION_PASSWORD_AUTHENTICATION, null, InputType.PASSWORD,
             "password", "Password", "Enter your account password"),
 
     /**
      * Enter a one-time password from the authenticator app (second factor).
      */
-    VER_OTP(Category.AUTHENTICATION, StandardMethods.VERIFICATION_OTP_AUTHENTICATION, null, InputType.OTP, "code",
+    VER_OTP(Category.AUTHENTICATION, StandardMethod.VERIFICATION_OTP_AUTHENTICATION, null, InputType.OTP, "code",
             "One-time password", "Enter the code from your authenticator app"),
 
     /**
      * The device works briefly (a proof of work the server checks in microseconds), which servers under pressure ask of
      * new accounts so they cannot be made in bulk. Clients answer it without asking the user.
      */
-    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethods.VERIFICATION_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
+    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethod.VERIFICATION_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
             "Your device works for a moment to show it is not making accounts in bulk"),
 
-    LOG_SESSION(Category.AUTHENTICATION, StandardMethods.APPEND_ACCOUNT_LOG, null, InputType.NONE, "entries", "Add this session",
+    LOG_SESSION(Category.AUTHENTICATION, StandardMethod.APPEND_ACCOUNT_LOG, null, InputType.NONE, "entries", "Add this session",
             "Sign this session into your account with your identity");
 
     private final Category category;
-    private final StandardMethods method;
+    private final StandardMethod method;
     private final InformationFieldName field;
     private final InputType inputType;
     private final String parameter;
     private final String label;
     private final String description;
 
-    SessionFlag(Category category, StandardMethods method, InformationFieldName field, InputType inputType, String parameter, String label, String description)
+    SessionFlag(Category category, StandardMethod method, InformationFieldName field, InputType inputType, String parameter, String label, String description)
     {
         this.category = category;
         this.method = method;
@@ -190,7 +190,7 @@ public enum SessionFlag implements NamedEnumInterface
      *
      * @return The method or null.
      */
-    public StandardMethods getMethod()
+    public StandardMethod getMethod()
     {
         return this.method;
     }
@@ -206,7 +206,7 @@ public enum SessionFlag implements NamedEnumInterface
     }
 
     /**
-     * Returns the kind of input the step expects.
+     * Returns the type of input the step expects.
      *
      * @return The input type.
      */

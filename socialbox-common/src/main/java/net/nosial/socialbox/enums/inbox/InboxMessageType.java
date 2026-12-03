@@ -10,90 +10,90 @@ public enum InboxMessageType implements NamedEnumInterface
      * A type this implementation does not know.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown", FunctionSet.UNKNOWN, InboxKind.UNKNOWN),
+    UNKNOWN("unknown", FunctionSet.UNKNOWN, InboxCategory.UNKNOWN),
 
     /**
      * Plain mail: a subject, text and HTML parts and attachments.
      */
-    MAIL("inbox.mail", FunctionSet.INBOX, InboxKind.MESSAGE),
+    MAIL("inbox.mail", FunctionSet.INBOX, InboxCategory.MESSAGE),
 
     /**
      * Things shared with the recipient without a mail body: files and media, contacts, boards and chats. The
      * shareables travel as the message's items.
      */
-    SHARE("inbox.share", FunctionSet.INBOX, InboxKind.SHARE),
+    SHARE("inbox.share", FunctionSet.INBOX, InboxCategory.SHARE),
 
     /**
      * An invitation to a private board, carrying the board's secrets for the invitee.
      */
-    BOARD_INVITE("board.invite", FunctionSet.BOARD, InboxKind.INVITATION),
+    BOARD_INVITE("boards.invite", FunctionSet.BOARDS, InboxCategory.INVITATION),
 
     /**
      * The new secrets of a private board after members were removed, for the remaining members.
      */
-    BOARD_REKEY("board.rekey", FunctionSet.BOARD, InboxKind.SYSTEM),
+    BOARD_REKEY("boards.rekey", FunctionSet.BOARDS, InboxCategory.SYSTEM),
 
     /**
      * A notification from a host or a bot: a title, an excerpt, the people it is about, a link and actions. Messages
      * of one thread stack together, and the recipient can unsubscribe from the thread.
      */
-    NOTIFICATION("inbox.notification", FunctionSet.INBOX, InboxKind.NOTIFICATION),
+    NOTIFICATION("inbox.notification", FunctionSet.INBOX, InboxCategory.NOTIFICATION),
 
     /**
      * The answer to a notification of a bot: the action the recipient chose, or that it unsubscribed.
      */
-    RESPONSE("inbox.response", FunctionSet.INBOX, InboxKind.SYSTEM),
+    RESPONSE("inbox.response", FunctionSet.INBOX, InboxCategory.SYSTEM),
 
     /**
      * An invitation to a chat: a direct chat's id and key, or a private group's secrets, or a public group's address.
      */
-    CHAT_INVITE("chat.invite", FunctionSet.CHAT, InboxKind.INVITATION),
+    CHAT_INVITE("chats.invite", FunctionSet.CHATS, InboxCategory.INVITATION),
 
     /**
      * New secrets of a private group chat for its remaining members, or its owner secret for a new owner.
      */
-    CHAT_REKEY("chat.rekey", FunctionSet.CHAT, InboxKind.SYSTEM),
+    CHAT_REKEY("chats.rekey", FunctionSet.CHATS, InboxCategory.SYSTEM),
 
     /**
      * The refusal of a direct chat invitation.
      */
-    CHAT_DECLINE("chat.decline", FunctionSet.CHAT, InboxKind.SYSTEM),
+    CHAT_DECLINE("chats.decline", FunctionSet.CHATS, InboxCategory.SYSTEM),
 
     /**
      * A request to join a private board, sent to a member (the one who shared it); members who manage members answer
      * with an invitation.
      */
-    BOARD_REQUEST("board.request", FunctionSet.BOARD, InboxKind.INVITATION),
+    BOARD_REQUEST("boards.request", FunctionSet.BOARDS, InboxCategory.INVITATION),
 
     /**
      * A request to join a private group chat, sent to a member (the one who shared it).
      */
-    CHAT_REQUEST("chat.request", FunctionSet.CHAT, InboxKind.INVITATION),
+    CHAT_REQUEST("chats.request", FunctionSet.CHATS, InboxCategory.INVITATION),
 
     /**
      * A trust grant handed to the account it trusts (section 14); the grantee keeps it and presents it.
      */
-    CONTACT_GRANT("core.grant", FunctionSet.CORE, InboxKind.SYSTEM);
+    CONTACT_GRANT("core.grant", FunctionSet.CORE, InboxCategory.SYSTEM);
 
     private final String name;
     private final FunctionSet functionSet;
-    private final InboxKind kind;
+    private final InboxCategory category;
 
-    InboxMessageType(String name, FunctionSet functionSet, InboxKind kind)
+    InboxMessageType(String name, FunctionSet functionSet, InboxCategory category)
     {
         this.name = name;
         this.functionSet = functionSet;
-        this.kind = kind;
+        this.category = category;
     }
 
     /**
-     * Returns the kind every message of this type is delivered as.
+     * Returns the category every message of this type is delivered as.
      *
-     * @return The kind.
+     * @return The category.
      */
-    public InboxKind getKind()
+    public InboxCategory getCategory()
     {
-        return this.kind;
+        return this.category;
     }
 
     /**

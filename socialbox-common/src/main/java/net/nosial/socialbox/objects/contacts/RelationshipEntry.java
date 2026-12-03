@@ -4,7 +4,7 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.contacts.RelationshipEntryType;
-import net.nosial.socialbox.enums.cryptography.Algorithms;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -25,11 +25,11 @@ import java.util.UUID;
  * @param type What the entry does.
  * @param tag The blinded address, for block and unblock; null for a revocation.
  * @param grantUuid The revoked grant, for a revocation; null otherwise.
- * @param timestamp When it was signed (ms), never before the entry before it.
+ * @param time When it was signed (ms), never before the entry before it.
  * @param signer The signing key of the session that signed it.
  * @param signature The signature.
  */
-public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, RelationshipEntryType type, byte[] tag, UUID grantUuid, long timestamp,
+public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, RelationshipEntryType type, byte[] tag, UUID grantUuid, long time,
                                 TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
@@ -53,9 +53,9 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
     {
         long seq = head == null ? 0 : head.seq() + 1;
         byte[] prev = head == null ? new byte[0] : head.hash();
-        long timestamp = Math.max(System.currentTimeMillis(), head == null ? 0 : head.timestamp());
-        RelationshipEntry unsigned = new RelationshipEntry(address, seq, prev, type, tag, grantUuid, timestamp, sessionKeyPair.publicKey(), new byte[0]);
-        return new RelationshipEntry(address, seq, prev, type, tag, grantUuid, timestamp, sessionKeyPair.publicKey(), sessionKeyPair.sign(unsigned.tbs()));
+        long time = Math.max(System.currentTimeMillis(), head == null ? 0 : head.time());
+        RelationshipEntry unsigned = new RelationshipEntry(address, seq, prev, type, tag, grantUuid, time, sessionKeyPair.publicKey(), new byte[0]);
+        return new RelationshipEntry(address, seq, prev, type, tag, grantUuid, time, sessionKeyPair.publicKey(), sessionKeyPair.sign(unsigned.tbs()));
     }
 
     /**
@@ -71,7 +71,7 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
                 .str(this.type == null ? null : this.type.getName())
                 .lp(this.tag == null ? new byte[0] : this.tag)
                 .lp(this.grantUuid == null ? new byte[0] : Uuids.bytes(this.grantUuid))
-                .integer(this.timestamp)
+                .integer(this.time)
                 .key(this.signer)
                 .toByteArray();
     }
@@ -82,9 +82,9 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
     @Override
     public boolean isWellFormed()
     {
-        if(this.address == null || this.address.isHost() || this.type == null || this.seq < 0 || this.prev == null || this.timestamp <= 0 ||
+        if(this.address == null || this.address.isHost() || this.type == null || this.seq < 0 || this.prev == null || this.time <= 0 ||
                 (this.seq == 0) != (this.prev.length == 0) || (this.seq > 0 && this.prev.length != Cryptography.HASH_LENGTH) ||
-                this.signer == null || !this.signer.isAlgorithm(Algorithms.ML_DSA_65) || this.signature == null)
+                this.signer == null || !this.signer.isAlgorithm(Algorithm.ML_DSA_65) || this.signature == null)
         {
             return false;
         }
@@ -100,6 +100,6 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
      */
     public RelationshipHead head()
     {
-        return new RelationshipHead(this.seq, this.hash(), this.timestamp);
+        return new RelationshipHead(this.seq, this.hash(), this.time);
     }
 }

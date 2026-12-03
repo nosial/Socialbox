@@ -5,7 +5,7 @@ import net.nosial.socialbox.exceptions.VerificationException;
 
 import net.nosial.socialbox.classes.BoardRules;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
-import net.nosial.socialbox.enums.boards.BoardKind;
+import net.nosial.socialbox.enums.boards.BoardType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -27,7 +27,7 @@ import java.util.UUID;
 public final class BoardState implements SpaceStateInterface
 {
     private final BoardAddress board;
-    private final BoardKind kind;
+    private final BoardType type;
     private final BoardSettings settings;
     private final SpaceMembership membership;
     private final Set<String> pinned;
@@ -39,11 +39,11 @@ public final class BoardState implements SpaceStateInterface
     private final long time;
     private final long clock;
 
-    private BoardState(BoardAddress board, BoardKind kind, BoardSettings settings, SpaceMembership membership, Set<String> pinned, Set<String> locked,
+    private BoardState(BoardAddress board, BoardType type, BoardSettings settings, SpaceMembership membership, Set<String> pinned, Set<String> locked,
                        Set<String> removed, boolean deleted, long seq, byte[] hash, long time, long clock)
     {
         this.board = board;
-        this.kind = kind;
+        this.type = type;
         this.settings = settings;
         this.membership = membership;
         this.pinned = pinned;
@@ -60,12 +60,12 @@ public final class BoardState implements SpaceStateInterface
      * Returns the state of a board whose log is empty, nothing exists until its CREATE entry.
      *
      * @param board The board.
-     * @param kind The kind (COMMUNITY or PRIVATE).
+     * @param type The type (COMMUNITY or PRIVATE).
      * @return The state.
      */
-    public static BoardState empty(BoardAddress board, BoardKind kind)
+    public static BoardState empty(BoardAddress board, BoardType type)
     {
-        return new BoardState(board, kind, null, SpaceMembership.EMPTY, Set.of(), Set.of(), Set.of(), false, -1, null, 0, 0);
+        return new BoardState(board, type, null, SpaceMembership.EMPTY, Set.of(), Set.of(), Set.of(), false, -1, null, 0, 0);
     }
 
     /**
@@ -78,7 +78,7 @@ public final class BoardState implements SpaceStateInterface
     public static BoardState personal(BoardAddress board)
     {
         PeerAddress owner = board.ownerIfPersonal();
-        return new BoardState(board, BoardKind.PERSONAL, BoardSettings.personal(owner.toString()), SpaceMembership.owned(owner), Set.of(), Set.of(),
+        return new BoardState(board, BoardType.PERSONAL, BoardSettings.personal(owner.toString()), SpaceMembership.owned(owner), Set.of(), Set.of(),
                 Set.of(), false, -1, null, 0, 0);
     }
 
@@ -90,7 +90,7 @@ public final class BoardState implements SpaceStateInterface
      */
     public BoardState at(long time)
     {
-        return new BoardState(this.board, this.kind, this.settings, this.membership, this.pinned, this.locked, this.removed, this.deleted, this.seq,
+        return new BoardState(this.board, this.type, this.settings, this.membership, this.pinned, this.locked, this.removed, this.deleted, this.seq,
                 this.hash, this.time, Math.max(0, time));
     }
 
@@ -166,7 +166,7 @@ public final class BoardState implements SpaceStateInterface
             }
         }
 
-        return new BoardState(this.board, this.kind, settings, membership, Collections.unmodifiableSet(pinned), Collections.unmodifiableSet(locked),
+        return new BoardState(this.board, this.type, settings, membership, Collections.unmodifiableSet(pinned), Collections.unmodifiableSet(locked),
                 Collections.unmodifiableSet(removed), deleted, entry.seq(), entry.hash(), entry.time(), this.clock);
     }
 
@@ -188,7 +188,7 @@ public final class BoardState implements SpaceStateInterface
     @Override
     public boolean isPrivate()
     {
-        return this.kind == BoardKind.PRIVATE;
+        return this.type == BoardType.PRIVATE;
     }
 
     /**
@@ -245,13 +245,13 @@ public final class BoardState implements SpaceStateInterface
     }
 
     /**
-     * Returns the kind.
+     * Returns the type.
      *
-     * @return The kind.
+     * @return The type.
      */
-    public BoardKind getKind()
+    public BoardType getType()
     {
-        return this.kind;
+        return this.type;
     }
 
     /**

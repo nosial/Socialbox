@@ -4,7 +4,7 @@ import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.enums.HttpHeader;
 import net.nosial.socialbox.enums.HttpRoute;
-import net.nosial.socialbox.enums.StandardMethods;
+import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.objects.proxy.ProxyTicket;
 
@@ -74,7 +74,7 @@ public final class ProxyTunnel
                 current = this.ticket;
                 if(current == null || current.expires() - System.currentTimeMillis() < RENEW_BEFORE)
                 {
-                    current = this.home.call(StandardMethods.PROXY_OPEN, Map.of("domain", this.domain), ProxyTicket.class);
+                    current = this.home.call(StandardMethod.PROXY_OPEN, Map.of("domain", this.domain), ProxyTicket.class);
                     this.ticket = current;
                 }
             }

@@ -2,7 +2,7 @@ package net.nosial.socialbox.enums.cryptography;
 
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-public enum Algorithms implements NamedEnumInterface
+public enum Algorithm implements NamedEnumInterface
 {
     /**
      * ML-DSA-65 signatures (FIPS 204, pure, empty context), NIST security category 3. The private key is the 32 byte
@@ -47,12 +47,12 @@ public enum Algorithms implements NamedEnumInterface
     private final int publicKeyLength;
     private final int outputLength;
 
-    Algorithms(String name)
+    Algorithm(String name)
     {
         this(name, 0, 0);
     }
 
-    Algorithms(String name, int publicKeyLength, int outputLength)
+    Algorithm(String name, int publicKeyLength, int outputLength)
     {
         this.name = name;
         this.publicKeyLength = publicKeyLength;

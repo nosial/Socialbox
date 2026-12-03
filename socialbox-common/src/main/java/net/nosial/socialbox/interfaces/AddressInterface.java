@@ -38,7 +38,7 @@ public interface AddressInterface
     }
 
     /**
-     * Parses an address of any kind, or returns null if it is none.
+     * Parses an address of any type, or returns null if it is none.
      *
      * @param value The address.
      * @return The address, or null if malformed.
