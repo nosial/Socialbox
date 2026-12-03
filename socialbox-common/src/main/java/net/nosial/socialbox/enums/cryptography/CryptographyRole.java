@@ -9,12 +9,12 @@ public enum CryptographyRole implements NamedEnumInterface
     /**
      * Signatures: host keys, account keys, session keys.
      */
-    SIGN(List.of(Algorithms.ED25519.getName())),
+    SIGN(List.of(Algorithms.ML_DSA_65.getName())),
 
     /**
-     * Key exchange: handshake ephemeral keys, session and account encryption keys.
+     * Key encapsulation: handshake ephemeral keys, session and account encryption keys.
      */
-    KEX(List.of(Algorithms.X25519.getName())),
+    KEX(List.of(Algorithms.X25519_MLKEM768.getName())),
 
     /**
      * Key derivation.

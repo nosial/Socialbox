@@ -8,6 +8,7 @@ import net.nosial.socialbox.enums.boards.BoardKind;
 import net.nosial.socialbox.enums.spaces.SpacePosting;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardEntry;
 import net.nosial.socialbox.objects.boards.BoardItem;
@@ -246,7 +247,10 @@ public final class BoardRules
      */
     private static String checkJoin(BoardState state, PeerAddress actor)
     {
-        if(state.roleOf(actor) != SpaceRole.VISITOR || !canWrite(state, actor) || !state.getInvited().contains(actor))
+        // An administrator always may write (remote = false only keeps other domains' members out), so an
+        // invitation as administrator is accepted from any domain
+        SpaceInvitation invitation = state.getInvitation(actor);
+        if(state.roleOf(actor) != SpaceRole.VISITOR || invitation == null || state.isDeleted() || (!invitation.isAdmin() && !canWrite(state, actor)))
         {
             return state.isPrivate() ? "A private board is joined by accepting an invitation" : "Not allowed to join";
         }

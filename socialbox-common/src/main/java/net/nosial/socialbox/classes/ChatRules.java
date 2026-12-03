@@ -100,8 +100,7 @@ public final class ChatRules
             return state.isPrivate() ? "Not a member of this chat" : "Join the chat to write in it";
         }
 
-        boolean leader = role == SpaceRole.OWNER || role == SpaceRole.ADMIN;
-        if(!leader && !state.isPrivate() && !state.getSettings().remote() && !account.domain().equals(state.getChat().domain()))
+        if(isRemoteRefused(state, account))
         {
             return "Only accounts of " + state.getChat().domain() + " write in this chat";
         }
@@ -112,6 +111,17 @@ public final class ChatRules
             case ADMINS -> SpaceRoles.has(state, account, SpacePermission.POST) ? null : "Only administrators write in this chat";
             case MEMBERS, EVERYONE -> null;
         };
+    }
+
+    /**
+     * Returns whether {@code remote = false} keeps an account out: another domain's account that is not the owner or
+     * an administrator of a public chat. Applies to messages and reactions alike.
+     */
+    private static boolean isRemoteRefused(ChatState state, PeerAddress account)
+    {
+        SpaceRole role = state.roleOf(account);
+        return role != SpaceRole.OWNER && role != SpaceRole.ADMIN && !state.isPrivate() && !state.getSettings().remote() &&
+                !account.domain().equals(state.getChat().domain());
     }
 
     /**
@@ -338,6 +348,11 @@ public final class ChatRules
                 if(state.getMutedBy(author) != null)
                 {
                     yield "Muted in this chat";
+                }
+
+                if(isRemoteRefused(state, author))
+                {
+                    yield "Only accounts of " + state.getChat().domain() + " write in this chat";
                 }
 
                 yield content == null || content.reaction() == null ? "A reaction names an emoji" : isMember(state, author, joined) &&

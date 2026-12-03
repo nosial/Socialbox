@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.inbox;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.enums.inbox.InboxKind;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
@@ -40,6 +41,7 @@ public record Delivery(UUID deliveryUuid, PeerAddress recipient, long generation
      */
     public long size()
     {
-        return (this.summary == null ? 0 : this.summary.length) + (this.body == null ? 0 : this.body.length) + SEALED_KEY_LENGTH + 64;
+        return (this.summary == null ? 0 : this.summary.length) + (this.body == null ? 0 : this.body.length) + SEALED_KEY_LENGTH +
+                Algorithms.X25519_MLKEM768.getOutputLength() + 64;
     }
 }

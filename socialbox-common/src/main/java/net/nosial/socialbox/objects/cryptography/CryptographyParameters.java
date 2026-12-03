@@ -13,8 +13,8 @@ public record CryptographyParameters(String sign, String kex, String kdf, String
     /**
      * The parameters every SB implementation supports.
      */
-    public static final CryptographyParameters DEFAULT = new CryptographyParameters(Algorithms.ED25519.getName(),
-            Algorithms.X25519.getName(), Algorithms.HKDF_SHA256.getName(), Algorithms.CHACHA20_POLY1305.getName(),
+    public static final CryptographyParameters DEFAULT = new CryptographyParameters(Algorithms.ML_DSA_65.getName(),
+            Algorithms.X25519_MLKEM768.getName(), Algorithms.HKDF_SHA256.getName(), Algorithms.CHACHA20_POLY1305.getName(),
             Algorithms.SHA256.getName(), Algorithms.HMAC_SHA256.getName(), Algorithms.PBKDF2_SHA256.getName());
 
     /**
