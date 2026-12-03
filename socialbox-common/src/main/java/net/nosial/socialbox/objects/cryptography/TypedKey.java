@@ -5,7 +5,9 @@ import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Base64Url;
+import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
@@ -26,13 +28,12 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
             throw new CryptographyException("Typed keys require an algorithm and key bytes");
         }
 
-        int expectedLength = switch(algorithm)
+        if(!algorithm.isPublicKey())
         {
-            case Algorithms.ED25519, Algorithms.X25519 -> 32;
-            default -> throw new CryptographyException(String.format("Unsupported key algorithm '%s'", algorithm));
-        };
+            throw new CryptographyException(String.format("Unsupported key algorithm '%s'", algorithm));
+        }
 
-        if(raw.length != expectedLength)
+        if(raw.length != algorithm.getPublicKeyLength())
         {
             throw new CryptographyException(String.format("Invalid %s key length %d", algorithm, raw.length));
         }
@@ -43,7 +44,7 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     /**
      * Parses a typed key from its string form.
      *
-     * @param value The typed key string, e.g. "ed25519:...".
+     * @param value The typed key string, e.g. "ml-dsa-65:...".
      * @return The parsed key.
      * @throws SocialboxException If the key is malformed or unsupported.
      */
@@ -72,7 +73,54 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     }
 
     /**
-     * Returns the algorithm of a wire name, e.g. "ed25519".
+     * Parses the private string form of a key pair, {@code <algorithm>:<base64url(seed)>}, where the seed is the
+     * 32 byte private key every public key algorithm of the protocol derives its key pair from.
+     *
+     * @param value The private key string.
+     * @return The algorithm and the seed.
+     * @throws SocialboxException If the string is malformed or the seed has the wrong length.
+     */
+    public static PrivateSeed parsePrivate(String value)
+    {
+        int separator = value == null ? -1 : value.indexOf(':');
+        if(separator <= 0)
+        {
+            throw new CryptographyException("Private key is missing its algorithm prefix");
+        }
+
+        Algorithms algorithm = algorithmOf(value.substring(0, separator));
+        byte[] seed;
+        try
+        {
+            seed = Base64Url.decode(value.substring(separator + 1));
+        }
+        catch(IllegalArgumentException e)
+        {
+            throw new CryptographyException("Private key is not valid base64url", e);
+        }
+
+        if(!algorithm.isPublicKey() || seed.length != Cryptography.SEED_LENGTH)
+        {
+            throw new CryptographyException(String.format("Invalid %s private key", algorithm.getName()));
+        }
+
+        return new PrivateSeed(algorithm, seed);
+    }
+
+    /**
+     * Formats the private string form of a key pair.
+     *
+     * @param algorithm The algorithm.
+     * @param seed The 32 byte seed.
+     * @return The private key string.
+     */
+    public static String formatPrivate(Algorithms algorithm, byte[] seed)
+    {
+        return algorithm.getName() + ":" + Base64Url.encode(seed);
+    }
+
+    /**
+     * Returns the algorithm of a wire name, e.g. "ml-dsa-65".
      *
      * @param name The algorithm name.
      * @return The algorithm.
@@ -90,6 +138,17 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     }
 
     /**
+     * Returns the fingerprint of the key, {@code SHA-256(str(algorithm) || lp(raw))}: the fixed-size handle DNS records
+     * publish, pins hold and indexes use, since post-quantum keys are too long for any of them.
+     *
+     * @return The 32 byte fingerprint.
+     */
+    public byte[] fingerprint()
+    {
+        return Cryptography.hash(new LpWriter().key(this).toByteArray());
+    }
+
+    /**
      * Returns whether this key is of the given algorithm.
      *
      * @param algorithmName The algorithm name to compare.
@@ -98,6 +157,16 @@ public record TypedKey(Algorithms algorithm, byte[] raw)
     public boolean isAlgorithm(Algorithms algorithmName)
     {
         return this.algorithm == algorithmName;
+    }
+    
+    /**
+     * The algorithm and seed of a private key string.
+     *
+     * @param algorithm The algorithm.
+     * @param seed The 32 byte seed.
+     */
+    public record PrivateSeed(Algorithms algorithm, byte[] seed)
+    {
     }
 
     /**
