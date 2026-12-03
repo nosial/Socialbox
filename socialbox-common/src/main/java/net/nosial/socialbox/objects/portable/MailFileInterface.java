@@ -32,10 +32,10 @@ import java.util.Objects;
  * @param files The attachments' bytes, empty when not embedded.
  * @param authors The sender's account log, so the stamp's signer checks offline too.
  */
-public record MailFile(PeerAddress recipient, String origin, long received, byte[] summary, InboxStamp stamp, byte[] message, boolean verified,
-                       long exported, List<EmbeddedFile> files, List<AuthorProof> authors) implements PortableFile
+public record MailFileInterface(PeerAddress recipient, String origin, long received, byte[] summary, InboxStamp stamp, byte[] message, boolean verified,
+                                long exported, List<EmbeddedFile> files, List<AuthorProof> authors) implements PortableFileInterface
 {
-    public MailFile
+    public MailFileInterface
     {
         files = files == null ? List.of() : List.copyOf(files);
         authors = authors == null ? List.of() : List.copyOf(authors);
@@ -55,11 +55,11 @@ public record MailFile(PeerAddress recipient, String origin, long received, byte
      * @return The file.
      * @throws SocialboxException If it is not a mail file, the passphrase is wrong, or it is malformed.
      */
-    public static MailFile fromBytes(byte[] bytes, String passphrase)
+    public static MailFileInterface fromBytes(byte[] bytes, String passphrase)
     {
         try
         {
-            return (MailFile) PortableFile.read(bytes, passphrase);
+            return (MailFileInterface) PortableFileInterface.read(bytes, passphrase);
         }
         catch(IllegalArgumentException e)
         {
@@ -108,8 +108,8 @@ public record MailFile(PeerAddress recipient, String origin, long received, byte
     }
 
     @Override
-    public MailFile withFiles(List<EmbeddedFile> files)
+    public MailFileInterface withFiles(List<EmbeddedFile> files)
     {
-        return new MailFile(this.recipient, this.origin, this.received, this.summary, this.stamp, this.message, this.verified, this.exported, files, this.authors);
+        return new MailFileInterface(this.recipient, this.origin, this.received, this.summary, this.stamp, this.message, this.verified, this.exported, files, this.authors);
     }
 }

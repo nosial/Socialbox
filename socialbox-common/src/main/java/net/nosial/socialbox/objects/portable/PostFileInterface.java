@@ -4,7 +4,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.Encoding;
-import net.nosial.socialbox.files.SocialboxFileFormat;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.boards.BoardContent;
 import net.nosial.socialbox.objects.boards.BoardItem;
@@ -24,7 +23,7 @@ import java.util.Objects;
  * @param files The files, empty when not embedded.
  * @param exported When the file was made (ms).
  */
-public record PostFile(BoardAddress board, boolean secret, List<Signed> items, List<AuthorProof> authors, List<EmbeddedFile> files, long exported) implements PortableFile
+public record PostFileInterface(BoardAddress board, boolean secret, List<Signed> items, List<AuthorProof> authors, List<EmbeddedFile> files, long exported) implements PortableFileInterface
 {
     public static final String MIME = "socialbox/x-post";
 
@@ -44,7 +43,7 @@ public record PostFile(BoardAddress board, boolean secret, List<Signed> items, L
     /**
      * Normalizes the lists.
      */
-    public PostFile
+    public PostFileInterface
     {
         items = items == null ? List.of() : List.copyOf(items);
         authors = authors == null ? List.of() : List.copyOf(authors);
@@ -120,8 +119,8 @@ public record PostFile(BoardAddress board, boolean secret, List<Signed> items, L
      * {@inheritDoc}
      */
     @Override
-    public PostFile withFiles(List<EmbeddedFile> files)
+    public PostFileInterface withFiles(List<EmbeddedFile> files)
     {
-        return new PostFile(this.board, this.secret, this.items, this.authors, files, this.exported);
+        return new PostFileInterface(this.board, this.secret, this.items, this.authors, files, this.exported);
     }
 }
