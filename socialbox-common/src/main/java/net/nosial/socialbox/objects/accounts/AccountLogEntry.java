@@ -113,31 +113,30 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     {
         if(this.address == null || this.address.isHost() || this.type == null || this.key == null || this.seq < 0 || this.prev == null ||
                 (this.seq == 0) != (this.prev.length == 0) || (this.seq > 0 && this.prev.length != Cryptography.HASH_LENGTH) ||
-                this.signer == null || !this.signer.isAlgorithm(Algorithms.ED25519))
+                this.signer == null || !this.signer.isAlgorithm(Algorithms.ML_DSA_65))
         {
             return false;
         }
 
         boolean generation = this.type == AccountLogEntryType.GENERATION;
         if(generation == this.members.isEmpty() || this.members.size() > MAX_MEMBERS ||
-                this.members.stream().anyMatch(member -> member == null || !member.isAlgorithm(Algorithms.ED25519)) ||
+                this.members.stream().anyMatch(member -> member == null || !member.isAlgorithm(Algorithms.ML_DSA_65)) ||
                 new HashSet<>(this.members).size() != this.members.size())
         {
             return false;
         }
 
-        boolean hasKex = this.type == AccountLogEntryType.GENESIS || this.type == AccountLogEntryType.SESSION_ADD ||
-                this.type == AccountLogEntryType.ACCOUNT_KEY_ROTATE;
-        if(hasKex == (this.kexKey == null) || (hasKex && !this.kexKey.isAlgorithm(Algorithms.X25519)))
+        boolean hasKex = this.type == AccountLogEntryType.GENESIS || this.type == AccountLogEntryType.SESSION_ADD || this.type == AccountLogEntryType.ACCOUNT_KEY_ROTATE;
+        if(hasKex == (this.kexKey == null) || (hasKex && !this.kexKey.isAlgorithm(Algorithms.X25519_MLKEM768)))
         {
             return false;
         }
 
         return switch(this.type)
         {
-            case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithms.ED25519);
-            case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithms.ED25519);
-            case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithms.X25519);
+            case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithms.ML_DSA_65);
+            case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithms.ML_DSA_65);
+            case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithms.X25519_MLKEM768);
         };
     }
 }
