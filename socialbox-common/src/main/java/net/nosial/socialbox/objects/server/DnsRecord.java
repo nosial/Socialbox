@@ -9,14 +9,16 @@ import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.cryptography.CryptographyRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public record DnsRecord(String host, int port, boolean tls, CryptographyParameters crypto, List<HostKey> keys)
+public record DnsRecord(String host, int port, boolean tls, CryptographyParameters crypto, List<HostKeyFingerprint> keys)
 {
     /**
      * Validates the parts and copies the key list.
@@ -110,14 +112,14 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
             throw new IllegalArgumentException( "The DNS record does not publish any host key");
         }
 
-        List<HostKey> keys = new ArrayList<>();
+        List<HostKeyFingerprint> keys = new ArrayList<>();
         try
         {
             for(String key : keysValue.split(","))
             {
                 if(!key.isBlank())
                 {
-                    keys.add(HostKey.parse(key.trim()));
+                    keys.add(HostKeyFingerprint.parse(key.trim()));
                 }
             }
         }
@@ -154,14 +156,38 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
     }
 
     /**
-     * Returns the host keys that have not expired.
+     * Returns the fingerprints of the host keys that have not expired.
      *
      * @param nowMillis The current time in milliseconds.
-     * @return The usable host keys.
+     * @return The usable host key fingerprints.
      */
-    public List<HostKey> getActiveKeys(long nowMillis)
+    public List<HostKeyFingerprint> getActiveKeys(long nowMillis)
     {
         return this.keys.stream().filter(key -> !key.isExpired(nowMillis)).toList();
+    }
+
+    /**
+     * Returns the published entry of a host key that has not expired.
+     *
+     * @param key The key.
+     * @param nowMillis The current time in milliseconds.
+     * @return The entry, null if the key is not published or expired.
+     */
+    public HostKeyFingerprint getActiveKey(TypedKey key, long nowMillis)
+    {
+        return this.getActiveKeys(nowMillis).stream().filter(published -> published.matches(key)).findFirst().orElse(null);
+    }
+
+    /**
+     * Returns whether full host keys (as a server presents them) are exactly the keys this record publishes, with the
+     * same expiries.
+     *
+     * @param hostKeys The host keys.
+     * @return True if they match one to one.
+     */
+    public boolean publishesExactly(List<HostKey> hostKeys)
+    {
+        return hostKeys != null && new HashSet<>(this.keys).equals(new HashSet<>(hostKeys.stream().map(HostKeyFingerprint::of).toList()));
     }
 
     /**
@@ -184,7 +210,7 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
             parts.add(role.getName() + "=" + this.crypto.get(role));
         }
 
-        parts.add("keys=" + String.join(",", this.keys.stream().map(HostKey::toString).toList()));
+        parts.add("keys=" + String.join(",", this.keys.stream().map(HostKeyFingerprint::toString).toList()));
 
         List<String> strings = new ArrayList<>();
         StringBuilder current = new StringBuilder();

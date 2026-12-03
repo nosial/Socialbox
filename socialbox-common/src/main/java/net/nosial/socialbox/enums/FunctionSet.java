@@ -60,11 +60,6 @@ public enum FunctionSet implements NamedEnumInterface
      */
     BOTS("bots", "BOTS", 6);
 
-    /**
-     * The size of every function set's error range.
-     */
-    public static final int ERROR_RANGE_SIZE = 10_000;
-
     private final String name;
     private final String flag;
     private final int index;

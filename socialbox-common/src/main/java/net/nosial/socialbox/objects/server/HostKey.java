@@ -12,7 +12,7 @@ public record HostKey(TypedKey key, long expires)
     /**
      * Parses a host key from its DNS form.
      *
-     * @param value The value, e.g. "ed25519:abc/1798761600" or "ed25519:abc" (never expires).
+     * @param value The value, e.g. "ml-dsa-65:abc/1798761600" or "ml-dsa-65:abc" (never expires).
      * @return The host key.
      * @throws SocialboxException If the key is malformed.
      */

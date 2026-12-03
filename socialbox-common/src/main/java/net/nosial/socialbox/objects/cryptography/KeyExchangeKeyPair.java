@@ -1,20 +1,38 @@
 package net.nosial.socialbox.objects.cryptography;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.classes.encoding.Base64Url;
+import net.nosial.socialbox.exceptions.CryptographyException;
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters;
 
-public record KeyExchangeKeyPair(TypedKey publicKey, byte[] privateKey)
+/**
+ * An X25519 + ML-KEM-768 hybrid key encapsulation key pair. The private key is its 32 byte seed; the expanded halves
+ * are kept so decapsulation does not expand the seed again.
+ */
+public final class KeyExchangeKeyPair
 {
+    private final TypedKey publicKey;
+    private final byte[] seed;
+    private final MLKEMPrivateKeyParameters mlkem;
+    private final byte[] x25519;
+
     /**
-     * Copies the private key on construction.
+     * Creates a key pair; only {@link Cryptography} derives key pairs.
+     *
+     * @param publicKey The public key.
+     * @param seed The 32 byte seed.
+     * @param mlkem The expanded ML-KEM private key.
+     * @param x25519 The X25519 private key.
      */
-    public KeyExchangeKeyPair
+    public KeyExchangeKeyPair(TypedKey publicKey, byte[] seed, MLKEMPrivateKeyParameters mlkem, byte[] x25519)
     {
-        privateKey = privateKey.clone();
+        this.publicKey = publicKey;
+        this.seed = seed.clone();
+        this.mlkem = mlkem;
+        this.x25519 = x25519.clone();
     }
 
     /**
-     * Generates a new random key exchange key pair.
+     * Generates a new random key pair.
      *
      * @return The new key pair.
      */
@@ -24,26 +42,83 @@ public record KeyExchangeKeyPair(TypedKey publicKey, byte[] privateKey)
     }
 
     /**
-     * Restores a key pair from its private string form ({@code x25519:<base64url(private)>}).
+     * Restores a key pair from its private string form ({@code x25519-mlkem768:<base64url(seed)>}).
      *
      * @param privateKey The private key string.
      * @return The restored key pair.
      */
     public static KeyExchangeKeyPair fromPrivateString(String privateKey)
     {
-        TypedKey key = TypedKey.parse(privateKey);
-        return Cryptography.keyExchangeKeyPairFromPrivate(key.raw());
+        TypedKey.PrivateSeed parsed = TypedKey.parsePrivate(privateKey);
+        KeyExchangeKeyPair keyPair = Cryptography.keyExchangeKeyPairFromSeed(parsed.seed());
+        if(keyPair.publicKey.algorithm() != parsed.algorithm())
+        {
+            throw new CryptographyException(String.format("'%s' is not a key encapsulation algorithm", parsed.algorithm().getName()));
+        }
+
+        return keyPair;
     }
 
     /**
-     * Performs the key agreement with a peer's public key.
+     * Encapsulates a fresh shared secret to a public key.
      *
-     * @param peerPublicKey The peer's public key.
+     * @param publicKey The recipient's public key.
+     * @return The ciphertext and the shared secret.
+     */
+    public static Cryptography.Encapsulation encapsulate(TypedKey publicKey)
+    {
+        return Cryptography.encapsulate(publicKey);
+    }
+
+    /**
+     * Decapsulates the shared secret of a ciphertext encapsulated to this key pair.
+     *
+     * @param ciphertext The ciphertext.
      * @return The shared secret.
      */
-    public byte[] agree(TypedKey peerPublicKey)
+    public byte[] decapsulate(byte[] ciphertext)
     {
-        return Cryptography.keyExchange(this.privateKey, peerPublicKey);
+        return Cryptography.decapsulate(this, ciphertext);
+    }
+
+    /**
+     * Returns the public key.
+     *
+     * @return The public key.
+     */
+    public TypedKey publicKey()
+    {
+        return this.publicKey;
+    }
+
+    /**
+     * Returns a copy of the seed.
+     *
+     * @return The seed.
+     */
+    public byte[] seed()
+    {
+        return this.seed.clone();
+    }
+
+    /**
+     * Returns the expanded ML-KEM private key, for {@link Cryptography} only.
+     *
+     * @return The ML-KEM private key.
+     */
+    public MLKEMPrivateKeyParameters mlkem()
+    {
+        return this.mlkem;
+    }
+
+    /**
+     * Returns a copy of the X25519 private key, for {@link Cryptography} only.
+     *
+     * @return The X25519 private key.
+     */
+    public byte[] x25519()
+    {
+        return this.x25519.clone();
     }
 
     /**
@@ -53,18 +128,7 @@ public record KeyExchangeKeyPair(TypedKey publicKey, byte[] privateKey)
      */
     public String toPrivateString()
     {
-        return this.publicKey.algorithm().getName() + ":" + Base64Url.encode(this.privateKey);
-    }
-
-    /**
-     * Returns a copy of the private key.
-     *
-     * @return The private key.
-     */
-    @Override
-    public byte[] privateKey()
-    {
-        return this.privateKey.clone();
+        return TypedKey.formatPrivate(this.publicKey.algorithm(), this.seed);
     }
 
     /**

@@ -312,7 +312,17 @@ public enum DomainLabel
     /**
      * The per-account key a server derives to blind the addresses an account blocks
      */
-    BLOCK_SALT("block-salt");
+    BLOCK_SALT("block-salt"),
+
+    /**
+     * The expansion of a key encapsulation seed into its ML-KEM seed and X25519 private key.
+     */
+    KEM_SEED("kem-seed"),
+
+    /**
+     * The combination of the ML-KEM and X25519 shared secrets of a hybrid key encapsulation.
+     */
+    HYBRID_KEM("hybrid-kem");
 
     public static final String PREFIX = "SB ";
 
