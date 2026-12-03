@@ -51,7 +51,7 @@ public interface SignedInterface
     }
 
     /**
-     * Verifies the object: its structure, an Ed25519 signer, and the signature over {@link #tbs()}. Implementations
+     * Verifies the object: its structure, an ML-DSA-65 signer, and the signature over {@link #tbs()}. Implementations
      * add their own structural rules by overriding {@link #isWellFormed()}, never this method.
      *
      * @return True if well formed and the signature is valid.
@@ -60,7 +60,6 @@ public interface SignedInterface
     {
         TypedKey signer = this.signer();
         byte[] signature = this.signature();
-        return this.isWellFormed() && signer != null && signer.isAlgorithm(Algorithms.ED25519) && signature != null &&
-                Cryptography.verify(signer, this.tbs(), signature);
+        return this.isWellFormed() && signer != null && signer.isAlgorithm(Algorithms.ML_DSA_65) && signature != null && Cryptography.verify(signer, this.tbs(), signature);
     }
 }
