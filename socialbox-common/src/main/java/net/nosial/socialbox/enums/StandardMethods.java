@@ -1,0 +1,701 @@
+package net.nosial.socialbox.enums;
+
+import net.nosial.socialbox.interfaces.NamedEnumInterface;
+
+public enum StandardMethods implements NamedEnumInterface
+{
+    /**
+     * Checks that the server is reachable.
+     */
+    PING("ping"),
+
+    /**
+     * Returns the signed server information.
+     */
+    GET_SERVER_INFORMATION("getServerInformation"),
+
+    /**
+     * Lists the methods the session may call on the current transport.
+     */
+    GET_ALLOWED_METHODS("getAllowedMethods"),
+
+    /**
+     * Returns the session's own peer with every information field.
+     */
+    GET_SELF("getSelf"),
+
+    /**
+     * Returns the session state, flags and pending challenges.
+     */
+    GET_SESSION_STATE("getSessionState"),
+
+    /**
+     * Closes the session.
+     */
+    CLOSE_SESSION("closeSession"),
+
+    /**
+     * Resolves a local or remote peer and the information fields visible to the caller.
+     */
+    RESOLVE_PEER("resolvePeer"),
+
+    /**
+     * Resolves many peers in one call.
+     */
+    RESOLVE_PEERS("resolvePeers"),
+
+    /**
+     * Returns a peer's account log, asking the peer's home server when remote.
+     */
+    GET_ACCOUNT_LOG("getAccountLog"),
+
+    /**
+     * Verifies a content signature made by one of a peer's sessions.
+     */
+    VERIFY_SIGNATURE("verifySignature"),
+
+    /**
+     * Returns a standing statement for a local account, signed by the host key.
+     */
+    GET_STANDING("getStanding"),
+
+    /**
+     * Appends a signed entry to the account's blinded block list.
+     */
+    BLOCKS_PUT("blocksPut"),
+
+    /**
+     * Returns the account's own block list after a position, with the key its tags are made under.
+     */
+    BLOCKS_LIST("blocksList"),
+
+    /**
+     * Appends a signed revocation to the account's grant revocation list.
+     */
+    GRANTS_REVOKE("grantsRevoke"),
+
+    /**
+     * Returns the account's own grant revocation list after a position.
+     */
+    GRANTS_LIST("grantsList"),
+
+    /**
+     * Checks a trust grant of one of this server's accounts: signed by an active session and not revoked.
+     */
+    RELATIONSHIPS_CHECK("relationshipsCheck"),
+
+    /**
+     * Returns the terms of service.
+     */
+    GET_TERMS_OF_SERVICE("getTermsOfService"),
+
+    /**
+     * Returns the privacy policy.
+     */
+    GET_PRIVACY_POLICY("getPrivacyPolicy"),
+
+    /**
+     * Returns the community guidelines.
+     */
+    GET_COMMUNITY_GUIDELINES("getCommunityGuidelines"),
+
+    /**
+     * Accepts the terms of service.
+     */
+    ACCEPT_TERMS_OF_SERVICE("acceptTermsOfService"),
+
+    /**
+     * Accepts the privacy policy.
+     */
+    ACCEPT_PRIVACY_POLICY("acceptPrivacyPolicy"),
+
+    /**
+     * Accepts the community guidelines.
+     */
+    ACCEPT_COMMUNITY_GUIDELINES("acceptCommunityGuidelines"),
+
+    /**
+     * Adds an information field to the profile.
+     */
+    SETTINGS_ADD_INFORMATION_FIELD("settingsAddInformationField"),
+
+    /**
+     * Updates the value of an information field.
+     */
+    SETTINGS_UPDATE_INFORMATION_FIELD("settingsUpdateInformationField"),
+
+    /**
+     * Updates the privacy of an information field.
+     */
+    SETTINGS_UPDATE_INFORMATION_PRIVACY("settingsUpdateInformationPrivacy"),
+
+    /**
+     * Deletes an information field.
+     */
+    SETTINGS_DELETE_INFORMATION_FIELD("settingsDeleteInformationField"),
+
+    /**
+     * Publishes a file of the account as its display picture (section 12.1).
+     */
+    SETTINGS_SET_PICTURE("settingsSetPicture"),
+
+    /**
+     * Removes the account's display picture.
+     */
+    SETTINGS_DELETE_PICTURE("settingsDeletePicture"),
+
+    /**
+     * Returns one information field.
+     */
+    SETTINGS_GET_INFORMATION_FIELD("settingsGetInformationField"),
+
+    /**
+     * Returns every information field.
+     */
+    SETTINGS_GET_INFORMATION_FIELDS("settingsGetInformationFields"),
+
+    /**
+     * Returns whether an information field is set.
+     */
+    SETTINGS_INFORMATION_FIELD_EXISTS("settingsInformationFieldExists"),
+
+    /**
+     * Sets the password second factor.
+     */
+    SETTINGS_SET_PASSWORD("settingsSetPassword"),
+
+    /**
+     * Changes the password second factor.
+     */
+    SETTINGS_UPDATE_PASSWORD("settingsUpdatePassword"),
+
+    /**
+     * Removes the password second factor.
+     */
+    SETTINGS_DELETE_PASSWORD("settingsDeletePassword"),
+
+    /**
+     * Sets up the one-time password second factor.
+     */
+    SETTINGS_SET_OTP("settingsSetOtp"),
+
+    /**
+     * Removes the one-time password second factor.
+     */
+    SETTINGS_DELETE_OTP("settingsDeleteOtp"),
+
+    /**
+     * Appends entries signed by the account key to the account log: adding and revoking sessions, publishing the
+     * encryption key, rotating the account key.
+     */
+    APPEND_ACCOUNT_LOG("appendAccountLog"),
+
+    /**
+     * Lists the account's sessions as its account log describes them.
+     */
+    SETTINGS_GET_SESSIONS("settingsGetSessions"),
+
+    /**
+     * Answers the password challenge.
+     */
+    VERIFICATION_PASSWORD_AUTHENTICATION("verificationPasswordAuthentication"),
+
+    /**
+     * Answers the one-time password challenge.
+     */
+    VERIFICATION_OTP_AUTHENTICATION("verificationOtpAuthentication"),
+
+    /**
+     * Answers the proof-of-work challenge.
+     */
+    VERIFICATION_PROOF_OF_WORK("verificationProofOfWork"),
+
+    /**
+     * Applies sealed sync record writes atomically.
+     */
+    SYNC_PUT("syncPut"),
+
+    /**
+     * Returns sync records by id.
+     */
+    SYNC_GET("syncGet"),
+
+    /**
+     * Lists sync records changed after a cursor.
+     */
+    SYNC_LIST("syncList"),
+
+    /**
+     * Returns the newest key box sealed to the calling session or to the account kex key.
+     */
+    GET_KEY_BOX("getKeyBox"),
+
+    /**
+     * Unsubscribes the caller from notification threads this server sends (or subscribes again).
+     */
+    NOTIFICATIONS_MUTE("notificationsMute"),
+
+    /**
+     * Returns which of the given notification threads of this server the caller unsubscribed from.
+     */
+    NOTIFICATIONS_GET_MUTED("notificationsGetMuted"),
+
+    /**
+     * Creates a private space from its nonce and first keys (anonymous, with an administrator proof).
+     */
+    SPACES_CREATE("spacesCreate"),
+
+    /**
+     * Appends sealed records to a private space, with a member access proof.
+     */
+    SPACES_PUT_SEALED("spacesPutSealed"),
+
+    /**
+     * Returns a private space's sealed records after a cursor, with a member access proof.
+     */
+    SPACES_GET_SEALED("spacesGetSealed"),
+
+    /**
+     * Moves a private space to new keys, with an administrator or owner proof.
+     */
+    SPACES_REKEY("spacesRekey"),
+
+    /**
+     * Deletes sealed records of a private space, with an administrator or owner proof.
+     */
+    SPACES_PURGE_SEALED("spacesPurgeSealed"),
+
+    /**
+     * Replaces a private space's owner key, proving the current one.
+     */
+    SPACES_SET_OWNER_KEY("spacesSetOwnerKey"),
+
+    /**
+     * Sets a private space's Auto Cleanup (administrator or owner proof): content records older than it are removed.
+     */
+    SPACES_SET_POLICY("spacesSetPolicy"),
+
+    /**
+     * Reports a private space's usage to its administrators and owner (with a proof).
+     */
+    SPACES_GET_USAGE("spacesGetUsage"),
+
+    /**
+     * Deletes a private space for its owner (owner proof): it takes nothing more, and its content is removed.
+     */
+    SPACES_DELETE("spacesDelete"),
+
+    /**
+     * Reports quota usage: the account's stores and files, and the spaces of the server it owns.
+     */
+    GET_USAGE("getUsage"),
+
+    /**
+     * Frees what the account's own server no longer holds for any of its active devices (scopes of
+     * {@link CleanupScope}) and reports what was freed with the usage afterwards.
+     */
+    REQUEST_CLEANUP("requestCleanup"),
+
+    /**
+     * Reads update streams after positions in one call (the account's journal, mailbox, sync store and direct chat
+     * relay, and spaces of the server), waiting for the first change up to a timeout (long-polling, any transport).
+     */
+    POLL_UPDATES("pollUpdates"),
+
+    /**
+     * Chooses the update streams and event types the session follows by default and is pushed.
+     */
+    SET_UPDATES("setUpdates"),
+
+    /**
+     * Pushes update streams to the connection, replaying what came after given positions first (streaming
+     * transports only).
+     */
+    SUBSCRIBE_UPDATES("subscribeUpdates"),
+
+    /**
+     * Stops pushing update streams to the connection (streaming transports only).
+     */
+    UNSUBSCRIBE_UPDATES("unsubscribeUpdates"),
+
+    /**
+     * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
+     */
+    FILES_CREATE("filesCreate", FunctionSet.FILES),
+
+    /**
+     * Returns the chunks an unfinished upload still misses and a fresh upload transfer, to resume it.
+     */
+    FILES_GET_UPLOAD("filesGetUpload", FunctionSet.FILES),
+
+    /**
+     * Completes an upload once every chunk is present; the file becomes immutable.
+     */
+    FILES_COMPLETE("filesComplete", FunctionSet.FILES),
+
+    /**
+     * Opens a file the session may read (its own, granted to it, or allowed by a container) and returns a download
+     * transfer.
+     */
+    FILES_OPEN("filesOpen", FunctionSet.FILES),
+
+    /**
+     * Deletes files; they stop being available to everyone at once.
+     */
+    FILES_DELETE("filesDelete", FunctionSet.FILES),
+
+    /**
+     * Lists the account's files as the server holds them, after a cursor.
+     */
+    FILES_LIST("filesList", FunctionSet.FILES),
+
+    /**
+     * Grants peers access to download a file.
+     */
+    FILES_GRANT("filesGrant", FunctionSet.FILES),
+
+    /**
+     * Revokes peers' access to a file.
+     */
+    FILES_REVOKE("filesRevoke", FunctionSet.FILES),
+
+    /**
+     * Lists the peers a file is granted to.
+     */
+    FILES_GET_GRANTS("filesGetGrants", FunctionSet.FILES),
+
+    /**
+     * Sends sealed deliveries: stores those for local accounts and queues the others for delivery.
+     */
+    INBOX_SEND("inboxSend", FunctionSet.INBOX),
+
+    /**
+     * Accepts sealed deliveries from another server's host session for local accounts.
+     */
+    INBOX_DELIVER("inboxDeliver", FunctionSet.INBOX),
+
+    /**
+     * Lists the mailbox's items (sealed keys and summaries) changed after a cursor.
+     */
+    INBOX_LIST("inboxList", FunctionSet.INBOX),
+
+    /**
+     * Returns the sealed bodies of mailbox items.
+     */
+    INBOX_GET("inboxGet", FunctionSet.INBOX),
+
+    /**
+     * Deletes mailbox items for good.
+     */
+    INBOX_DELETE("inboxDelete", FunctionSet.INBOX),
+
+    /**
+     * Records how far this device archived the mailbox; mail every active device archived may go after the account's
+     * retention.
+     */
+    INBOX_ACK("inboxAck", FunctionSet.INBOX),
+
+    /**
+     * Lists the statuses and receipts of the account's outgoing deliveries after a cursor.
+     */
+    INBOX_GET_DELIVERIES("inboxGetDeliveries", FunctionSet.INBOX),
+
+    /**
+     * Returns which kinds of messages the account accepts.
+     */
+    INBOX_GET_SETTINGS("inboxGetSettings", FunctionSet.INBOX),
+
+    /**
+     * Changes which kinds of messages the account accepts.
+     */
+    INBOX_SET_SETTINGS("inboxSetSettings", FunctionSet.INBOX),
+
+    /**
+     * Returns what the origin server holds of a public or personal board.
+     */
+    BOARDS_RESOLVE("boardsResolve", FunctionSet.BOARD),
+
+    /**
+     * Returns a public or personal board's signed log after a seq.
+     */
+    BOARDS_GET_LOG("boardsGetLog", FunctionSet.BOARD),
+
+    /**
+     * Lists a board's posts, newest, top or hot first.
+     */
+    BOARDS_LIST_POSTS("boardsListPosts", FunctionSet.BOARD),
+
+    /**
+     * Returns the comments of a post in the order they were written.
+     */
+    BOARDS_GET_COMMENTS("boardsGetComments", FunctionSet.BOARD),
+
+    /**
+     * Returns posts and comments by identifier.
+     */
+    BOARDS_GET_ITEMS("boardsGetItems", FunctionSet.BOARD),
+
+    /**
+     * Returns the caller's own votes on items.
+     */
+    BOARDS_GET_MY_VOTES("boardsGetMyVotes", FunctionSet.BOARD),
+
+    /**
+     * Lists the server's listed community boards.
+     */
+    BOARDS_DIRECTORY("boardsDirectory", FunctionSet.BOARD),
+
+    /**
+     * Returns what changed on several boards of this server after cursors, for timelines.
+     */
+    BOARDS_CHANGES("boardsChanges", FunctionSet.BOARD),
+
+    /**
+     * Creates a community board from its signed CREATE entry.
+     */
+    BOARDS_CREATE("boardsCreate", FunctionSet.BOARD),
+
+    /**
+     * Appends signed entries to a board's log: settings, roles, membership, bans and moderation.
+     */
+    BOARDS_APPEND("boardsAppend", FunctionSet.BOARD),
+
+    /**
+     * Submits a signed post, comment, edit or deletion with its content.
+     */
+    BOARDS_SUBMIT("boardsSubmit", FunctionSet.BOARD),
+
+    /**
+     * Submits a signed vote.
+     */
+    BOARDS_VOTE("boardsVote", FunctionSet.BOARD),
+
+    /**
+     * Lists the files of a public or personal board's library.
+     */
+    BOARDS_LIST_FILES("boardsListFiles", FunctionSet.BOARD),
+
+    /**
+     * Creates a public group chat from its signed CREATE entry.
+     */
+    CHATS_CREATE("chatsCreate", FunctionSet.CHAT),
+
+    /**
+     * Appends signed governance entries to a public group chat's log.
+     */
+    CHATS_APPEND("chatsAppend", FunctionSet.CHAT),
+
+    /**
+     * Joins a public group chat (its roster).
+     */
+    CHATS_JOIN("chatsJoin", FunctionSet.CHAT),
+
+    /**
+     * Asks to join a public group chat that takes members by invitation.
+     */
+    CHATS_REQUEST_JOIN("chatsRequestJoin", FunctionSet.CHAT),
+
+    /**
+     * Lists the requests to join a public group chat, for those who manage its members.
+     */
+    CHATS_LIST_REQUESTS("chatsListRequests", FunctionSet.CHAT),
+
+    /**
+     * Dismisses a request to join a public group chat without inviting.
+     */
+    CHATS_DISMISS_REQUEST("chatsDismissRequest", FunctionSet.CHAT),
+
+    /**
+     * Leaves a public group chat.
+     */
+    CHATS_LEAVE("chatsLeave", FunctionSet.CHAT),
+
+    /**
+     * Sends a signed message (or edit, deletion, reaction) to a public group chat.
+     */
+    CHATS_SEND("chatsSend", FunctionSet.CHAT),
+
+    /**
+     * Returns a public group chat's messages before or after a position.
+     */
+    CHATS_HISTORY("chatsHistory", FunctionSet.CHAT),
+
+    /**
+     * Returns messages of a public group chat by id.
+     */
+    CHATS_GET_MESSAGES("chatsGetMessages", FunctionSet.CHAT),
+
+    /**
+     * Returns what changed in public group chats after cursors: log entries and messages.
+     */
+    CHATS_CHANGES("chatsChanges", FunctionSet.CHAT),
+
+    /**
+     * Returns a public group chat's recent roster events (joins and leaves) before a change position, newest first.
+     */
+    CHATS_ROSTER_HISTORY("chatsRosterHistory", FunctionSet.CHAT),
+
+    /**
+     * Returns what the origin holds of a public group chat.
+     */
+    CHATS_RESOLVE("chatsResolve", FunctionSet.CHAT),
+
+    /**
+     * Returns a public group chat's signed log.
+     */
+    CHATS_GET_LOG("chatsGetLog", FunctionSet.CHAT),
+
+    /**
+     * Lists the listed public group chats of this server.
+     */
+    CHATS_DIRECTORY("chatsDirectory", FunctionSet.CHAT),
+
+    /**
+     * Lists a public group chat's members.
+     */
+    CHATS_MEMBERS("chatsMembers", FunctionSet.CHAT),
+
+    /**
+     * Lists the file and media messages of a public group chat.
+     */
+    CHATS_LIST_FILES("chatsListFiles", FunctionSet.CHAT),
+
+    /**
+     * Sends an ephemeral signal (typing) to a chat; nothing is stored.
+     */
+    CHATS_SIGNAL("chatsSignal", FunctionSet.CHAT),
+
+    /**
+     * Registers a direct chat with a peer on the account's own server.
+     */
+    CHATS_OPEN_DIRECT("chatsOpenDirect", FunctionSet.CHAT),
+
+    /**
+     * Forgets a direct chat on the account's own server.
+     */
+    CHATS_CLOSE_DIRECT("chatsCloseDirect", FunctionSet.CHAT),
+
+    /**
+     * Lists the direct chats registered on the account's own server.
+     */
+    CHATS_LIST_DIRECT("chatsListDirect", FunctionSet.CHAT),
+
+    /**
+     * Sends sealed events of a direct chat: kept for the sender's devices and delivered to the peer's server.
+     */
+    CHATS_SEND_DIRECT("chatsSendDirect", FunctionSet.CHAT),
+
+    /**
+     * Accepts sealed direct chat events from another server's host for local accounts.
+     */
+    CHATS_DELIVER("chatsDeliver", FunctionSet.CHAT),
+
+    /**
+     * Accepts a sealed typing signal of a direct chat from another server's host for a local account; nothing is
+     * stored.
+     */
+    CHATS_DELIVER_SIGNAL("chatsDeliverSignal", FunctionSet.CHAT),
+
+    /**
+     * Registers, for a local account, a direct chat a bot of another server's host opened with the account's trust
+     * grant.
+     */
+    CHATS_ADMIT_DIRECT("chatsAdmitDirect", FunctionSet.CHAT),
+
+    /**
+     * Records how far this device stored the account's direct chat events, so the server can forget them.
+     */
+    CHATS_ACK("chatsAck", FunctionSet.CHAT),
+
+    /**
+     * Opens a tunnel through the home server to another Socialbox server, for the session's own end-to-end session
+     * there (proxy).
+     */
+    PROXY_OPEN("proxyOpen", FunctionSet.PROXY),
+
+    /**
+     * Creates a bot owned by the calling account, with its first key file.
+     */
+    BOTS_CREATE("botsCreate", FunctionSet.BOTS),
+
+    /**
+     * Lists the calling account's bots.
+     */
+    BOTS_LIST("botsList", FunctionSet.BOTS),
+
+    /**
+     * Returns one of the calling account's bots.
+     */
+    BOTS_GET("botsGet", FunctionSet.BOTS),
+
+    /**
+     * Enables a bot's features.
+     */
+    BOTS_UPDATE("botsUpdate", FunctionSet.BOTS),
+
+    /**
+     * Sets the commands a bot answers (its owner or the bot itself).
+     */
+    BOTS_SET_COMMANDS("botsSetCommands", FunctionSet.BOTS),
+
+    /**
+     * Makes a new key file for a bot.
+     */
+    BOTS_ISSUE_KEY("botsIssueKey", FunctionSet.BOTS),
+
+    /**
+     * Revokes one of a bot's key files.
+     */
+    BOTS_REVOKE_KEY("botsRevokeKey", FunctionSet.BOTS),
+
+    /**
+     * Deletes a bot.
+     */
+    BOTS_DELETE("botsDelete", FunctionSet.BOTS);
+
+    private final String methodName;
+    private final FunctionSet functionSet;
+
+    /**
+     * Creates a standard method with the specified RPC method name and assigns it to the core function set.
+     *
+     * @param methodName The RPC method name.
+     */
+    StandardMethods(String methodName)
+    {
+        this(methodName, FunctionSet.CORE);
+    }
+
+    /**
+     * Creates a standard method with the specified RPC method name and function set.
+     *
+     * @param methodName The RPC method name.
+     * @param functionSet The function set the method belongs to.
+     */
+    StandardMethods(String methodName, FunctionSet functionSet)
+    {
+        this.methodName = methodName;
+        this.functionSet = functionSet;
+    }
+
+    /**
+     * Returns the function set the method belongs to.
+     *
+     * @return The function set.
+     */
+    public FunctionSet getFunctionSet()
+    {
+        return this.functionSet;
+    }
+
+    /**
+     * Returns the RPC method name.
+     *
+     * @return The method name.
+     */
+    @Override
+    public String getName()
+    {
+        return this.methodName;
+    }
+}
