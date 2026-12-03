@@ -7,6 +7,7 @@ import net.nosial.socialbox.enums.cryptography.Algorithms;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
@@ -26,12 +27,16 @@ import java.util.List;
  * @param kexKey The account kex key of a {@code genesis} or {@code account_key_rotate}, or the session's kex key of a
  *               {@code session_add}; otherwise null.
  * @param members The signing keys of the sessions a {@code generation} includes; otherwise empty.
+ * @param blocksHead The account's block list head when a {@code session_revoke} was signed, null for an empty list and
+ *                   for every other type: entries the revoked session signed are valid only up to it (section 14).
+ * @param revocationsHead The grant revocation list head likewise.
  * @param timestamp When the entry was signed (ms); never goes backwards.
  * @param signer The key that signed the entry.
  * @param signature The signature.
  */
 public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
-                              List<TypedKey> members, long timestamp, TypedKey signer, byte[] signature) implements SignedInterface
+                              List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long timestamp,
+                              TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
      * The maximum number of sessions one generation can include.
@@ -61,13 +66,35 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
                                          List<TypedKey> members, SigningKeyPair signerKeyPair)
     {
+        return create(head, address, type, key, kexKey, members, null, null, signerKeyPair);
+    }
+
+    /**
+     * Creates and signs an entry that follows the given state, with the relationship list heads a
+     * {@code session_revoke} carries.
+     *
+     * @param head The state of the log so far, null for the first entry.
+     * @param address The account.
+     * @param type The entry type.
+     * @param key The key the entry is about.
+     * @param kexKey The kex key, null unless {@code genesis}, {@code session_add} or {@code account_key_rotate}.
+     * @param members The included sessions, null unless {@code generation}.
+     * @param blocksHead The block list head, for a {@code session_revoke}; null for an empty list.
+     * @param revocationsHead The grant revocation list head, for a {@code session_revoke}; null for an empty list.
+     * @param signerKeyPair The account key pair, or an active session's key pair for a {@code generation}.
+     * @return The signed entry.
+     */
+    public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
+                                         List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
+                                         SigningKeyPair signerKeyPair)
+    {
         long seq = head == null || head.isEmpty() ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.isEmpty() ? new byte[0] : head.getHash();
         long timestamp = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTimestamp());
-        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, timestamp, signerKeyPair.publicKey(),
-                new byte[0]);
-        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, timestamp, signerKeyPair.publicKey(),
-                signerKeyPair.sign(unsigned.tbs()));
+        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, timestamp,
+                signerKeyPair.publicKey(), new byte[0]);
+        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, timestamp,
+                signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
     }
 
     /**
@@ -102,6 +129,8 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
             writer.key(member);
         }
 
+        writeHead(writer, this.blocksHead);
+        writeHead(writer, this.revocationsHead);
         return writer.integer(this.timestamp).key(this.signer).toByteArray();
     }
 
@@ -126,6 +155,12 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
             return false;
         }
 
+        boolean revoke = this.type == AccountLogEntryType.SESSION_REVOKE;
+        if((!revoke && (this.blocksHead != null || this.revocationsHead != null)) || !isValidHead(this.blocksHead) || !isValidHead(this.revocationsHead))
+        {
+            return false;
+        }
+
         boolean hasKex = this.type == AccountLogEntryType.GENESIS || this.type == AccountLogEntryType.SESSION_ADD || this.type == AccountLogEntryType.ACCOUNT_KEY_ROTATE;
         if(hasKex == (this.kexKey == null) || (hasKex && !this.kexKey.isAlgorithm(Algorithms.X25519_MLKEM768)))
         {
@@ -138,5 +173,21 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
             case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithms.ML_DSA_65);
             case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithms.X25519_MLKEM768);
         };
+    }
+
+    /**
+     * Writes a relationship list head into the signed bytes, {@code -1}, empty and 0 for none.
+     */
+    private static void writeHead(LpWriter writer, RelationshipHead head)
+    {
+        writer.integer(head == null ? -1 : head.seq()).lp(head == null ? new byte[0] : head.hash()).integer(head == null ? 0 : head.timestamp());
+    }
+
+    /**
+     * Returns whether a relationship list head is absent or names an entry.
+     */
+    private static boolean isValidHead(RelationshipHead head)
+    {
+        return head == null || (head.seq() >= 0 && head.hash() != null && head.hash().length == Cryptography.HASH_LENGTH && head.timestamp() > 0);
     }
 }
