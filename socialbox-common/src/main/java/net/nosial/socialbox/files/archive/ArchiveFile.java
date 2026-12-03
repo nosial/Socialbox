@@ -40,11 +40,7 @@ import java.util.zip.Inflater;
 
 public final class ArchiveFile implements Closeable
 {
-    /**
-     * The size archive headers are padded to, so their locks can be rewritten in place.
-     */
     public static final int HEADER_SIZE = 4096;
-
     private static final int FOOTER_MAGIC = 0x53425846;
     private static final int FOOTER_PAYLOAD = 40;
     private static final int FOOTER_SECTION = FileFormat.FRAME + FOOTER_PAYLOAD;
@@ -632,7 +628,7 @@ public final class ArchiveFile implements Closeable
 
     /**
      * Writes a checkpoint frame for entries recorded since the previous checkpoint.
-     *
+     * <p>
      * If there are no entries pending checkpointing, this method returns without
      * modifying the archive. Otherwise, it removes the current footer, serializes
      * checkpoint metadata, optionally encrypts and authenticates the checkpoint
