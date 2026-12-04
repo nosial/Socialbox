@@ -2,12 +2,6 @@ package net.nosial.socialbox.exceptions;
 
 import net.nosial.socialbox.enums.StandardError;
 
-/**
- * A hard request error: the request as a whole did not go through. It is raised for a connection that fails or
- * drops, and for an error the server sends outside the sealed response (an HTTP status with the
- * {@code Socialbox-Error} header, or an error frame): handshake, envelope, session, transport and batch failures.
- * None of the request's calls were processed. These errors are unauthenticated hints from the network.
- */
 public class TransportException extends SocialboxException
 {
     private final int httpStatus;
