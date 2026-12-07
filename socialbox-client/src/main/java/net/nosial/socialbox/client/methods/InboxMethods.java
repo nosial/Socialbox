@@ -1,0 +1,1576 @@
+package net.nosial.socialbox.client.methods;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import net.nosial.socialbox.classes.FolderTree;
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.InboxCryptography;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.client.classes.KeyRing;
+import net.nosial.socialbox.client.classes.Retries;
+import net.nosial.socialbox.client.objects.inbox.ContactRule;
+import net.nosial.socialbox.client.objects.inbox.InboxPreferences;
+import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.client.objects.inbox.MailFolder;
+import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.client.objects.inbox.MailboxState;
+import net.nosial.socialbox.client.objects.inbox.MessageVerification;
+import net.nosial.socialbox.client.objects.inbox.MutedThread;
+import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.client.objects.inbox.SendResult;
+import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.inbox.DeliveryStatus;
+import net.nosial.socialbox.enums.inbox.InboxCategory;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.enums.inbox.SharedCategory;
+import net.nosial.socialbox.exceptions.CryptographyException;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.objects.Alias;
+import net.nosial.socialbox.objects.CursorPage;
+import net.nosial.socialbox.objects.Folder;
+import net.nosial.socialbox.objects.accounts.AccountSession;
+import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.inbox.Delivery;
+import net.nosial.socialbox.objects.inbox.DeliveryResult;
+import net.nosial.socialbox.objects.inbox.InboxBody;
+import net.nosial.socialbox.objects.inbox.InboxChange;
+import net.nosial.socialbox.objects.inbox.InboxItem;
+import net.nosial.socialbox.objects.inbox.InboxSettings;
+import net.nosial.socialbox.objects.inbox.InboxStamp;
+import net.nosial.socialbox.objects.inbox.MailContent;
+import net.nosial.socialbox.objects.inbox.Message;
+import net.nosial.socialbox.objects.inbox.MessageSummary;
+import net.nosial.socialbox.objects.portable.EmbeddedFile;
+import net.nosial.socialbox.objects.portable.MailFileInterface;
+import net.nosial.socialbox.objects.shareables.Shareable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+public final class InboxMethods extends AbstractMethods
+{
+    public static final String STATE = FunctionSet.INBOX.collection("state");
+    public static final String FOLDERS = FunctionSet.INBOX.collection("folders");
+    public static final String DRAFTS = FunctionSet.INBOX.collection("drafts");
+    public static final String DELIVERIES = FunctionSet.INBOX.collection("deliveries");
+    public static final String PREFERENCES = FunctionSet.INBOX.collection("preferences");
+    public static final String MUTES = FunctionSet.INBOX.collection("mutes");
+    private static final String ROUTING = "routing";
+    private static final String CONTACT = "contact:";
+    private static final int SNIPPET_LENGTH = 160;
+
+    private final Object lock;
+    private final Map<UUID, MailboxEntry> entries;
+    private long cursor;
+    private long archived;
+
+    /**
+     * Creates the method group.
+     *
+     * @param client The client.
+     */
+    public InboxMethods(SocialboxClient client)
+    {
+        super(client);
+        this.lock = new Object();
+        this.entries = new LinkedHashMap<>();
+    }
+
+    /**
+     * Sends sealed deliveries.
+     *
+     * @param deliveries The deliveries.
+     * @return Their outcomes.
+     */
+    public List<DeliveryResult> sendDeliveries(List<Delivery> deliveries)
+    {
+        return List.of(this.call(StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class));
+    }
+
+    /**
+     * Lists mailbox items changed after a cursor.
+     *
+     * @param after The cursor, 0 for everything.
+     * @param limit The page size, null for the server's.
+     * @return The page.
+     */
+    public CursorPage<InboxItem> list(long after, Integer limit)
+    {
+        return this.call(StandardMethod.INBOX_LIST, parameters("after", after, "limit", limit), new TypeReference<>() {});
+    }
+
+    /**
+     * Returns sealed bodies.
+     *
+     * @param itemUuids The items.
+     * @return The bodies.
+     */
+    public List<InboxBody> get(List<UUID> itemUuids)
+    {
+        return List.of(this.call(StandardMethod.INBOX_GET, parameters("item_uuids", itemUuids), InboxBody[].class));
+    }
+
+    /**
+     * Deletes mailbox items for good.
+     *
+     * @param itemUuids The items.
+     * @return The changes.
+     */
+    public List<InboxChange> delete(List<UUID> itemUuids)
+    {
+        return List.of(this.call(StandardMethod.INBOX_DELETE, parameters("item_uuids", itemUuids), InboxChange[].class));
+    }
+
+    /**
+     * Returns the outcomes of queued deliveries to other domains.
+     *
+     * @param deliveryUuids The deliveries.
+     * @return The outcomes.
+     */
+    public List<DeliveryResult> listDeliveries(List<UUID> deliveryUuids)
+    {
+        return List.of(this.call(StandardMethod.INBOX_LIST_DELIVERIES, parameters("delivery_uuids", deliveryUuids), DeliveryResult[].class));
+    }
+
+    /**
+     * Returns which categories of messages the account accepts; the server refuses the others.
+     *
+     * @return The settings.
+     */
+    public InboxSettings getSettings()
+    {
+        return this.call(StandardMethod.INBOX_GET_SETTINGS, Map.of(), InboxSettings.class);
+    }
+
+    /**
+     * Changes which categories of messages the account accepts. Every session learns of it from an
+     * {@code inbox.settings} event.
+     *
+     * @param settings The settings.
+     * @return The settings now in force.
+     */
+    public InboxSettings setSettings(InboxSettings settings)
+    {
+        return this.call(StandardMethod.INBOX_SET_SETTINGS, parameters("message", settings.message(), "share", settings.share(), "invitation",
+                settings.invitation(), "notification", settings.notification(), "retention", settings.retention(), "bots", settings.bots()), InboxSettings.class);
+    }
+
+    /**
+     * Sends a message to its recipients and files the account's own copy in Sent.
+     *
+     * @param draft The message.
+     * @return The outcome.
+     * @throws SocialboxException If a recipient's keys no longer match the contact pin.
+     * @throws IllegalArgumentException If the draft has no recipient, too many, or attachments hosted elsewhere.
+     */
+    public SendResult send(MailDraft draft)
+    {
+        PeerAddress self = this.client.requireAddress();
+        Set<PeerAddress> recipients = new LinkedHashSet<>();
+        recipients.addAll(draft.to());
+        recipients.addAll(draft.cc());
+        recipients.addAll(draft.bcc());
+        if(recipients.isEmpty() || recipients.stream().anyMatch(PeerAddress::isHost))
+        {
+            throw new IllegalArgumentException("A message needs recipients, and hosts are not recipients");
+        }
+
+        int max = (int) this.client.getServer().information().getProperty(ServerProperty.MAX_RECIPIENTS);
+        if(recipients.size() + 1 > max)
+        {
+            throw new IllegalArgumentException("A message may have at most " + (max - 1) + " recipients on this server");
+        }
+
+        // Attachments are fetched from the sender's own server only, so recipients never contact a third party
+        for(FileReference attachment : draft.attachments())
+        {
+            if(!attachment.host().equals(this.client.getDomain()))
+            {
+                throw new IllegalArgumentException("Attachments must be hosted on the sender's own server: " + attachment.name());
+            }
+        }
+
+        List<PeerAddress> others = recipients.stream().filter(recipient -> !recipient.equals(self)).toList();
+        for(FileReference attachment : draft.attachments())
+        {
+            if(!others.isEmpty())
+            {
+                this.client.files().grant(attachment.fileUuid(), others);
+            }
+        }
+
+        long now = System.currentTimeMillis();
+        UUID messageUuid = Uuids.generate();
+        UUID threadUuid = draft.threadUuid() == null ? messageUuid : draft.threadUuid();
+        Map<String, Object> content = draft.type() == InboxMessageType.MAIL ? Codec.toMap(new MailContent(draft.text(), draft.html())) : draft.content();
+        MessageSummary summary = new MessageSummary(draft.type(), self, draft.subject(), now, snippet(draft.text()), draft.items().size(), threadUuid, messageUuid, SharedCategory.of(draft.items()));
+        List<Delivery> deliveries = new ArrayList<>();
+        for(PeerAddress recipient : recipients)
+        {
+            List<PeerAddress> bcc = draft.bcc().contains(recipient) && !recipient.equals(self) ? List.of(recipient) :
+                    recipient.equals(self) ? draft.bcc() : List.of();
+            Message message = new Message(draft.type(), messageUuid, threadUuid, self, draft.to(), draft.cc(), bcc,
+                    draft.subject(), now, draft.inReplyTo(), draft.references(), content, draft.items(), draft.aliases());
+            deliveries.add(this.seal(self, recipient, summary, message));
+        }
+
+        Delivery own = null;
+        if(!recipients.contains(self))
+        {
+            Message sent = new Message(draft.type(), messageUuid, threadUuid, self, draft.to(), draft.cc(), draft.bcc(),
+                    draft.subject(), now, draft.inReplyTo(), draft.references(), content, draft.items(), draft.aliases());
+            own = this.seal(self, self, summary, sent);
+            deliveries.add(own);
+        }
+        else
+        {
+            own = deliveries.stream().filter(delivery -> delivery.recipient().equals(self)).findFirst().orElseThrow();
+        }
+
+        List<Delivery> sealed = List.copyOf(deliveries);
+        List<DeliveryResult> results = Retries.idempotent(() -> this.sendDeliveries(sealed));
+        UUID ownUuid = own.deliveryUuid();
+        List<DeliveryResult> toOthers = results.stream().filter(result -> result.deliveryUuid() == null || !result.deliveryUuid().equals(ownUuid)).toList();
+        try
+        {
+            this.setState(String.valueOf(ownUuid), new MailboxState(MailFolder.SENT, List.of(MailFolder.FLAG_SEEN), List.of()));
+            if(!toOthers.isEmpty())
+            {
+                this.client.sync().put(DELIVERIES, ownUuid.toString(), Codec.encode(Encoding.MSGPACK, toOthers));
+            }
+        }
+        catch(SocialboxException e)
+        {
+            Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, "The message was sent, but its state could not be recorded", e);
+        }
+
+        return new SendResult(messageUuid, ownUuid, toOthers);
+    }
+
+    /**
+     * Returns the deliveries of a sent message, with their newest outcomes. Those to this server's accounts are as
+     * recorded when sending, and those to other domains as the server reports them now.
+     *
+     * @param sent The sender's copy of the message.
+     * @return The deliveries, empty if the entry is not a sent copy of this account.
+     */
+    public List<DeliveryResult> listSentDeliveries(MailboxEntry sent)
+    {
+        byte[] value = this.client.sync().get(DELIVERIES, sent.stateName());
+        if(value == null)
+        {
+            return List.of();
+        }
+
+        List<DeliveryResult> recorded = List.of(Codec.decode(Encoding.MSGPACK, value, DeliveryResult[].class));
+        List<UUID> queued = recorded.stream().filter(result -> result.status() == DeliveryStatus.QUEUED)
+                .map(DeliveryResult::deliveryUuid).toList();
+        if(queued.isEmpty())
+        {
+            return recorded;
+        }
+
+        Map<String, DeliveryResult> current = new LinkedHashMap<>();
+        for(DeliveryResult result : this.listDeliveries(queued))
+        {
+            current.put(String.valueOf(result.deliveryUuid()), result);
+        }
+
+        return recorded.stream().map(result -> current.getOrDefault(String.valueOf(result.deliveryUuid()), result)).toList();
+    }
+
+    /**
+     * Returns the state of every message that has one, by state record name.
+     *
+     * @return The states.
+     */
+    public Map<String, MailboxState> getStates()
+    {
+        Map<String, MailboxState> states = new LinkedHashMap<>();
+        this.client.sync().getAll(STATE).forEach((name, value) -> states.put(name, decodeState(value)));
+        return states;
+    }
+
+    /**
+     * Shares things with peers as an {@code inbox.share} message, with an optional note. It can share files (granted to
+     * them, hosted on this account's server), media, contacts, boards and chats. Recipients file it under Shared.
+     *
+     * @param recipients The peers.
+     * @param items The shareables.
+     * @param note A note, may be null.
+     * @return The outcome.
+     */
+    public SendResult share(List<PeerAddress> recipients, List<Shareable> items, String note)
+    {
+        if(items == null || items.isEmpty() || items.stream().anyMatch(item -> item == null || !item.isWellFormed()))
+        {
+            throw new IllegalArgumentException("Share at least one well formed item");
+        }
+
+        Map<String, Object> content = new LinkedHashMap<>();
+        if(note != null)
+        {
+            content.put("note", note);
+        }
+
+        return this.send(new MailDraft(InboxMessageType.SHARE, recipients, null, null, null, note, null, content, items, null, null, null, null));
+    }
+
+    /**
+     * Shares files with peers as an {@code inbox.share} message. The files are granted to them and travel as the
+     * message's items, with an optional note.
+     *
+     * @param recipients The peers.
+     * @param files The files, hosted on this account's server.
+     * @param note A note, may be null.
+     * @return The outcome.
+     */
+    public SendResult shareFiles(List<PeerAddress> recipients, List<FileReference> files, String note)
+    {
+        return this.share(recipients, Shareable.files(files), note);
+    }
+
+    /**
+     * Seals a message for delivery to the specified recipient using the recipient's
+     * current encryption generation.
+     *
+     * @param self the address of the local sender
+     * @param recipient the address of the message recipient
+     * @param summary the summary metadata to include in the sealed delivery
+     * @param message the message content to seal
+     * @return the encrypted delivery prepared for the recipient
+     * @throws SocialboxException if the recipient has no current encryption generation or cannot receive mail
+     */
+    private Delivery seal(PeerAddress self, PeerAddress recipient, MessageSummary summary, Message message)
+    {
+        // Writing to someone is a direct interaction, so they join the address book
+        AccountState state = recipient.equals(self) ? this.client.resolveOwnState() : this.client.contacts().remember(recipient);
+        Generation generation = state.getCurrentGeneration();
+        if(generation == null || generation.encryptionKey() == null)
+        {
+            throw new SocialboxException(StandardError.RECIPIENT_NOT_FOUND, recipient + " cannot receive mail yet");
+        }
+
+        return InboxCryptography.seal(self, this.client.getIdentityKeyPair(), recipient, generation.encryptionKey(), generation.number(), summary, message);
+    }
+
+    /**
+     * Brings the local view of the mailbox up to date. It lists what changed since the last call, opens new summaries
+     * and verifies their stamps, and drops deleted items.
+     *
+     * @return The entries that arrived or changed in this call.
+     */
+    public List<MailboxEntry> sync()
+    {
+        synchronized(this.lock)
+        {
+            KeyRing ring = this.client.requireKeyRing();
+            PeerAddress self = this.client.requireAddress();
+            List<MailboxEntry> changed = new ArrayList<>();
+            while(true)
+            {
+                CursorPage<InboxItem> page = this.list(this.cursor, null);
+                if(page.reset())
+                {
+                    this.entries.clear();
+                    this.cursor = 0;
+                    continue;
+                }
+
+                var history = this.client.getHistory();
+                List<UUID> missing = new ArrayList<>();
+                for(InboxItem item : page.items())
+                {
+                    if(item.deleted())
+                    {
+                        this.entries.remove(item.itemUuid());
+                        if(history != null && item.deliveryUuid() != null)
+                        {
+                            if(!item.forgotten())
+                            {
+                                // Deleted on another device, so it is forgotten here too, kept copy included
+                                history.forgetMail(item.deliveryUuid());
+                            }
+                            else if(history.mail(item.deliveryUuid()) == null)
+                            {
+                                // The server let it go before this device kept it, but another device of the account
+                                // may have it
+                                missing.add(item.deliveryUuid());
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    MailboxEntry entry = this.openEntry(ring, self, item);
+                    // Newest last, so a changed entry moves to the end, and the oldest beyond the window leave memory
+                    this.entries.remove(item.itemUuid());
+                    this.entries.put(item.itemUuid(), entry);
+                    changed.add(entry);
+                    int window = this.client.getInboxWindow();
+                    var oldest = this.entries.keySet().iterator();
+                    while(this.entries.size() > window && oldest.hasNext())
+                    {
+                        oldest.next();
+                        oldest.remove();
+                    }
+                }
+
+                if(!missing.isEmpty())
+                {
+                    history.requestMail(missing);
+                }
+
+                this.cursor = page.cursor();
+                if(!page.more())
+                {
+                    break;
+                }
+            }
+
+            // Blocked senders' messages and muted notification threads are deleted on arrival
+            List<MailboxEntry> dropped = changed.isEmpty() ? List.of() : this.unwanted(changed);
+            if(!dropped.isEmpty())
+            {
+                this.deleteForGood(dropped);
+                changed.removeAll(dropped);
+            }
+
+            // Trust grants peers handed this account are taken into the sealed grants and leave the mailbox
+            List<MailboxEntry> grants = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
+                    InboxMessageType.CONTACT_GRANT && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+            if(!grants.isEmpty())
+            {
+                this.client.contacts().receiveGrants(grants);
+                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+            }
+
+            return changed;
+        }
+    }
+
+    /**
+     * Identifies mailbox entries that should be treated as unwanted because they are blocked by contact rules,
+     * sent by a blocked sender, or belong to a muted notification thread.
+     *
+     * @param entries the mailbox entries to inspect
+     * @return the subset of entries considered unwanted
+     */
+    private List<MailboxEntry> unwanted(List<MailboxEntry> entries)
+    {
+        Map<PeerAddress, ContactRule> rules = this.listContactRules();
+        Set<String> muted = this.client.sync().getAll(MUTES).keySet();
+        PeerAddress self = this.client.requireAddress();
+        List<MailboxEntry> unwanted = new ArrayList<>();
+        for(MailboxEntry entry : entries)
+        {
+            if(entry.summary() == null || entry.stamp() == null || entry.verification().status() != MessageVerification.Status.VERIFIED)
+            {
+                continue;
+            }
+
+            ContactRule rule = rules.get(entry.stamp().sender());
+            InboxCategory category = categoryOf(entry);
+            boolean mutedThread = category == InboxCategory.NOTIFICATION && entry.summary().threadUuid() != null &&
+                    muted.contains(entry.summary().threadUuid().toString());
+            boolean blocked = !entry.stamp().sender().equals(self) && this.client.contacts().isBlocked(entry.stamp().sender());
+            if(blocked || (rule != null && rule.blocks(category)) || mutedThread)
+            {
+                unwanted.add(entry);
+            }
+        }
+
+        return unwanted;
+    }
+
+    /**
+     * Returns the entries of the local view, newest first, which are at most the client's inbox window of the newest
+     * ones ({@link SocialboxClient#getInboxWindow()}). Older mail stays reachable through {@link #listKeptEntries()},
+     * the device's history ({@code LocalHistory.before}) or listing the mailbox again.
+     *
+     * @return The entries.
+     */
+    public List<MailboxEntry> listEntries()
+    {
+        synchronized(this.lock)
+        {
+            return this.entries.values().stream().sorted(Comparator.comparingLong((MailboxEntry entry) -> entry.item().received()).reversed()).toList();
+        }
+    }
+
+    /**
+     * Returns the entries of a thread (a conversation), oldest first. These are every message whose summary carries the
+     * thread's {@code thread_uuid}, kept ones included.
+     *
+     * @param threadUuid The thread.
+     * @return The entries.
+     */
+    public List<MailboxEntry> thread(UUID threadUuid)
+    {
+        List<MailboxEntry> thread = new ArrayList<>();
+        for(MailboxEntry entry : this.listEntries())
+        {
+            if(entry.summary() != null && threadUuid.equals(entry.summary().threadUuid()))
+            {
+                thread.add(entry);
+            }
+        }
+
+        for(MailboxEntry entry : this.listKeptEntries())
+        {
+            if(entry.summary() != null && threadUuid.equals(entry.summary().threadUuid()))
+            {
+                thread.add(entry);
+            }
+        }
+
+        thread.sort(Comparator.comparingLong(entry -> entry.summary().time()));
+        return thread;
+    }
+
+    /**
+     * Returns the entries of one folder, newest first.
+     *
+     * @param folderUuid The folder.
+     * @return The entries.
+     */
+    public List<MailboxEntry> listEntries(UUID folderUuid)
+    {
+        Map<String, byte[]> states = this.client.sync().getAll(STATE);
+        InboxPreferences preferences = this.getPreferences();
+        Map<PeerAddress, ContactRule> rules = this.listContactRules();
+        return this.listEntries().stream().filter(entry -> folderUuid.equals(folderOf(entry, decodeState(states.get(entry.stateName())), preferences, rules))).toList();
+    }
+
+    /**
+     * Returns the folder an entry is in, which is the one its state records, or else where routing files it (its
+     * sender's rule, then its category's folder).
+     *
+     * @param entry The entry.
+     * @param state Its state.
+     * @param preferences The account's filing preferences.
+     * @param rules The account's per-sender rules.
+     * @return The folder.
+     */
+    public static UUID folderOf(MailboxEntry entry, MailboxState state, InboxPreferences preferences, Map<PeerAddress, ContactRule> rules)
+    {
+        if(state != null && state.folderUuid() != null)
+        {
+            return state.folderUuid();
+        }
+
+        PeerAddress sender = entry.stamp() == null ? null : entry.stamp().sender();
+        ContactRule rule = sender == null || rules == null ? null : rules.get(sender);
+        if(rule != null && rule.folderUuid() != null)
+        {
+            return rule.folderUuid();
+        }
+
+        UUID routed = (preferences == null ? InboxPreferences.DEFAULT : preferences).folderFor(categoryOf(entry));
+        if(MailFolder.SHARED.equals(routed) && entry.summary() != null && entry.summary().shared() != null)
+        {
+            // Shared things are filed under Shared, unless the account routes their category to a folder of its own
+            return (preferences == null ? InboxPreferences.DEFAULT : preferences).folderForShared(entry.summary().shared());
+        }
+
+        return routed;
+    }
+
+    /**
+     * Returns the category of an entry, which is its type's category once its summary opened, otherwise the category it
+     * was delivered as.
+     *
+     * @param entry The entry.
+     * @return The category.
+     */
+    public static InboxCategory categoryOf(MailboxEntry entry)
+    {
+        if(entry.summary() != null && entry.summary().type() != null && entry.summary().type() != InboxMessageType.UNKNOWN)
+        {
+            return entry.summary().type().getCategory();
+        }
+
+        return entry.item().category() == null ? InboxCategory.UNKNOWN : entry.item().category();
+    }
+
+    /**
+     * Opens and verifies a message's body.
+     *
+     * @param entry The entry.
+     * @return The opened message.
+     * @throws SocialboxException If the body does not open or does not match the signed stamp.
+     */
+    public OpenedMessage open(MailboxEntry entry)
+    {
+        MailFileInterface kept = this.keptFile(entry);
+        if(isKept(entry))
+        {
+            if(kept == null)
+            {
+                throw new SocialboxException(StandardError.NOT_FOUND, "The message is no longer kept on this device");
+            }
+
+            return this.openFile(entry, kept);
+        }
+
+        if(entry.messageKey() == null || entry.stamp() == null)
+        {
+            throw new CryptographyException("The message did not open");
+        }
+
+        List<InboxBody> bodies = this.get(List.of(entry.item().itemUuid()));
+        if(bodies.isEmpty())
+        {
+            // The server let it go, but this device may have kept it
+            if(kept != null)
+            {
+                return this.openFile(entry, kept);
+            }
+
+            throw new SocialboxException(StandardError.NOT_FOUND, "The message was deleted");
+        }
+
+        InboxCryptography.OpenedBody opened = InboxCryptography.openBody(entry.messageKey(), entry.item().deliveryUuid(), bodies.getFirst().body());
+        if(!Arrays.equals(Cryptography.hash(opened.encoded()), entry.stamp().bodySha256()))
+        {
+            throw new CryptographyException("The message does not match what its sender signed");
+        }
+
+        return this.finish(entry, opened.message());
+    }
+
+    /**
+     * Opens and decodes the specified mail file after verifying that it is valid
+     * and matches the delivery UUID recorded in the mailbox entry.
+     *
+     * @param entry the mailbox entry containing the expected delivery information
+     * @param file the mail file to verify and decode
+     * @return the opened message produced from the verified mailbox entry and decoded file contents
+     * @throws CryptographyException if the file is invalid or does not match the signed delivery UUID
+     */
+    private OpenedMessage openFile(MailboxEntry entry, MailFileInterface file)
+    {
+        if(!file.check() || !Objects.equals(file.stamp().deliveryUuid(), entry.item().deliveryUuid()))
+        {
+            throw new CryptographyException("The kept message does not match what its sender signed");
+        }
+
+        return this.finish(entry, file.decodeMessage());
+    }
+
+    /**
+     * Completes validation and opening of a mailbox message.
+     * <p>
+     * Verifies that the supplied message matches the signed mailbox entry, confirms that the current client is an addressed
+     * participant, validates aliases, removes aliases that the sender may not use, filters malformed or externally hosted
+     * shareable items, converts mail content when applicable, records verified senders in the contact list when appropriate,
+     * and returns the resulting opened message.
+     *
+     * @param entry the mailbox entry containing the signed stamp, summary, and verification state for the message
+     * @param message the message to validate, sanitize, and open
+     * @return the opened message containing the original entry, the validated message, converted mail content when applicable,
+     * attachments, and accepted shareable items
+     */
+    private OpenedMessage finish(MailboxEntry entry, Message message)
+    {
+        PeerAddress self = this.client.requireAddress();
+        PeerAddress sender = entry.stamp().sender();
+        boolean addressed = sender.equals(self) || message.to().contains(self) || message.cc().contains(self) || message.bcc().contains(self);
+        if(!Objects.equals(message.messageUuid(), entry.stamp().messageUuid()) || !sender.equals(message.from()) || message.type() != entry.summary().type() || !addressed)
+        {
+            throw new CryptographyException("The message does not match what its sender signed");
+        }
+
+        long maxAliases = ProtocolConstant.MAX_ALIASES.getValue();
+        if(message.aliases().size() > maxAliases || message.aliases().stream().anyMatch(alias -> alias == null || !alias.isWellFormed()))
+        {
+            throw new CryptographyException("The message's aliases are malformed");
+        }
+
+        if(!message.aliases().isEmpty() && !Alias.mayUse(sender))
+        {
+            // Only bots and hosts speak for aliases (core section 2.7), so anyone else's are dropped and the message
+            // stays
+            message = new Message(message.type(), message.messageUuid(), message.threadUuid(), message.from(), message.to(), message.cc(), message.bcc(),
+                    message.subject(), message.time(), message.inReplyToUuid(), message.referenceUuids(), message.content(), message.items(), List.of());
+        }
+
+        // Shareables are inert. Malformed ones, and any whose files are hosted elsewhere than the sender's server, are
+        // dropped, so a message never makes its recipient contact a third party
+        List<Shareable> items = message.items().stream().filter(item -> item != null && item.isWellFormed() && item.references().stream()
+                .allMatch(reference -> sender.domain().equals(reference.host()))).toList();
+        List<FileReference> attachments = Shareable.filesOf(items);
+        MailContent mail = message.type() == InboxMessageType.MAIL ? Codec.convert(message.content(), MailContent.class) : null;
+        if(message.type() == InboxMessageType.MAIL && !sender.equals(self) && !sender.isHost() && entry.verification().isVerified() && !isKept(entry))
+        {
+            // Opening mail someone wrote to the user is a direct interaction, so they join the address book
+            this.client.contacts().remember(sender);
+        }
+
+        return new OpenedMessage(entry, message, mail, attachments, items);
+    }
+
+    /**
+     * Returns whether an entry is one this device kept and the server no longer lists (made by {@link #entryOf}).
+     *
+     * @param entry The entry.
+     * @return True for a kept-only entry.
+     */
+    public static boolean isKept(MailboxEntry entry)
+    {
+        return entry.item().key() == null && entry.item().summary() == null && entry.stamp() != null;
+    }
+
+    /**
+     * Makes a mailbox entry of a kept message, so it lists, files and opens like the others. Its item carries the
+     * delivery UUID as its item UUID and no sealed parts; its verification is what the file proves offline.
+     *
+     * @param file The kept file.
+     * @return The entry.
+     */
+    public static MailboxEntry entryOf(MailFileInterface file)
+    {
+        InboxStamp stamp = file.stamp();
+        InboxItem item = new InboxItem(stamp.deliveryUuid(), stamp.deliveryUuid(), 0, null, null, file.message().length, file.origin(), file.received(),
+                0, false, stamp.category(), stamp.sender().isBot());
+        MessageVerification verification = file.check() && file.verified() ? new MessageVerification(MessageVerification.Status.VERIFIED, null,
+                stamp.signer(), 0) : new MessageVerification(MessageVerification.Status.UNAVAILABLE, "Kept on this device; it could not be rechecked",
+                stamp.signer(), 0);
+        return new MailboxEntry(item, file.decodeSummary(), stamp, null, verification);
+    }
+
+    /**
+     * Returns the messages this device kept that the server no longer lists, newest first. Empty without a local
+     * history.
+     *
+     * @return The entries.
+     */
+    public List<MailboxEntry> listKeptEntries()
+    {
+        var history = this.client.getHistory();
+        if(history == null)
+        {
+            return List.of();
+        }
+
+        Set<UUID> listed;
+        synchronized(this.lock)
+        {
+            listed = new HashSet<>();
+            this.entries.values().forEach(entry -> listed.add(entry.item().deliveryUuid()));
+        }
+
+        List<MailboxEntry> kept = new ArrayList<>();
+        for(MailFileInterface file : history.mail())
+        {
+            if(file.stamp() != null && !listed.contains(file.stamp().deliveryUuid()))
+            {
+                kept.add(entryOf(file));
+            }
+        }
+
+        kept.sort(Comparator.comparingLong((MailboxEntry entry) -> entry.item().received()).reversed());
+        return kept;
+    }
+
+    /**
+     * Retrieves the mail file kept in the client history for the delivery UUID associated with the specified mailbox entry.
+     *
+     * @param entry the mailbox entry whose item delivery UUID is used to locate the kept mail file
+     * @return the kept mail file associated with the entry delivery UUID, or {@code null} if history is unavailable,
+     *         the delivery UUID is unavailable, or no matching mail file exists
+     */
+    private MailFileInterface keptFile(MailboxEntry entry)
+    {
+        var history = this.client.getHistory();
+        return history == null || entry.item().deliveryUuid() == null ? null : history.mail(entry.item().deliveryUuid());
+    }
+
+    /**
+     * Saves a message as a self-contained {@code socialbox-mail} file holding the exact bytes its sender signed, so any
+     * client opens and checks it without a server, optionally with the attachments' plaintext and sealed under a
+     * passphrase.
+     *
+     * @param entry The message.
+     * @param attachments Whether to embed the attachments.
+     * @param passphrase A passphrase to seal the file under, null to keep it in the clear.
+     * @return The file's bytes.
+     * @throws SocialboxException If the message does not open or does not match what its sender signed.
+     */
+    public byte[] exportMessage(MailboxEntry entry, boolean attachments, String passphrase)
+    {
+        return this.toMailFile(entry, attachments).toBytes(passphrase);
+    }
+
+    /**
+     * Makes the portable {@code socialbox-mail} file of a message, holding the exact bytes its sender signed, so any
+     * client opens and checks it without a server.
+     *
+     * @param entry The message.
+     * @param attachments Whether to embed the attachments.
+     * @return The file.
+     * @throws SocialboxException If the message does not open or does not match what its sender signed.
+     */
+    public MailFileInterface toMailFile(MailboxEntry entry, boolean attachments)
+    {
+        MailFileInterface kept = this.keptFile(entry);
+        if(isKept(entry) && kept != null && kept.check() && (!attachments || !kept.files().isEmpty() || kept.decodeMessage().attachments().isEmpty()))
+        {
+            return kept;
+        }
+
+        OpenedMessage opened = this.open(entry);
+        List<InboxBody> bodies = isKept(entry) ? List.of() : this.get(List.of(entry.item().itemUuid()));
+        if(bodies.isEmpty() && kept != null)
+        {
+            return !attachments ? kept : kept.withFiles(opened.attachments().stream().map(reference ->
+                    new EmbeddedFile(reference, this.client.files().downloadBytes(reference))).toList());
+        }
+
+        if(bodies.isEmpty())
+        {
+            throw new SocialboxException(StandardError.NOT_FOUND, "The message was deleted");
+        }
+
+        byte[] summary = InboxCryptography.openSummary(entry.messageKey(), entry.item().deliveryUuid(), entry.item().summary()).encoded();
+        byte[] message = InboxCryptography.openBody(entry.messageKey(), entry.item().deliveryUuid(), bodies.getFirst().body()).encoded();
+        List<EmbeddedFile> files = !attachments ? List.of() : opened.attachments().stream().map(reference ->
+                new EmbeddedFile(reference, this.client.files().downloadBytes(reference))).toList();
+        return new MailFileInterface(this.client.requireAddress(), entry.item().origin(), entry.item().received(), summary, entry.stamp(), message,
+                entry.verification().isVerified(), System.currentTimeMillis(), files, List.of(this.client.authorProof(entry.stamp().sender())));
+    }
+
+    /**
+     * Archives the mailbox on this device. Every message that arrived since the last call is handed over as a portable
+     * file (to store, index or show), then the server is told this device has them, so it may let them go after the
+     * account's retention. Messages that do not open are skipped (they stay on the server). Nothing is acknowledged
+     * automatically elsewhere, so an application that stores nothing never causes mail to be lost.
+     *
+     * @param sink Receives each message's file; a message whose sink throws is not acknowledged.
+     * @param attachments Whether to embed attachments.
+     * @return The number of messages archived.
+     */
+    public synchronized int archive(Consumer<MailFileInterface> sink, boolean attachments)
+    {
+        return this.archive(sink, attachments, () -> { });
+    }
+
+    /**
+     * Archives the mailbox on this device, making what the sink stored durable before the server is told. The server
+     * may let a message go once it is acknowledged, so nothing is acknowledged before it is safe on this device.
+     *
+     * @param sink Receives each message's file.
+     * @param attachments Whether to embed attachments.
+     * @param durable Makes what the sink stored durable (a flush and sync); runs before the acknowledgement.
+     * @return The number of messages archived.
+     */
+    public synchronized int archive(Consumer<MailFileInterface> sink, boolean attachments, Runnable durable)
+    {
+        this.sync();
+        List<MailboxEntry> fresh = this.entries.values().stream().filter(entry -> entry.item().modseq() > this.archived && entry.messageKey() != null)
+                .sorted(Comparator.comparingLong(entry -> entry.item().modseq())).toList();
+        long position = this.archived;
+        int count = 0;
+        for(MailboxEntry entry : fresh)
+        {
+            try
+            {
+                sink.accept(this.toMailFile(entry, attachments));
+                count++;
+            }
+            catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+            {
+                // Kept on the server; tried again on the next call
+                break;
+            }
+
+            position = entry.item().modseq();
+        }
+
+        if(fresh.isEmpty())
+        {
+            position = this.cursor;
+        }
+
+        this.archived = Math.max(this.archived, position);
+        durable.run();
+        this.ack(this.archived);
+        return count;
+    }
+
+    /**
+     * Tells the server this device stored the mailbox through a position, for applications that keep mail their own
+     * way (or bots that keep none).
+     *
+     * @param position The mailbox position (modseq), at most the cursor of the last sync.
+     */
+    public void ack(long position)
+    {
+        if(position > 0)
+        {
+            this.call(StandardMethod.INBOX_ACK, parameters("position", Math.min(position, this.cursor)), Boolean.class);
+        }
+    }
+
+    /**
+     * Returns the mailbox position the last sync reached.
+     *
+     * @return The cursor.
+     */
+    public long getCursor()
+    {
+        return this.cursor;
+    }
+
+    /**
+     * Sets how far an earlier run of the application archived the mailbox (it stores this along with its archive).
+     *
+     * @param position The position.
+     */
+    public synchronized void setArchived(long position)
+    {
+        this.archived = Math.max(this.archived, position);
+    }
+
+    /**
+     * Returns how far the mailbox was archived on this device (the position the last {@link #archive} reached).
+     *
+     * @return The position.
+     */
+    public synchronized long getArchived()
+    {
+        return this.archived;
+    }
+
+    /**
+     * Opens a {@code socialbox-mail} file and checks it offline.
+     *
+     * @param bytes The file's bytes.
+     * @param passphrase The passphrase, needed if it is sealed.
+     * @return The file.
+     * @throws SocialboxException If it is not a mail file, the passphrase is wrong, or its bytes are not what the sender signed.
+     */
+    public static MailFileInterface importMessage(byte[] bytes, String passphrase)
+    {
+        MailFileInterface file = MailFileInterface.fromBytes(bytes, passphrase);
+        if(!file.check())
+        {
+            throw new CryptographyException("The mail file does not match what its sender signed");
+        }
+
+        return file;
+    }
+
+    /**
+     * Opens an inbox item using the recipient key material from the supplied key ring.
+     * <p>
+     * Decrypts the message key for the item's delivery UUID and generation, opens the
+     * encrypted summary, and verifies the opened entry. If the item cannot be opened
+     * because decryption, verification, key lookup, or argument validation fails, a
+     * mailbox entry is returned with no opened summary, stamp, or message key and with
+     * an invalid verification result describing the failure.
+     *
+     * @param ring the key ring used to obtain the encryption key pair for the item's generation
+     * @param self the peer address of the mailbox owner opening the item
+     * @param item the inbox item to open
+     * @return a mailbox entry containing the opened summary, stamp, message key, and verification result, or an invalid mailbox entry when opening fails
+     */
+    private MailboxEntry openEntry(KeyRing ring, PeerAddress self, InboxItem item)
+    {
+        byte[] messageKey;
+        InboxCryptography.OpenedSummary opened;
+        try
+        {
+            messageKey = InboxCryptography.openKey(self, item.deliveryUuid(), item.generation(), item.key(), ring.encryptionKeyPair(item.generation()));
+            opened = InboxCryptography.openSummary(messageKey, item.deliveryUuid(), item.summary());
+        }
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            return new MailboxEntry(item, null, null, null, invalid("The message does not open: " + e.getMessage(), null));
+        }
+
+        return new MailboxEntry(item, opened.summary(), opened.stamp(), messageKey, this.verify(self, item, opened));
+    }
+
+    /**
+     * Verifies that an opened inbox item was delivered with a valid signed stamp that matches the
+     * recipient, delivery metadata, message summary, sender domain, bot flag, category, and signing key.
+     * Returns a verification result indicating whether the message is verified, invalid, unavailable, or
+     * affected by a sender key change.
+     *
+     * @param self the address of the local recipient account expected to match the stamp recipient
+     * @param item the inbox delivery item whose metadata is checked against the signed stamp and summary
+     * @param opened the opened message data containing the signed stamp, encoded summary, and decoded summary
+     * @return the verification result, including status, failure reason when applicable, signer key, and resolved account sequence
+     */
+    private MessageVerification verify(PeerAddress self, InboxItem item, InboxCryptography.OpenedSummary opened)
+    {
+        InboxStamp stamp = opened.stamp();
+        MessageSummary summary = opened.summary();
+        if(stamp == null || !stamp.verifySignature())
+        {
+            return invalid("The stamp is not signed", null);
+        }
+
+        if(!self.equals(stamp.recipient()) || !Objects.equals(item.deliveryUuid(), stamp.deliveryUuid()) ||
+                !Arrays.equals(Cryptography.hash(opened.encoded()), stamp.summarySha256()) || !stamp.sender().equals(summary.from()) ||
+                !Objects.equals(stamp.messageUuid(), summary.messageUuid()) || stamp.time() != summary.time())
+        {
+            return invalid("The stamp does not cover this delivery", stamp.signer());
+        }
+
+        if(!stamp.sender().domain().equals(item.origin()))
+        {
+            return invalid("Delivered by " + item.origin() + ", not by the sender's domain", stamp.signer());
+        }
+
+        // The clear bot flag the servers filtered by must tell the truth about the signed sender
+        if(item.bot() != stamp.sender().isBot())
+        {
+            return invalid(item.bot() ? "Delivered as from a bot, but the sender is not one" : "Delivered as from a person, but the sender is a bot", stamp.signer());
+        }
+
+        // The category the server filed it as must be the signed category, which must be its type's category
+        InboxCategory category = summary.type() == null ? InboxCategory.UNKNOWN : summary.type().getCategory();
+        if(stamp.category() != item.category() || (summary.type() != InboxMessageType.UNKNOWN && stamp.category() != category))
+        {
+            return invalid("Delivered as " + (item.category() == null ? "unknown" : item.category().getName()) + " but its type is of another category", stamp.signer());
+        }
+
+        if(stamp.isFromHost())
+        {
+            // Hosts sign notifications with a host key of their domain
+            if(summary.type() != InboxMessageType.NOTIFICATION)
+            {
+                return invalid("Hosts send notifications only", stamp.signer());
+            }
+
+            try
+            {
+                return this.client.getResolver().isTrustedKey(stamp.sender().domain(), stamp.signer()) ?
+                        new MessageVerification(MessageVerification.Status.VERIFIED, null, stamp.signer(), -1) :
+                        invalid("Not signed by a host key of " + stamp.sender().domain(), stamp.signer());
+            }
+            catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+            {
+                return new MessageVerification(MessageVerification.Status.UNAVAILABLE, e.getMessage(), stamp.signer(), -1);
+            }
+        }
+
+        AccountState state;
+
+        try
+        {
+            state = stamp.sender().equals(self) ? this.client.resolveOwnState() : this.client.contacts().resolve(stamp.sender());
+        }
+        catch(VerificationException e)
+        {
+            return new MessageVerification(e.is(VerificationException.Reason.KEY_CHANGED) ? MessageVerification.Status.KEY_CHANGED :
+                    MessageVerification.Status.UNAVAILABLE, e.getMessage(), stamp.signer(), -1);
+        }
+        catch(SocialboxException | CryptographyException | IllegalArgumentException e)
+        {
+            return new MessageVerification(MessageVerification.Status.UNAVAILABLE, e.getMessage(), stamp.signer(), -1);
+        }
+
+        AccountSession session = state.getSession(stamp.signer());
+        if(session == null)
+        {
+            return invalid("Not signed by a session of " + stamp.sender(), stamp.signer());
+        }
+
+        if(session.revoked() > 0 && session.revoked() <= item.received())
+        {
+            return invalid("Signed by a session revoked before the message arrived", stamp.signer());
+        }
+
+        if(!stamp.sender().equals(self) && this.client.contacts().isKeyChanged(stamp.sender()))
+        {
+            return new MessageVerification(MessageVerification.Status.KEY_CHANGED, "The sender's account log changed since it was last seen", stamp.signer(), state.getSeq());
+        }
+
+        return new MessageVerification(MessageVerification.Status.VERIFIED, null, stamp.signer(), state.getSeq());
+    }
+
+    /**
+     * Returns a message's state.
+     *
+     * @param entry The entry.
+     * @return The state, the default if none was recorded.
+     */
+    public MailboxState getState(MailboxEntry entry)
+    {
+        return decodeState(this.client.sync().get(STATE, entry.stateName()));
+    }
+
+    /**
+     * Records a message's state; the default state removes the record.
+     *
+     * @param entry The entry.
+     * @param state The state.
+     */
+    public void setState(MailboxEntry entry, MailboxState state)
+    {
+        this.setState(entry.stateName(), state);
+    }
+
+    /**
+     * Moves a message to a folder.
+     *
+     * @param entry The entry.
+     * @param folderUuid The folder.
+     */
+    public void move(MailboxEntry entry, UUID folderUuid)
+    {
+        this.changeState(entry.stateName(), state -> new MailboxState(folderUuid, state.flags(), state.labels()));
+    }
+
+    /**
+     * Sets or clears a flag of a message.
+     *
+     * @param entry The entry.
+     * @param flag The flag.
+     * @param set Whether to set it.
+     */
+    public void setFlag(MailboxEntry entry, String flag, boolean set)
+    {
+        this.changeState(entry.stateName(), state ->
+        {
+            List<String> flags = new ArrayList<>(state.flags());
+            flags.remove(flag);
+            if(set)
+            {
+                flags.add(flag);
+            }
+
+            return new MailboxState(state.folderUuid(), flags, state.labels());
+        });
+    }
+
+    /**
+     * Returns how this account answered a message (an invitation or a notification's action), as recorded in its synced
+     * state.
+     *
+     * @param entry The entry.
+     * @return The answer ({@code accept}, {@code decline}, {@code action:<id>}), or null if not answered.
+     */
+    public String getAnswer(MailboxEntry entry)
+    {
+        for(String flag : this.getState(entry).flags())
+        {
+            if(flag.startsWith(MailFolder.ANSWER_PREFIX))
+            {
+                return flag.substring(MailFolder.ANSWER_PREFIX.length());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Records how this account answered a message, marking it answered and read on every device.
+     *
+     * @param entry The entry.
+     * @param answer The answer ({@code accept}, {@code decline}, {@code action:<id>}).
+     */
+    public void setAnswer(MailboxEntry entry, String answer)
+    {
+        this.changeState(entry.stateName(), state ->
+        {
+            List<String> flags = new ArrayList<>(state.flags().stream().filter(flag -> !flag.startsWith(MailFolder.ANSWER_PREFIX)).toList());
+            for(String flag : List.of(MailFolder.FLAG_ANSWERED, MailFolder.FLAG_SEEN))
+            {
+                if(!flags.contains(flag))
+                {
+                    flags.add(flag);
+                }
+            }
+
+            flags.add(MailFolder.ANSWER_PREFIX + answer);
+            return new MailboxState(state.folderUuid(), flags, state.labels());
+        });
+    }
+
+    /**
+     * Deletes messages for good, from the server and with their state.
+     *
+     * @param entries The entries.
+     */
+    public void deleteForGood(List<MailboxEntry> entries)
+    {
+        if(entries.isEmpty())
+        {
+            return;
+        }
+
+        List<UUID> listed = entries.stream().filter(entry -> !isKept(entry)).map(entry -> entry.item().itemUuid()).toList();
+        if(!listed.isEmpty())
+        {
+            this.delete(listed);
+        }
+
+        var history = this.client.getHistory();
+        for(MailboxEntry entry : entries)
+        {
+            if(history != null && entry.item().deliveryUuid() != null)
+            {
+                history.forgetMail(entry.item().deliveryUuid());
+            }
+
+            this.client.sync().delete(STATE, entry.stateName());
+            this.client.sync().delete(DELIVERIES, entry.stateName());
+        }
+
+        synchronized(this.lock)
+        {
+            entries.forEach(entry -> this.entries.remove(entry.item().itemUuid()));
+        }
+    }
+
+    /**
+     * Lists the folders. The standard ones (Shared with its subfolders) come first, then the custom ones, which may
+     * nest anywhere.
+     *
+     * @return The folders.
+     */
+    public List<Folder> listFolders()
+    {
+        List<Folder> folders = new ArrayList<>(MailFolder.STANDARD);
+        for(byte[] value : this.client.sync().getAll(FOLDERS).values())
+        {
+            Folder folder = Codec.decode(Encoding.MSGPACK, value, Folder.class);
+            if(folder.isWellFormed() && !MailFolder.isStandard(folder.folderUuid()))
+            {
+                folders.add(folder);
+            }
+        }
+
+        return folders;
+    }
+
+    /**
+     * Returns the folders as a tree, for paths, children and moves.
+     *
+     * @return The tree.
+     */
+    public FolderTree folderTree()
+    {
+        return new FolderTree(this.listFolders());
+    }
+
+    /**
+     * Creates a custom folder, at the top or inside any folder (standard ones included).
+     *
+     * @param name The name.
+     * @param parentUuid The parent, null for the top.
+     * @return The folder.
+     */
+    public Folder createFolder(String name, UUID parentUuid)
+    {
+        long now = System.currentTimeMillis();
+        Folder folder = new Folder(Uuids.generate(), name, parentUuid, now, now);
+        if(!folder.isWellFormed() || (parentUuid != null && !this.folderTree().canMove(folder.folderUuid(), parentUuid)))
+        {
+            throw new IllegalArgumentException("Not a valid folder");
+        }
+
+        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, folder));
+        return folder;
+    }
+
+    /**
+     * Renames or moves a custom folder; a move never puts a folder inside itself or deeper than allowed.
+     *
+     * @param folder The folder.
+     * @param name The new name.
+     * @param parentUuid The new parent, null for the top.
+     * @return The updated folder.
+     */
+    public Folder updateFolder(Folder folder, String name, UUID parentUuid)
+    {
+        if(MailFolder.isStandard(folder.folderUuid()))
+        {
+            throw new IllegalArgumentException("Standard folders cannot be changed");
+        }
+
+        if(!this.folderTree().canMove(folder.folderUuid(), parentUuid))
+        {
+            throw new IllegalArgumentException("A folder cannot move inside itself or deeper than " + FolderTree.MAX_DEPTH + " levels");
+        }
+
+        Folder updated = folder.with(name, parentUuid);
+        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, updated));
+        return updated;
+    }
+
+    /**
+     * Deletes a custom folder and every folder in it; their messages move to the archive.
+     *
+     * @param folder The folder.
+     */
+    public void deleteFolder(Folder folder)
+    {
+        if(MailFolder.isStandard(folder.folderUuid()))
+        {
+            throw new IllegalArgumentException("Standard folders cannot be deleted");
+        }
+
+        List<UUID> removed = new ArrayList<>(this.folderTree().descendants(folder.folderUuid()));
+        removed.addFirst(folder.folderUuid());
+        for(UUID folderUuid : removed.reversed())
+        {
+            for(MailboxEntry entry : this.listEntries(folderUuid))
+            {
+                this.move(entry, MailFolder.ARCHIVE);
+            }
+
+            this.client.sync().delete(FOLDERS, folderUuid.toString());
+        }
+    }
+
+    /**
+     * Saves a draft.
+     *
+     * @param draftUuid The draft's id, null for a new draft.
+     * @param draft The draft.
+     * @return The draft's id.
+     */
+    public String saveDraft(String draftUuid, MailDraft draft)
+    {
+        String id = draftUuid == null ? Uuids.generate().toString() : draftUuid;
+        this.client.sync().put(DRAFTS, id, Codec.encode(Encoding.MSGPACK, draft));
+        return id;
+    }
+
+    /**
+     * Lists the drafts.
+     *
+     * @return The drafts by id.
+     */
+    public Map<String, MailDraft> listDrafts()
+    {
+        Map<String, MailDraft> drafts = new LinkedHashMap<>();
+        this.client.sync().getAll(DRAFTS).forEach((id, value) -> drafts.put(id, Codec.decode(Encoding.MSGPACK, value, MailDraft.class)));
+        return drafts;
+    }
+
+    /**
+     * Deletes a draft.
+     *
+     * @param draftUuid The draft's id.
+     * @return True if it existed.
+     */
+    public boolean deleteDraft(String draftUuid)
+    {
+        return this.client.sync().delete(DRAFTS, draftUuid);
+    }
+
+    /**
+     * Returns where each category of message is filed.
+     *
+     * @return The preferences.
+     */
+    public InboxPreferences getPreferences()
+    {
+        byte[] value = this.client.sync().get(PREFERENCES, ROUTING);
+        return value == null ? InboxPreferences.DEFAULT : Codec.decode(Encoding.MSGPACK, value, InboxPreferences.class);
+    }
+
+    /**
+     * Files a category of message in another folder, on every session. Messages already moved by hand stay where they are.
+     *
+     * @param category The category.
+     * @param folderUuid The folder, null for the category's default.
+     */
+    public void setRoute(InboxCategory category, UUID folderUuid)
+    {
+        this.setPreferences(this.getPreferences().withRoute(category, folderUuid));
+    }
+
+    /**
+     * Files a shared category (files, media, contacts, spaces) in a folder of the account's, on every session;
+     * null files it in Shared again.
+     *
+     * @param category The shared category.
+     * @param folderUuid The folder, null for Shared.
+     */
+    public void setSharedRoute(SharedCategory category, UUID folderUuid)
+    {
+        this.setPreferences(this.getPreferences().withSharedRoute(category, folderUuid));
+    }
+
+    /**
+     * Stores the filing preferences, removing the record when they are the defaults.
+     */
+    private void setPreferences(InboxPreferences preferences)
+    {
+        if(preferences.routing().isEmpty())
+        {
+            this.client.sync().delete(PREFERENCES, ROUTING);
+            return;
+        }
+
+        this.client.sync().put(PREFERENCES, ROUTING, Codec.encode(Encoding.MSGPACK, preferences));
+    }
+
+    /**
+     * Returns the per-sender rules.
+     *
+     * @return The rules by sender.
+     */
+    public Map<PeerAddress, ContactRule> listContactRules()
+    {
+        Map<PeerAddress, ContactRule> rules = new LinkedHashMap<>();
+        this.client.sync().getAll(PREFERENCES).forEach((name, value) ->
+        {
+            if(name.startsWith(CONTACT))
+            {
+                ContactRule rule = Codec.decode(Encoding.MSGPACK, value, ContactRule.class);
+                rules.put(rule.address(), rule);
+            }
+        });
+
+        return rules;
+    }
+
+    /**
+     * Sets what the account does with one sender's messages. It sets which categories are blocked (deleted on arrival
+     * by every session) and where the others are filed. An empty rule removes it.
+     *
+     * @param rule The rule.
+     */
+    public void setContactRule(ContactRule rule)
+    {
+        if(rule.isEmpty())
+        {
+            this.client.sync().delete(PREFERENCES, CONTACT + rule.address());
+            return;
+        }
+
+        this.client.sync().put(PREFERENCES, CONTACT + rule.address(), Codec.encode(Encoding.MSGPACK, rule));
+    }
+
+    /**
+     * Returns the notification threads the account unsubscribed from.
+     *
+     * @return The muted threads.
+     */
+    public List<MutedThread> listMutedThreads()
+    {
+        return this.client.sync().getAll(MUTES).values().stream().map(value -> Codec.decode(Encoding.MSGPACK, value, MutedThread.class)).toList();
+    }
+
+    /**
+     * Records that the account unsubscribed from a notification thread, or subscribed again. Every session then drops
+     * (or keeps) the thread's new notifications, whatever the sender does.
+     *
+     * @param threadUuid The thread.
+     * @param sender Its sender.
+     * @param muted Whether unsubscribed.
+     */
+    public void setThreadMuted(UUID threadUuid, PeerAddress sender, boolean muted)
+    {
+        if(muted)
+        {
+            this.client.sync().put(MUTES, threadUuid.toString(), Codec.encode(Encoding.MSGPACK, new MutedThread(threadUuid, sender,
+                    System.currentTimeMillis())));
+        }
+        else
+        {
+            this.client.sync().delete(MUTES, threadUuid.toString());
+        }
+    }
+
+    /**
+     * Returns whether the account unsubscribed from a notification thread.
+     *
+     * @param threadUuid The thread.
+     * @return True if muted.
+     */
+    public boolean isThreadMuted(UUID threadUuid)
+    {
+        return threadUuid != null && this.client.sync().get(MUTES, threadUuid.toString()) != null;
+    }
+
+    /**
+     * Records a state by record name.
+     */
+    private void setState(String name, MailboxState state)
+    {
+        if(state.equals(MailboxState.DEFAULT))
+        {
+            this.client.sync().delete(STATE, name);
+            return;
+        }
+
+        this.client.sync().put(STATE, name, Codec.encode(Encoding.MSGPACK, state));
+    }
+
+    /**
+     * Changes a message's state from its current value. If another device changed it meanwhile, the change runs again
+     * on that device's state, so flags and folders set on two devices at once are both kept.
+     */
+    private void changeState(String name, UnaryOperator<MailboxState> change)
+    {
+        this.client.sync().update(STATE, name, current ->
+        {
+            MailboxState next = change.apply(decodeState(current));
+            return next.equals(MailboxState.DEFAULT) ? null : Codec.encode(Encoding.MSGPACK, next);
+        });
+    }
+
+    /**
+     * Decodes a state record.
+     */
+    private static MailboxState decodeState(byte[] value)
+    {
+        return value == null ? MailboxState.DEFAULT : Codec.decode(Encoding.MSGPACK, value, MailboxState.class);
+    }
+
+    /**
+     * Builds a failed verification.
+     */
+    private static MessageVerification invalid(String reason, TypedKey signer)
+    {
+        return new MessageVerification(MessageVerification.Status.INVALID, reason, signer, -1);
+    }
+
+    /**
+     * Returns the start of a text for summaries.
+     */
+    private static String snippet(String text)
+    {
+        if(text == null)
+        {
+            return null;
+        }
+
+        String collapsed = text.strip().replaceAll("\\s+", " ");
+        return collapsed.length() <= SNIPPET_LENGTH ? collapsed : collapsed.substring(0, SNIPPET_LENGTH);
+    }
+}
