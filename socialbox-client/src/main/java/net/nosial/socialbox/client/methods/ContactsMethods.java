@@ -1,0 +1,1251 @@
+package net.nosial.socialbox.client.methods;
+
+import net.nosial.socialbox.classes.RelationshipLog;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.client.classes.PeerCache;
+import net.nosial.socialbox.client.objects.contacts.BlockedPeer;
+import net.nosial.socialbox.client.objects.contacts.Relationship;
+import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.contacts.ContactTrust;
+import net.nosial.socialbox.enums.contacts.GrantStatus;
+import net.nosial.socialbox.enums.contacts.RelationshipEntryType;
+import net.nosial.socialbox.enums.contacts.TrustScope;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.exceptions.CryptographyException;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.TransportException;
+import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.files.SocialboxFileFormat;
+import net.nosial.socialbox.objects.accounts.AccountSession;
+import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.Contact;
+import net.nosial.socialbox.objects.contacts.GrantCheck;
+import net.nosial.socialbox.objects.contacts.RelationshipEntry;
+import net.nosial.socialbox.objects.contacts.RelationshipHead;
+import net.nosial.socialbox.objects.contacts.RelationshipPage;
+import net.nosial.socialbox.objects.contacts.TrustGrant;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.shareables.ContactCard;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public final class ContactsMethods extends AbstractMethods
+{
+    private static final long SIGNERS_TTL = 5_000;
+    private final Map<PeerAddress, CachedSigners> signers = new ConcurrentHashMap<>();
+    public static final String COLLECTION = FunctionSet.CORE.collection("contacts");
+    public static final String BLOCKS = FunctionSet.CORE.collection("blocks");
+    public static final String GRANTS = FunctionSet.CORE.collection("grants");
+    public static final String ISSUED = FunctionSet.CORE.collection("issued");
+    public static final String RELATIONSHIPS = FunctionSet.CORE.collection("relationships");
+    public static final String PIN_BLOCKS = "blocks";
+    public static final String PIN_REVOCATIONS = "revocations";
+    private static final long STATE_TTL = 60_000L;
+    public static final long CHECK_INTERVAL = 600_000L;
+    private static final int CACHE_SIZE = 25_000;
+
+    private final PeerCache peers;
+    private final Object relationshipLock = new Object();
+    private volatile RelationshipLog blockLog;
+    private volatile RelationshipLog revocationLog;
+    private volatile byte[] blockSalt;
+    private final RelationshipLog[] tips = new RelationshipLog[2];
+    private final long[] checked = new long[2];
+    private volatile VerificationException relationshipsProblem;
+    private final AtomicBoolean checking = new AtomicBoolean();
+
+    /**
+     * Creates the method group.
+     *
+     * @param client The client.
+     */
+    public ContactsMethods(SocialboxClient client)
+    {
+        super(client);
+        this.peers = new PeerCache(CACHE_SIZE, STATE_TTL);
+    }
+
+    /**
+     * Returns a contact.
+     *
+     * @param address The peer.
+     * @return The contact, null if none.
+     */
+    public Contact get(PeerAddress address)
+    {
+        byte[] value = this.client.sync().get(COLLECTION, address.toString());
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, Contact.class);
+    }
+
+    /**
+     * Lists every contact.
+     *
+     * @return The contacts, by address.
+     */
+    public List<Contact> list()
+    {
+        List<Contact> contacts = new ArrayList<>();
+        this.client.sync().getAll(COLLECTION).values().forEach(value -> contacts.add(Codec.decode(Encoding.MSGPACK, value, Contact.class)));
+        return contacts;
+    }
+
+    /**
+     * Writes a contact.
+     *
+     * @param contact The contact.
+     */
+    public void put(Contact contact)
+    {
+        this.client.sync().put(COLLECTION, contact.address().toString(), Codec.encode(Encoding.MSGPACK, contact));
+    }
+
+    /**
+     * Blocks an account, contact or stranger, on every device. The account's server is handed only a tag of the
+     * address, signed and chained in the block list, and from then on silently drops what that account sends where it
+     * knows the sender (mail from its own accounts, direct chats); every device also drops it on arrival, and keeps the
+     * address in the sealed {@code core.blocks} collection. A stranger is not added to the address book; a contact is
+     * marked blocked and loses any trust grant. The blocked account is never told, and what it sends is answered as
+     * usual.
+     *
+     * @param address The account.
+     */
+    public void block(PeerAddress address)
+    {
+        if(address.equals(this.client.requireAddress()) || address.isHost())
+        {
+            throw new IllegalArgumentException("Only other accounts can be blocked");
+        }
+
+        synchronized(this.relationshipLock)
+        {
+            this.appendBlock(address, RelationshipEntryType.BLOCK);
+            // Written after the list holds the tag, so a device that sees the record always finds the tag
+            this.client.sync().put(BLOCKS, address.toString(), Codec.encode(Encoding.MSGPACK, new BlockedPeer(address,
+                    RelationshipLog.tag(this.blockSalt, address), System.currentTimeMillis())));
+        }
+
+        if(this.get(address) != null)
+        {
+            this.setTrust(address, ContactTrust.BLOCKED);
+        }
+        else
+        {
+            this.revoke(address);
+        }
+    }
+
+    /**
+     * Unblocks an account. Its messages arrive again, and a blocked contact is known again.
+     *
+     * @param address The account.
+     */
+    public void unblock(PeerAddress address)
+    {
+        synchronized(this.relationshipLock)
+        {
+            // Deleted before the list lifts the tag, so a record never outlives its block
+            this.client.sync().delete(BLOCKS, address.toString());
+            this.appendBlock(address, RelationshipEntryType.UNBLOCK);
+        }
+
+        Contact contact = this.get(address);
+        if(contact != null && contact.trust() == ContactTrust.BLOCKED)
+        {
+            this.setTrust(address, ContactTrust.KNOWN);
+        }
+    }
+
+    /**
+     * Returns whether an account is blocked, either in the sealed block records, as a blocked contact, or by its tag in
+     * the verified block list last loaded. Works offline; nothing is asked of the server.
+     *
+     * @param address The account.
+     * @return True if blocked.
+     */
+    public boolean isBlocked(PeerAddress address)
+    {
+        if(address == null)
+        {
+            return false;
+        }
+
+        if(this.client.sync().get(BLOCKS, address.toString()) != null)
+        {
+            return true;
+        }
+
+        Contact contact = this.get(address);
+        if(contact != null && contact.trust() == ContactTrust.BLOCKED)
+        {
+            return true;
+        }
+
+        RelationshipLog log = this.blockLog;
+        byte[] salt = this.blockSalt;
+        return log != null && salt != null && log.isBlocked(RelationshipLog.tag(salt, address));
+    }
+
+    /**
+     * Returns the accounts the user blocked, contacts or not.
+     *
+     * @return The addresses.
+     */
+    public List<PeerAddress> blocked()
+    {
+        Set<PeerAddress> blocked = new LinkedHashSet<>();
+        this.client.sync().getAll(BLOCKS).values().forEach(value -> blocked.add(Codec.decode(Encoding.MSGPACK, value, BlockedPeer.class).address()));
+        this.list().stream().filter(contact -> contact.trust() == ContactTrust.BLOCKED).forEach(contact -> blocked.add(contact.address()));
+        return List.copyOf(blocked);
+    }
+
+    /**
+     * Loads the account's block list from its server and verifies it. Every entry must follow the one before and be
+     * signed by a session of the account's log, the list must reach the head this account's devices pinned (so nothing
+     * was cut off), and every sealed block record's tag must be blocked in it (so no block was dropped). The verified
+     * head is pinned.
+     *
+     * @return The verified list.
+     * @throws VerificationException With INTEGRITY if the server dropped, changed, reordered or forged an entry.
+     */
+    public RelationshipLog verifyBlocks()
+    {
+        synchronized(this.relationshipLock)
+        {
+            RelationshipLog log = this.loadList(true);
+            for(byte[] value : this.client.sync().getAll(BLOCKS).values())
+            {
+                BlockedPeer peer = Codec.decode(Encoding.MSGPACK, value, BlockedPeer.class);
+                if(!log.isBlocked(RelationshipLog.tag(this.blockSalt, peer.address())))
+                {
+                    throw new VerificationException(VerificationException.Reason.INTEGRITY, "The server's block list lost the block of " + peer.address());
+                }
+            }
+
+            return log;
+        }
+    }
+
+    /**
+     * Returns the verified head of one of the account's lists, which revoking a session names so that nothing the
+     * revoked session signs counts afterwards.
+     *
+     * @param blockList The block list, or else the grant revocation list.
+     * @return The head, null for an empty list.
+     * @throws VerificationException With INTEGRITY if the server dropped, changed, reordered or forged an entry.
+     */
+    public RelationshipHead verifiedHead(boolean blockList)
+    {
+        synchronized(this.relationshipLock)
+        {
+            return this.loadList(blockList).getHead();
+        }
+    }
+
+    /**
+     * Loads the account's grant revocation list from its server and verifies it like {@link #verifyBlocks()}. Every
+     * grant this account revoked must still be revoked in it.
+     *
+     * @return The verified list.
+     * @throws VerificationException With INTEGRITY if the server dropped, changed, reordered or forged an entry.
+     */
+    public RelationshipLog verifyRevocations()
+    {
+        synchronized(this.relationshipLock)
+        {
+            return this.loadList(false);
+        }
+    }
+
+    /**
+     * Checks both lists the way sync does, from the newest head this account's devices pinned rather than from the
+     * start. The server must still serve the pinned entry at its place, and whatever follows must extend it, signed by
+     * the account's sessions; the newer head is pinned. A list is checked when its pin moved since the last check
+     * (another device appended), when it was never checked by this client, and otherwise at most every
+     * {@value #CHECK_INTERVAL} ms, unless forced. A failure is kept for {@link #relationshipsProblem()} and thrown.
+     * {@link #verifyBlocks()} still replays the whole block list, which also checks the sealed block records.
+     *
+     * @param force Whether to check even when nothing is due.
+     * @throws VerificationException With INTEGRITY if the server dropped, changed or forged an entry.
+     */
+    public void checkRelationships(boolean force)
+    {
+        if(this.client.getAddress() == null || this.client.getIdentityKeyPair() == null || !this.checking.compareAndSet(false, true))
+        {
+            return;
+        }
+
+        try
+        {
+            for(boolean blockList : new boolean[]{true, false})
+            {
+                this.checkList(blockList, force);
+            }
+
+            this.relationshipsProblem = null;
+        }
+        catch(VerificationException e)
+        {
+            this.relationshipsProblem = e;
+            throw e;
+        }
+        finally
+        {
+            this.checking.set(false);
+        }
+    }
+
+    /**
+     * Returns why the last automatic check of the relationship lists failed ({@link #checkRelationships(boolean)}).
+     *
+     * @return The failure, null if the last check passed.
+     */
+    public VerificationException relationshipsProblem()
+    {
+        return this.relationshipsProblem;
+    }
+
+    /**
+     * Called by sync after it caught up. It starts {@link #checkRelationships(boolean)} in the background when a check
+     * is due, so reads never wait on it. Cheap otherwise, since it compares the pins just pulled with the heads last
+     * checked, with no call to the server.
+     *
+     * @param blocksPin The block list's pin as just pulled, null if none.
+     * @param revocationsPin The revocation list's pin as just pulled, null if none.
+     */
+    public void onSynced(byte[] blocksPin, byte[] revocationsPin)
+    {
+        if(this.client.getAddress() == null || this.client.getIdentityKeyPair() == null || this.checking.get())
+        {
+            return;
+        }
+
+        boolean due = false;
+        byte[][] pins = {blocksPin, revocationsPin};
+        for(int index = 0; index < 2 && !due; index++)
+        {
+            try
+            {
+                due = this.isDue(index, pins[index] == null ? null : Codec.decode(Encoding.MSGPACK, pins[index], RelationshipHead.class));
+            }
+            catch(RuntimeException e)
+            {
+                // A pin that does not decode is checked (and fails) on demand
+            }
+        }
+
+        if(due)
+        {
+            Thread.ofVirtual().name("socialbox-relationships").start(() ->
+            {
+                try
+                {
+                    this.checkRelationships(false);
+                }
+                catch(RuntimeException e)
+                {
+                    // Kept for relationshipsProblem(); a failed call (offline, closed) is tried again on a later sync
+                }
+            });
+        }
+    }
+
+    /**
+     * Determines whether the specified relationship head is due for processing.
+     *
+     * @param index the index of the tip and last checked timestamp to evaluate
+     * @param pin the relationship head to compare against the current tip
+     * @return true if the relationship head is not null and either has a newer sequence than the current tip or the check interval has elapsed; false otherwise
+     */
+    private boolean isDue(int index, RelationshipHead pin)
+    {
+        synchronized(this.tips)
+        {
+            RelationshipLog tip = this.tips[index];
+            if(pin != null && (tip == null || pin.seq() > tip.getSeq()))
+            {
+                return true;
+            }
+
+            return pin != null && System.currentTimeMillis() - this.checked[index] >= CHECK_INTERVAL;
+        }
+    }
+
+    /**
+     * Checks and synchronizes the local relationship list state for either blocks or revocations.
+     * Uses the pinned relationship head and any cached tip to determine whether an update is due,
+     * fetches relationship pages from the current anchor, applies entries to a resumed log, verifies
+     * continuity with the existing pin, persists the new head, and updates the cached tip and checked
+     * timestamp.
+     *
+     * @param blockList true to check the block list, false to check the revocation or grant list
+     * @param force true to perform the check even if the list is not currently due for refresh
+     */
+    private void checkList(boolean blockList, boolean force)
+    {
+        int index = blockList ? 0 : 1;
+        byte[] value = this.client.sync().get(RELATIONSHIPS, blockList ? PIN_BLOCKS : PIN_REVOCATIONS);
+        RelationshipHead pin = value == null ? null : Codec.decode(Encoding.MSGPACK, value, RelationshipHead.class);
+        if(!force && !this.isDue(index, pin))
+        {
+            return;
+        }
+
+        RelationshipLog tip;
+        synchronized(this.tips)
+        {
+            tip = this.tips[index];
+        }
+
+        RelationshipHead anchor = tip != null && (pin == null || tip.getSeq() >= pin.seq()) ? tip.getHead() : pin;
+        if(anchor == null)
+        {
+            synchronized(this.tips)
+            {
+                this.checked[index] = System.currentTimeMillis();
+            }
+
+            return;
+        }
+
+        AccountState state = this.client.resolveOwnState();
+        RelationshipLog log = null;
+        long after = anchor.seq() - 1;
+        while(true)
+        {
+            RelationshipPage page = blockList ? this.listBlocks(after, null) : this.listGrants(after, null);
+            List<RelationshipEntry> entries = page.entries();
+            if(log == null)
+            {
+                log = RelationshipLog.resume(this.client.requireAddress(), blockList, state, anchor, entries.isEmpty() ? null : entries.getFirst());
+                entries = entries.subList(1, entries.size());
+            }
+
+            log.apply(state, entries);
+            after = log.getSeq();
+            if(!page.more() || page.entries().isEmpty())
+            {
+                break;
+            }
+        }
+
+        log.requireExtends(pin != null && pin.seq() >= anchor.seq() ? pin : null);
+        this.pinHead(blockList, log.getHead());
+        synchronized(this.tips)
+        {
+            this.tips[index] = log;
+            this.checked[index] = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * Returns the account's own block list after a position, as its server holds it (unverified).
+     *
+     * @param after The position of the last entry held, -1 for the whole list.
+     * @param limit The page size, null for the server's.
+     * @return The page.
+     */
+    public RelationshipPage listBlocks(long after, Integer limit)
+    {
+        return this.call(StandardMethod.BLOCKS_LIST, parameters("after", after, "limit", limit), RelationshipPage.class);
+    }
+
+    /**
+     * Appends a signed entry to the account's block list.
+     *
+     * @param entry The entry.
+     * @return The new head.
+     */
+    public RelationshipHead putBlock(RelationshipEntry entry)
+    {
+        return this.call(StandardMethod.BLOCKS_PUT, parameters("entry", entry), RelationshipHead.class);
+    }
+
+    /**
+     * Returns the account's own grant revocation list after a position, as its server holds it (unverified).
+     *
+     * @param after The position of the last entry held, -1 for the whole list.
+     * @param limit The page size, null for the server's.
+     * @return The page.
+     */
+    public RelationshipPage listGrants(long after, Integer limit)
+    {
+        return this.call(StandardMethod.GRANTS_LIST, parameters("after", after, "limit", limit), RelationshipPage.class);
+    }
+
+    /**
+     * Appends a signed revocation to the account's grant revocation list.
+     *
+     * @param entry The revocation.
+     * @return The new head.
+     */
+    public RelationshipHead revokeGrant(RelationshipEntry entry)
+    {
+        return this.call(StandardMethod.GRANTS_REVOKE, parameters("entry", entry), RelationshipHead.class);
+    }
+
+    /**
+     * Asks a grantor's server whether a grant still holds, without checking anything locally.
+     *
+     * @param grant The grant.
+     * @return The server's answer.
+     */
+    public GrantCheck checkGrant(TrustGrant grant)
+    {
+        return this.client.forDomain(grant.grantor().domain()).call(StandardMethod.RELATIONSHIPS_CHECK, parameters("grant", grant), GrantCheck.class);
+    }
+
+    /**
+     * Appends a relationship log entry that updates the blocked state for the specified peer address.
+     * If the current log already reflects the requested blocked state, no entry is appended.
+     * The operation retries until the entry is successfully appended or the requested state is already present.
+     *
+     * @param address the peer address whose blocked state is to be updated
+     * @param type the relationship entry type to append, indicating whether the address should be blocked or unblocked
+     */
+    private void appendBlock(PeerAddress address, RelationshipEntryType type)
+    {
+        for(int attempt = 1; ; attempt++)
+        {
+            RelationshipLog log = this.loadList(true);
+            byte[] tag = RelationshipLog.tag(this.blockSalt, address);
+            if(log.isBlocked(tag) == (type == RelationshipEntryType.BLOCK))
+            {
+                return;
+            }
+
+            if(this.append(log, true, RelationshipEntry.create(this.client.requireAddress(), log.getHead(), type, tag, null, this.signingKeyPair()),
+                    attempt))
+            {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Appends the specified relationship entry to the relationship log by applying either a block operation
+     * or a grant revocation, then updates the pinned log head when the operation succeeds.
+     *
+     * If a conflict occurs, the append is reported as unsuccessful so the caller may retry, unless the
+     * maximum retry attempt has been reached or the exception is not a conflict.
+     *
+     * @param log the relationship log to update after the entry operation succeeds
+     * @param blockList true to add the entry to the block list, false to revoke the grant for the entry
+     * @param entry the relationship entry to append
+     * @param attempt the current append attempt count used to limit conflict retries
+     * @return true if the entry was appended and the log head was pinned, false if a retryable conflict occurred
+     * @throws SocialboxException if the operation fails with a non-conflict error, or if the retry limit is reached
+     */
+    private boolean append(RelationshipLog log, boolean blockList, RelationshipEntry entry, int attempt)
+    {
+        try
+        {
+            if(blockList)
+            {
+                this.putBlock(entry);
+            }
+            else
+            {
+                this.revokeGrant(entry);
+            }
+        }
+        catch(SocialboxException e)
+        {
+            if(!e.is(StandardError.CONFLICT) || attempt >= 5)
+            {
+                throw e;
+            }
+
+            return false;
+        }
+
+        log.apply(this.client.resolveOwnState(), entry);
+        this.pinHead(blockList, log.getHead());
+        return true;
+    }
+
+    /**
+     * Loads and verifies the local relationship log for either blocks or revocations.
+     * If no cached log exists, a new log is initialized for the current client address.
+     * The method then fetches relationship pages from the server, applies them to the
+     * log, verifies integrity constraints, checks that the resulting log extends the
+     * pinned local head, updates the cached log and tip state, and pins the new head.
+     *
+     * @param blockList true to load the block relationship log; false to load the revocation relationship log
+     * @return the loaded, verified, and cached relationship log
+     * @throws VerificationException if the server provides inconsistent relationship data or changes the block salt
+     */
+    private RelationshipLog loadList(boolean blockList)
+    {
+        RelationshipLog log = blockList ? this.blockLog : this.revocationLog;
+        if(log == null)
+        {
+            PeerAddress self = this.client.requireAddress();
+            log = blockList ? RelationshipLog.blocks(self) : RelationshipLog.revocations(self);
+        }
+
+        AccountState state = this.client.resolveOwnState();
+        while(true)
+        {
+            RelationshipPage page = blockList ? this.listBlocks(log.getSeq(), null) : this.listGrants(log.getSeq(), null);
+            if(blockList)
+            {
+                if(page.salt() == null || page.salt().length != Cryptography.KEY_LENGTH ||
+                        (this.blockSalt != null && !Arrays.equals(this.blockSalt, page.salt())))
+                {
+                    throw new VerificationException(VerificationException.Reason.INTEGRITY, "The server changed the account's block salt");
+                }
+
+                this.blockSalt = page.salt();
+            }
+
+            log.apply(state, page.entries());
+            if(!page.more() || page.entries().isEmpty())
+            {
+                break;
+            }
+        }
+
+        byte[] pinned = this.client.sync().get(RELATIONSHIPS, blockList ? PIN_BLOCKS : PIN_REVOCATIONS);
+        log.requireExtends(pinned == null ? null : Codec.decode(Encoding.MSGPACK, pinned, RelationshipHead.class));
+        if(blockList)
+        {
+            this.blockLog = log;
+        }
+        else
+        {
+            this.revocationLog = log;
+        }
+
+        this.pinHead(blockList, log.getHead());
+        synchronized(this.tips)
+        {
+            // A full replay is a check too
+            this.tips[blockList ? 0 : 1] = log;
+            this.checked[blockList ? 0 : 1] = System.currentTimeMillis();
+        }
+
+        return log;
+    }
+
+    /**
+     * Pins the specified relationship head if it is newer than the currently pinned head.
+     *
+     * If the supplied head is null, this method performs no action. The existing pinned*/
+    private void pinHead(boolean blockList, RelationshipHead head)
+    {
+        if(head == null)
+        {
+            return;
+        }
+
+        this.client.sync().update(RELATIONSHIPS, blockList ? PIN_BLOCKS : PIN_REVOCATIONS, current ->
+        {
+            RelationshipHead pinned = current == null ? null : Codec.decode(Encoding.MSGPACK, current, RelationshipHead.class);
+            return pinned != null && pinned.seq() >= head.seq() ? current : Codec.encode(Encoding.MSGPACK, head);
+        });
+    }
+
+    private SigningKeyPair signingKeyPair()
+    {
+        SigningKeyPair keyPair = this.client.getIdentityKeyPair();
+        if(keyPair == null)
+        {
+            throw new SocialboxException(StandardError.UNAUTHORIZED, "Only a session of the account can sign its relationships");
+        }
+
+        return keyPair;
+    }
+
+    /**
+     * Changes a contact's trust. {@link ContactTrust#TRUSTED} records that the user verified the key now and hands
+     * the peer a {@link TrustGrant} (scope {@code contact}); leaving it revokes the grant. Blocking goes through
+     * {@link #block(PeerAddress)}.
+     *
+     * @param address The peer.
+     * @param trust The trust.
+     * @return The updated contact.
+     * @throws IllegalArgumentException If the peer is not a contact.
+     */
+    public Contact setTrust(PeerAddress address, ContactTrust trust)
+    {
+        Contact contact = this.get(address);
+        if(contact == null)
+        {
+            throw new IllegalArgumentException(address + " is not a contact (block strangers with block())");
+        }
+
+        long now = System.currentTimeMillis();
+        Contact updated = new Contact(contact.address(), contact.accountKey(), contact.logSeq(), contact.logHash(), trust, contact.displayName(),
+                contact.notes(), contact.added(), now, trust == ContactTrust.TRUSTED ? now : contact.verified());
+        this.put(updated);
+        if(trust == ContactTrust.TRUSTED)
+        {
+            if(this.issued(address) == null)
+            {
+                this.grant(address, List.of(TrustScope.CONTACT), 0);
+            }
+        }
+        else
+        {
+            this.revoke(address);
+        }
+
+        return updated;
+    }
+
+    /**
+     * Hands a peer a trust grant. It is signed by this session, kept in the sealed {@code core.issued} collection so
+     * any device can revoke it, and sent to the peer sealed in a {@code core.grant} message. No server records it. A
+     * grant the peer held before is revoked first.
+     *
+     * @param peer The peer.
+     * @param scopes What the grant lets the peer do.
+     * @param expires When it lapses (ms), 0 for never.
+     * @return The grant.
+     */
+    public TrustGrant grant(PeerAddress peer, List<TrustScope> scopes, long expires)
+    {
+        PeerAddress self = this.client.requireAddress();
+        if(peer.equals(self) || peer.isHost())
+        {
+            throw new IllegalArgumentException("Trust is granted to another account");
+        }
+
+        this.revoke(peer);
+        TrustGrant grant = TrustGrant.create(self, peer, scopes, expires, this.signingKeyPair());
+        this.client.sync().put(ISSUED, peer.toString(), Codec.encode(Encoding.MSGPACK, grant));
+        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, null, Codec.toMap(grant), null,
+                null, null, null, null));
+        return grant;
+    }
+
+    /**
+     * Revokes the grant this account handed a peer, if any. Its id joins the account's revocation list, signed and
+     * chained, and the peer's checks answer {@code revoked} from then on.
+     *
+     * @param peer The peer.
+     * @return True if a grant was revoked.
+     */
+    public boolean revoke(PeerAddress peer)
+    {
+        TrustGrant issued = this.issued(peer);
+        if(issued == null)
+        {
+            return false;
+        }
+
+        synchronized(this.relationshipLock)
+        {
+            for(int attempt = 1; ; attempt++)
+            {
+                RelationshipLog log = this.loadList(false);
+                if(log.isRevoked(issued.grantUuid()) || this.append(log, false, RelationshipEntry.create(this.client.requireAddress(), log.getHead(),
+                        RelationshipEntryType.REVOKE, null, issued.grantUuid(), this.signingKeyPair()), attempt))
+                {
+                    break;
+                }
+            }
+        }
+
+        this.client.sync().delete(ISSUED, peer.toString());
+        return true;
+    }
+
+    /**
+     * Returns the grant this account handed a peer.
+     *
+     * @param peer The peer.
+     * @return The grant, null if none.
+     */
+    public TrustGrant issued(PeerAddress peer)
+    {
+        byte[] value = this.client.sync().get(ISSUED, peer.toString());
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+    }
+
+    /**
+     * Returns the grant a peer handed this account.
+     *
+     * @param peer The grantor.
+     * @return The grant, null if none.
+     */
+    public TrustGrant held(PeerAddress peer)
+    {
+        byte[] value = this.client.sync().get(GRANTS, peer.toString());
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+    }
+
+    /**
+     * Takes the trust grants peers sent this account. Each {@code core.grant} message whose signed stamp verifies is
+     * opened, its grant checked against the grantor's account log (signed by one of its active sessions, made out by
+     * the sender to this account), kept in the sealed {@code core.grants} collection, and the message deleted. Anything
+     * else is left alone.
+     *
+     * @param entries The mailbox entries to look at.
+     * @return The grants taken.
+     */
+    public List<TrustGrant> receiveGrants(List<MailboxEntry> entries)
+    {
+        PeerAddress self = this.client.requireAddress();
+        List<TrustGrant> taken = new ArrayList<>();
+        List<MailboxEntry> done = new ArrayList<>();
+        for(MailboxEntry entry : entries)
+        {
+            if(entry.summary() == null || entry.summary().type() != InboxMessageType.CONTACT_GRANT || entry.stamp() == null ||
+                    !entry.verification().isVerified() || entry.stamp().sender().equals(self))
+            {
+                continue;
+            }
+
+            try
+            {
+                OpenedMessage message = this.client.inbox().open(entry);
+                TrustGrant grant = Codec.convert(message.message().content(), TrustGrant.class);
+                PeerAddress grantor = message.message().from();
+                boolean valid = grant != null && grantor.equals(grant.grantor()) && self.equals(grant.grantee()) &&
+                        grant.check(this.resolve(grantor, true), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) == GrantStatus.VALID;
+                done.add(entry);
+                if(!valid)
+                {
+                    continue;
+                }
+
+                TrustGrant current = this.held(grantor);
+                if(current == null || current.issued() <= grant.issued())
+                {
+                    this.client.sync().put(GRANTS, grantor.toString(), Codec.encode(Encoding.MSGPACK, grant));
+                    taken.add(grant);
+                }
+            }
+            catch(SocialboxException | VerificationException | CryptographyException | IllegalArgumentException e)
+            {
+                // Not a grant this account can take; it stays in the mailbox like any other message
+            }
+        }
+
+        if(!done.isEmpty())
+        {
+            this.client.inbox().deleteForGood(done);
+        }
+
+        return taken;
+    }
+
+    /**
+     * Checks whether a peer trusts this account, from the grant the peer handed it. The grant is checked against the
+     * peer's account log here, and the peer's server is asked only whether it was revoked. A revocation the server
+     * claims must carry the peer's signature, so a server cannot invent one. A grant that no longer holds is dropped.
+     *
+     * @param peer The peer.
+     * @return The outcome, null if the peer never handed this account a grant (untrusted).
+     * @throws VerificationException With BAD_SIGNATURE if the server claims a revocation the peer did not sign.
+     */
+    public GrantCheck check(PeerAddress peer)
+    {
+        TrustGrant grant = this.held(peer);
+        if(grant == null)
+        {
+            return null;
+        }
+
+        AccountState state = this.resolve(peer, true);
+        GrantStatus local = grant.check(state, System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue());
+        GrantCheck result = local != GrantStatus.VALID ? new GrantCheck(local, null) : this.checkGrant(grant);
+        if(result.status() == GrantStatus.REVOKED)
+        {
+            RelationshipEntry revocation = result.revocation();
+            AccountSession signer = revocation == null ? null : state.getSession(revocation.signer());
+            if(revocation == null || revocation.type() != RelationshipEntryType.REVOKE || !grant.grantUuid().equals(revocation.grantUuid()) ||
+                    !peer.equals(revocation.address()) || signer == null || !RelationshipLog.isWithinRevocation(signer, revocation) ||
+                    !revocation.verifySignature())
+            {
+                throw new VerificationException(VerificationException.Reason.BAD_SIGNATURE, peer.domain() + " claims a revocation " + peer +
+                        " did not sign");
+            }
+        }
+
+        // Only REVOKED answers are signed; any other refusal by the peer's server is its word against the local check
+        if(local != GrantStatus.VALID || result.status() == GrantStatus.REVOKED)
+        {
+            this.client.sync().delete(GRANTS, peer.toString());
+        }
+
+        return result;
+    }
+
+    /**
+     * Returns whether a peer trusts this account now, per {@link #check(PeerAddress)}.
+     *
+     * @param peer The peer.
+     * @return True if it handed this account a grant that still holds.
+     */
+    public boolean isTrustedBy(PeerAddress peer)
+    {
+        GrantCheck check = this.check(peer);
+        return check != null && check.status() == GrantStatus.VALID;
+    }
+
+    /**
+     * Returns how this account relates to a peer, from what its devices hold; nothing is asked of a server.
+     *
+     * @param peer The peer.
+     * @return The relationship.
+     */
+    public Relationship relationship(PeerAddress peer)
+    {
+        Contact contact = this.get(peer);
+        Relationship.Tier tier = this.isBlocked(peer) ? Relationship.Tier.BLOCKED : contact == null ? Relationship.Tier.UNKNOWN :
+                contact.trust() == ContactTrust.TRUSTED ? Relationship.Tier.TRUSTED : Relationship.Tier.KNOWN;
+        return new Relationship(peer, tier, contact, this.issued(peer), this.held(peer));
+    }
+
+    /**
+     * Returns the contacts that are known but not trusted or blocked.
+     *
+     * @return The contacts.
+     */
+    public List<Contact> known()
+    {
+        return this.list().stream().filter(contact -> contact.trust() == ContactTrust.KNOWN && !this.isBlocked(contact.address())).toList();
+    }
+
+    /**
+     * Returns the trusted contacts.
+     *
+     * @return The contacts.
+     */
+    public List<Contact> trusted()
+    {
+        return this.list().stream().filter(contact -> contact.trust() == ContactTrust.TRUSTED && !this.isBlocked(contact.address())).toList();
+    }
+
+    /**
+     * Returns the peers seen recently that are not contacts, from the device's own bounded cache, which is never
+     * synced.
+     *
+     * @return The cached peers, most recently seen first.
+     */
+    public List<PeerCache.Entry> recentlySeen()
+    {
+        Set<String> contacts = this.client.sync().getAll(COLLECTION).keySet();
+        return this.peers.entries().stream().filter(entry -> !contacts.contains(entry.state().getAddress().toString())).toList();
+    }
+
+    /**
+     * Deletes a contact, and with it the pin.
+     *
+     * @param address The peer.
+     * @return True if it existed.
+     */
+    public boolean delete(PeerAddress address)
+    {
+        this.peers.forget(address);
+        return this.client.sync().delete(COLLECTION, address.toString());
+    }
+
+    /**
+     * Returns whether a signing key was a session of an account when it signed, meaning it was added by the account's
+     * log and not revoked before then. Replays of boards and chats check every object's author with this, so the
+     * account's state is kept for a few seconds; a key the kept state does not list (a new device) is looked up again
+     * before it is refused, when asked.
+     *
+     * @param author The account.
+     * @param signer The signing key.
+     * @param time When it signed (ms).
+     * @param recheck Whether to resolve the account again for a key its kept state does not list.
+     * @return True if the key was the account's session then.
+     * @throws TransportException If the account could not be resolved, which is not a verdict, so callers stop instead
+     *                            of leaving the object out.
+     */
+    public boolean signedBySession(PeerAddress author, TypedKey signer, long time, boolean recheck)
+    {
+        try
+        {
+            long now = System.currentTimeMillis();
+            CachedSigners cached = this.signers.get(author);
+            AccountState state;
+            if(cached != null && now - cached.resolved() < SIGNERS_TTL)
+            {
+                state = cached.state();
+            }
+            else
+            {
+                state = this.resolveForSigners(author, false);
+                this.signers.put(author, new CachedSigners(state, now));
+            }
+
+            AccountSession session = state.getSession(signer);
+            if(session == null && recheck)
+            {
+                state = this.resolveForSigners(author, true);
+                this.signers.put(author, new CachedSigners(state, System.currentTimeMillis()));
+                session = state.getSession(signer);
+            }
+
+            return session != null && (session.revoked() <= 0 || session.revoked() > time);
+        }
+        catch(TransportException e)
+        {
+            throw e;
+        }
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Resolves the account state to be used for signer information for the specified peer address.
+     * If the peer address matches the local client address, the client's own state is resolved;
+     * otherwise, the state is resolved for the given peer address.
+     *
+     * @param author the peer address whose signer account state should be resolved
+     * @param fresh whether a fresh state resolution should be requested for non-local peer addresses
+     * @return the resolved account state for the specified signer
+     */
+    private AccountState resolveForSigners(PeerAddress author, boolean fresh)
+    {
+        return author.equals(this.client.getAddress()) ? this.client.resolveOwnState() : this.resolve(author, fresh);
+    }
+
+    /**
+     * Caches the resolved signer account state together with the time or version at
+     * which the resolution was performed.
+     */
+    private record CachedSigners(AccountState state, long resolved)
+    {
+    }
+
+    /**
+     * Fetches and verifies a peer's account log without adding the peer to the address book. A contact's log must
+     * extend its pin (the pin moves forward); a peer that is not a contact is only remembered in the temporary
+     * {@link PeerCache}. A state verified in the last minute is reused.
+     *
+     * @param address The peer.
+     * @return The peer's verified account state.
+     * @throws SocialboxException With KEY_CHANGED if a contact's log does not extend its pin.
+     */
+    public AccountState resolve(PeerAddress address)
+    {
+        return this.resolve(address, false);
+    }
+
+    /**
+     * Resolves a peer's account state, optionally skipping the minute of reuse (to see a session added since).
+     *
+     * @param address The peer.
+     * @param fresh Whether to resolve again even if a recent state is held.
+     * @return The peer's verified account state.
+     * @throws SocialboxException With KEY_CHANGED if a contact's log does not extend its pin.
+     */
+    public AccountState resolve(PeerAddress address, boolean fresh)
+    {
+        PeerCache.Entry cached = fresh ? null : this.peers.fresh(address);
+        if(cached != null)
+        {
+            return cached.state();
+        }
+
+        AccountState state = this.client.resolveAccountState(address);
+        if(this.get(address) != null)
+        {
+            this.pin(state);
+        }
+
+        this.peers.observe(state);
+        return state;
+    }
+
+    /**
+     * Returns whether a peer that is only cached (not a contact) showed an account log that does not extend the one
+     * seen before. Such a log is shown as a key change rather than refused, since it was never pinned (section 14.2).
+     *
+     * @param address The peer.
+     * @return True if its key changed while cached.
+     */
+    public boolean isKeyChanged(PeerAddress address)
+    {
+        PeerCache.Entry entry = this.peers.get(address);
+        return entry != null && entry.keyChanged() && this.get(address) == null;
+    }
+
+    /**
+     * Resolves a peer the user interacts with directly (sending or opening mail, a direct chat, a private space
+     * invitation, an accepted card) and adds it to the address book, pinning its account key.
+     *
+     * @param address The peer.
+     * @return The peer's verified account state.
+     * @throws SocialboxException With KEY_CHANGED if an existing contact's log does not extend its pin.
+     */
+    public AccountState remember(PeerAddress address)
+    {
+        PeerCache.Entry cached = this.peers.fresh(address);
+        AccountState state = cached != null ? cached.state() : this.client.resolveAccountState(address);
+        this.pin(state);
+        this.peers.observe(state);
+        return state;
+    }
+
+    /**
+     * Records a peer's state verified elsewhere (for example while exporting its content) without adding it to the
+     * address book. A contact's pin is checked and moved, and anyone else is only cached.
+     *
+     * @param state The verified state.
+     * @throws SocialboxException With KEY_CHANGED if a contact's log does not extend its pin.
+     */
+    public void observe(AccountState state)
+    {
+        if(this.get(state.getAddress()) != null)
+        {
+            this.pin(state);
+        }
+
+        this.peers.observe(state);
+    }
+
+    /**
+     * Returns the temporary cache of peers that are not contacts.
+     *
+     * @return The cache.
+     */
+    public PeerCache getPeerCache()
+    {
+        return this.peers;
+    }
+
+    /**
+     * Checks a peer's verified account state against its pin and moves the pin forward to the newest head.
+     *
+     * @param state The state.
+     * @return The contact.
+     * @throws SocialboxException If the state does not extend the pinned head.
+     */
+    public Contact pin(AccountState state)
+    {
+        PeerAddress address = state.getAddress();
+        if(state.isEmpty())
+        {
+            // Nothing to pin, and a contact without an account key could never be checked again
+            throw new VerificationException(VerificationException.Reason.LOG_INVALID, address + " has no account log");
+        }
+
+        Contact contact = this.get(address);
+        long now = System.currentTimeMillis();
+        if(contact == null)
+        {
+            Contact pinned = new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0);
+            this.put(pinned);
+            return pinned;
+        }
+
+        if(!state.extendsHead(contact.logSeq(), contact.logHash()))
+        {
+            throw VerificationException.keyChanged(address, state.getAccountKey());
+        }
+
+        if(state.getSeq() == contact.logSeq())
+        {
+            return contact;
+        }
+
+        Contact moved = new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(), contact.displayName(),
+                contact.notes(), contact.added(), now, contact.verified());
+        this.put(moved);
+        return moved;
+    }
+
+    /**
+     * Makes a contact card of an account to share (section 2.6), holding its address, account key and log head as this
+     * account verified them.
+     *
+     * @param address The account.
+     * @return The card.
+     */
+    public ContactCard card(PeerAddress address)
+    {
+        AccountState state = this.resolve(address);
+        Contact contact = this.get(address);
+        return new ContactCard(address, state.getAccountKey(), state.getSeq(), state.getHash(), contact == null ? null : contact.displayName());
+    }
+
+    /**
+     * Exports a contact card as a {@code socialbox/contact} file (PROTOCOL.md section 16), for sharing outside
+     * Socialbox. Importing it is the same as accepting a shared card, because the importer resolves the account itself.
+     *
+     * @param address The account.
+     * @param password A password to encrypt it, may be null.
+     * @return The file's bytes.
+     */
+    public byte[] exportCard(PeerAddress address, String password)
+    {
+        return SocialboxFileFormat.of(SocialboxFileFormat.CONTACT, null, this.card(address), null).toBytes(password);
+    }
+
+    /**
+     * Imports a {@code socialbox/contact} file. The card is checked like a shared one, never trusted as it is.
+     *
+     * @param bytes The file's bytes.
+     * @param password Its password, may be null.
+     * @return The contact.
+     */
+    public Contact importCard(byte[] bytes, String password)
+    {
+        return this.acceptCard(SocialboxFileFormat.fromBytes(bytes, password).require(SocialboxFileFormat.CONTACT).object(ContactCard.class));
+    }
+
+    /**
+     * Checks a contact card someone shared and adds the account as a contact. The card is only a suggestion. The
+     * account is resolved at its own domain, and the card is refused unless that account's log has the card's account
+     * key and extends its head. An account already pinned keeps its pin (a different key stops with
+     * {@link SocialboxException}, as anywhere else); the card's name is a label only, kept for new contacts.
+     *
+     * @param card The card.
+     * @return The contact.
+     * @throws SocialboxException With BAD_REQUEST if the card is malformed or does not match the account.
+     */
+    public Contact acceptCard(ContactCard card)
+    {
+        if(card == null || !card.isWellFormed())
+        {
+            throw new IllegalArgumentException("The contact card is malformed");
+        }
+
+        AccountState state = this.client.resolveAccountState(card.address());
+        if(!state.getAccountKey().equals(card.accountKey()) || !state.extendsHead(card.logSeq(), card.logHash()))
+        {
+            throw new VerificationException(VerificationException.Reason.NOT_GENUINE, "The contact card does not match " + card.address() + "'s own account log");
+        }
+
+        boolean known = this.get(card.address()) != null;
+        Contact contact = this.pin(state);
+        this.peers.observe(state);
+        if(known || card.displayName() == null)
+        {
+            return contact;
+        }
+
+        Contact named = new Contact(contact.address(), contact.accountKey(), contact.logSeq(), contact.logHash(), contact.trust(), card.displayName(),
+                contact.notes(), contact.added(), System.currentTimeMillis(), contact.verified());
+        this.put(named);
+        return named;
+    }
+}
