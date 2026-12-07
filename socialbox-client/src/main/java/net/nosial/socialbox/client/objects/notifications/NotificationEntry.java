@@ -1,0 +1,71 @@
+package net.nosial.socialbox.client.objects.notifications;
+
+import net.nosial.socialbox.objects.Alias;
+import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.inbox.NotificationContent;
+
+import java.util.UUID;
+import java.util.List;
+
+/**
+ * One notification, which is an {@code inbox.notification} message of the mailbox, opened and checked like any message.
+ *
+ * @param entry The mailbox entry.
+ * @param content The notification, null if its body did not open or does not match what the sender signed.
+ * @param read Whether one of the account's sessions marked it read.
+ * @param participants The people the notification names (its participant aliases), as the sender gave them.
+ */
+public record NotificationEntry(MailboxEntry entry, NotificationContent content, boolean read, List<Alias> participants)
+{
+    /**
+     * Returns the message's id as text.
+     *
+     * @return The id.
+     */
+    public String id()
+    {
+        return String.valueOf(this.entry.summary().messageUuid());
+    }
+
+    /**
+     * Returns the thread the notification stacks under.
+     *
+     * @return The 16 byte thread id.
+     */
+    public UUID threadUuid()
+    {
+        return this.entry.summary().threadUuid();
+    }
+
+    /**
+     * Returns the sender, which is {@code host@domain} for a server, or a bot account.
+     *
+     * @return The sender.
+     */
+    public PeerAddress sender()
+    {
+        return this.entry.stamp().sender();
+    }
+
+    /**
+     * Returns when it was sent (ms).
+     *
+     * @return The time.
+     */
+    public long time()
+    {
+        return this.entry.summary().time();
+    }
+
+    /**
+     * Returns whether it is genuine, which means it verified like any message and its content opened and is well
+     * formed.
+     *
+     * @return True if verified.
+     */
+    public boolean isVerified()
+    {
+        return this.content != null && this.entry.verification().isVerified();
+    }
+}
