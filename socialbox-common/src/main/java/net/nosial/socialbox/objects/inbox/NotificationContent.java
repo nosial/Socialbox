@@ -1,0 +1,128 @@
+package net.nosial.socialbox.objects.inbox;
+
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The content of an {@code inbox.notification} message. A notification is a message like any other (sealed, stamped,
+ * filed and synced like mail) that a host or a bot sends about something the recipient takes part in, and that clients
+ * render as a notification. Its parts work as follows.
+ * <ul>
+ *     <li>Notifications about one topic of one sender share the message's {@code thread_uuid}
+ *     ({@link #threadUuid(PeerAddress, String)}), so clients stack them, and the recipient unsubscribes from the thread.
+ *     Servers never see it.</li>
+ *     <li>{@code count} sums up what the sender gathered since its last notification of the thread (three new
+ *     comments, for example); the people it names travel as the message's participant aliases.</li>
+ *     <li>{@code actions} are buttons that open the link, run a client command, or answer the sender (see
+ *     {@link NotificationAction}).</li>
+ * </ul>
+ *
+ * @param category What happened, namespaced by the function set (e.g. {@code boards.reply}).
+ * @param title A short title.
+ * @param text An excerpt, may be null.
+ * @param count How many events it sums up, at least 1.
+ * @param link What it is about, may be null.
+ * @param unsubscribable Whether the sender stops sending the thread when asked.
+ * @param actions The buttons, at most {@link #MAX_ACTIONS}.
+ */
+public record NotificationContent(String category, String title, String text, int count, NotificationLink link, boolean unsubscribable, List<NotificationAction> actions)
+{
+    public static final int MAX_CATEGORY = 64;
+    public static final int MAX_TITLE = 500;
+    public static final int MAX_TEXT = 10_000;
+    public static final int MAX_ACTIONS = 4;
+    public static final int MAX_TOPIC = 256;
+    public static final int EXCERPT_LENGTH = 280;
+
+    /**
+     * Normalizes the lists.
+     */
+    public NotificationContent
+    {
+        actions = actions == null ? List.of() : List.copyOf(actions);
+    }
+
+    /**
+     * Returns the thread id that notifications about one topic of one sender stack under, which is
+     * {@code H(str("SB notification-thread") || str(sender) || str(topic))} as a name-based UUID (its first 16 bytes,
+     * version 8).
+     *
+     * @param sender The sender ({@code host@domain} for a host).
+     * @param topic The sender's own name of the topic, such as {@code board:!tech@example.com#<post>}.
+     * @return The thread's UUID (version 8, named by the hash).
+     */
+    public static UUID threadUuid(PeerAddress sender, String topic)
+    {
+        return Uuids.fromHash(Cryptography.hash(LpWriter.label(DomainLabel.NOTIFICATION_THREAD).str(sender.toString()).str(topic).toByteArray()));
+    }
+
+    /**
+     * Returns whether the content is well formed, with bounded sizes, a well formed link and actions with distinct
+     * identifiers.
+     *
+     * @return True if well formed.
+     */
+    public boolean isWellFormed()
+    {
+        if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || this.title == null ||
+                this.title.length() > MAX_TITLE || (this.text != null && this.text.length() > MAX_TEXT) || this.count < 1 ||
+                this.actions.size() > MAX_ACTIONS || (this.link != null && !this.link.isWellFormed()))
+        {
+            return false;
+        }
+
+        Set<String> ids = new HashSet<>();
+        for(NotificationAction action : this.actions)
+        {
+            if(action == null || !action.isWellFormed() || !ids.add(action.id()))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns an action by its identifier.
+     *
+     * @param id The identifier.
+     * @return The action, or null.
+     */
+    public NotificationAction getAction(String id)
+    {
+        return this.actions.stream().filter(action -> action.id().equals(id)).findFirst().orElse(null);
+    }
+
+    /**
+     * Returns the excerpt a notification quotes from a text, with its whitespace collapsed, cut to
+     * {@value #EXCERPT_LENGTH} characters with an ellipsis.
+     *
+     * @param text The text, may be null.
+     * @return The excerpt, or null.
+     */
+    public static String excerpt(String text)
+    {
+        return text == null ? null : shorten(text.strip().replaceAll("\\s+", " "), EXCERPT_LENGTH);
+    }
+
+    /**
+     * Shortens a text to at most a number of characters, ending it with an ellipsis when it was cut.
+     *
+     * @param text The text.
+     * @param max The most characters, at least 1.
+     * @return The text, shortened.
+     */
+    public static String shorten(String text, int max)
+    {
+        return text.length() <= max ? text : text.substring(0, max - 1) + "\u2026";
+    }
+}
