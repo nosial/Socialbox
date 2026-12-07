@@ -36,7 +36,6 @@ import java.util.function.Consumer;
 
 public final class NotificationsMethods extends AbstractMethods
 {
-
     private final Map<UUID, NotificationContent> contents;
     private final Map<UUID, List<Alias>> participants = new ConcurrentHashMap<>();
     private final Map<String, Consumer<NotificationEntry>> commands;
