@@ -244,8 +244,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      * @param hostKeys The home domain's host keys, may be null.
      * @param logHead The account log head when exported, may be null.
      */
-    public record Data(PeerAddress address, String accountKey, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys,
-                       AccountLogHead logHead)
+    public record Data(PeerAddress address, String accountKey, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys, AccountLogHead logHead)
     {
     }
 }
