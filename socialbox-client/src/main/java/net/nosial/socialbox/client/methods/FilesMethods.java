@@ -1,0 +1,1027 @@
+package net.nosial.socialbox.client.methods;
+
+import net.nosial.socialbox.client.classes.Retries;
+import net.nosial.socialbox.exceptions.CryptographyException;
+
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.classes.Uuids;
+import com.fasterxml.jackson.core.type.TypeReference;
+import net.nosial.socialbox.classes.cryptography.FileCryptography;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.client.transports.DataTransferClient;
+import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.TransportException;
+import net.nosial.socialbox.files.FileFormat;
+import net.nosial.socialbox.objects.Page;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.files.FileDownload;
+import net.nosial.socialbox.objects.files.FileEntry;
+import net.nosial.socialbox.objects.Folder;
+import net.nosial.socialbox.classes.FolderTree;
+import net.nosial.socialbox.objects.files.FileGrant;
+import net.nosial.socialbox.objects.files.FileInfo;
+import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.files.FileUpload;
+import net.nosial.socialbox.objects.transfer.Transfer;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+public final class FilesMethods extends AbstractMethods
+{
+    private static final long MAX_IN_MEMORY = 64L * 1024 * 1024;
+    public static final String ENTRIES = FunctionSet.FILES.collection("entries");
+    public static final String FOLDERS = FunctionSet.FILES.collection("folders");
+    private static final int PARALLEL_CHUNKS = 4;
+    private static final int MAX_ATTEMPTS = 5;
+    private volatile DataTransferClient data;
+
+    /**
+     * Creates the method group.
+     *
+     * @param client The client.
+     */
+    public FilesMethods(SocialboxClient client)
+    {
+        super(client);
+    }
+
+    // Raw methods
+
+    /**
+     * Starts an upload.
+     *
+     * @param chunkSize The chunk size, the server's {@code files_chunk_size}.
+     * @param chunkCount The chunk count.
+     * @param finalSize The sealed size of the last chunk.
+     * @param container The container, null for the account's own files.
+     * @return The upload.
+     */
+    public FileUpload create(int chunkSize, long chunkCount, int finalSize, String container)
+    {
+        return this.create(chunkSize, chunkCount, finalSize, container, null);
+    }
+
+    /**
+     * Starts an upload into a container that admits callers by proof (a private board's media).
+     *
+     * @param chunkSize The chunk size, the server's {@code files_chunk_size}.
+     * @param chunkCount The chunk count.
+     * @param finalSize The sealed size of the last chunk.
+     * @param container The container.
+     * @param containerProof The container's proof, null if none.
+     * @return The upload.
+     */
+    public FileUpload create(int chunkSize, long chunkCount, int finalSize, String container, byte[] containerProof)
+    {
+        return this.call(StandardMethod.FILES_CREATE, parameters("chunk_size", chunkSize, "chunk_count", chunkCount, "final_size", finalSize,
+                "container", container, "container_proof", containerProof), FileUpload.class);
+    }
+
+    /**
+     * Returns an unfinished upload's missing chunks and a fresh upload transfer.
+     *
+     * @param fileUuid The file.
+     * @return The upload.
+     */
+    public FileUpload getUpload(UUID fileUuid)
+    {
+        return this.call(StandardMethod.FILES_GET_UPLOAD, parameters("file_uuid", fileUuid), FileUpload.class);
+    }
+
+    /**
+     * Completes an upload.
+     *
+     * @param fileUuid The file.
+     * @return The complete file.
+     */
+    public FileInfo complete(UUID fileUuid)
+    {
+        return this.call(StandardMethod.FILES_COMPLETE, parameters("file_uuid", fileUuid), FileInfo.class);
+    }
+
+    /**
+     * Opens a file for reading on this client's server.
+     *
+     * @param fileUuid The file.
+     * @return The file and a download transfer.
+     */
+    public FileDownload open(UUID fileUuid)
+    {
+        return this.open(fileUuid, null);
+    }
+
+    /**
+     * Opens a file of a container that admits callers by proof (a private board's media).
+     *
+     * @param fileUuid The file.
+     * @param containerProof The container's proof, null if none.
+     * @return The file and a download transfer.
+     */
+    public FileDownload open(UUID fileUuid, byte[] containerProof)
+    {
+        return this.call(StandardMethod.FILES_OPEN, parameters("file_uuid", fileUuid, "container_proof", containerProof), FileDownload.class);
+    }
+
+    /**
+     * Deletes files.
+     *
+     * @param fileUuids The files.
+     * @return The deleted files.
+     */
+    public List<UUID> delete(List<UUID> fileUuids)
+    {
+        return this.call(StandardMethod.FILES_DELETE, parameters("file_uuids", fileUuids), new TypeReference<>() {});
+    }
+
+    /**
+     * Lists the account's files as the server holds them.
+     *
+     * @param page The page, from 1.
+     * @param limit The page size, null for the server's.
+     * @return The page.
+     */
+    public Page<FileInfo> list(int page, Integer limit)
+    {
+        return this.list(null, page, limit);
+    }
+
+    /**
+     * Lists this account's files uploaded into a container (a board's or chat's files), newest first; they count toward
+     * the account's own quota.
+     *
+     * @param container The container, null for the account's own files.
+     * @param page The page, from 1.
+     * @param limit The page size, null for the server's.
+     * @return The page.
+     */
+    public Page<FileInfo> list(String container, int page, Integer limit)
+    {
+        return this.call(StandardMethod.FILES_LIST, parameters("page", page, "limit", limit, "container", container), new TypeReference<>() {});
+    }
+
+    /**
+     * Grants peers access to download a file.
+     *
+     * @param fileUuid The file.
+     * @param grantees The peers.
+     * @return True on success.
+     */
+    public boolean grant(UUID fileUuid, Collection<PeerAddress> grantees)
+    {
+        return this.callBoolean(StandardMethod.FILES_GRANT, parameters("file_uuid", fileUuid, "grantees", List.copyOf(grantees)));
+    }
+
+    /**
+     * Revokes peers' access to a file.
+     *
+     * @param fileUuid The file.
+     * @param grantees The peers.
+     * @return True on success.
+     */
+    public boolean revoke(UUID fileUuid, Collection<PeerAddress> grantees)
+    {
+        return this.callBoolean(StandardMethod.FILES_REVOKE, parameters("file_uuid", fileUuid, "grantees", List.copyOf(grantees)));
+    }
+
+    /**
+     * Lists the peers a file is granted to.
+     *
+     * @param fileUuid The file.
+     * @return The grants.
+     */
+    public List<FileGrant> listGrants(UUID fileUuid)
+    {
+        return List.of(this.call(StandardMethod.FILES_LIST_GRANTS, parameters("file_uuid", fileUuid), FileGrant[].class));
+    }
+
+    // Uploading
+
+    /**
+     * Encrypts and uploads a file into the account's own files, then files it under a folder. The entry (with the key)
+     * is written before the first chunk, so an interrupted upload can be finished later from any session with
+     * {@link #resume(FileEntry, Path)}.
+     *
+     * @param source The file to upload.
+     * @param name The name to file it under.
+     * @param contentType The media type.
+     * @param folderUuid The folder, null for the root.
+     * @return The entry of the uploaded file.
+     */
+    public FileEntry upload(Path source, String name, String contentType, UUID folderUuid)
+    {
+        long size;
+        try
+        {
+            size = Files.size(source);
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+
+        int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
+        FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), null);
+        FileReference reference = new FileReference(this.client.getDomain(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size,
+                chunkSize);
+        long now = System.currentTimeMillis();
+        FileEntry entry = FileEntry.of(reference, folderUuid, now);
+        this.putEntry(entry);
+        this.transferChunks(reference, source, upload);
+        this.complete(reference.fileUuid());
+        return entry;
+    }
+
+    /**
+     * Encrypts and uploads a file into a function set's container on this client's server, such as a board's media.
+     * Nothing is filed among the account's own files; the returned reference (with the key) goes into the
+     * function set's content.
+     *
+     * @param source The file to upload.
+     * @param name The file name.
+     * @param contentType The media type.
+     * @param container The container, e.g. {@code board:!technology@coffee.com}.
+     * @param proof Makes the container's proof for filesCreate, null for containers that need none.
+     * @return The uploaded file.
+     */
+    public FileReference uploadToContainer(Path source, String name, String contentType, String container, Supplier<byte[]> proof)
+    {
+        long size;
+        try
+        {
+            size = Files.size(source);
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+
+        int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
+        FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), container, proof == null ? null : proof.get());
+        FileReference reference = new FileReference(this.client.getDomain(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
+        this.transferChunks(reference, source, upload);
+        this.complete(reference.fileUuid());
+        return reference;
+    }
+
+    /**
+     * Finishes an interrupted upload by uploading the chunks still missing and completing the file.
+     *
+     * @param entry The file's entry, written when the upload started.
+     * @param source The same file the upload started with.
+     */
+    public void resume(FileEntry entry, Path source)
+    {
+        FileUpload upload = this.getUpload(entry.reference().fileUuid());
+        this.transferChunks(entry.reference(), source, upload);
+        this.complete(entry.reference().fileUuid());
+    }
+
+    /**
+     * Transfers all missing encrypted chunks for the specified file upload.
+     * <p>
+     * Reads the source file by chunk index, encrypts each chunk using the file reference metadata,
+     * uploads chunks in parallel, and refreshes the upload state until no chunks are reported
+     * missing. Transfer tokens are refreshed between retry attempts when needed.
+     *
+     * @param reference the file metadata used to determine chunk size, file size, encryption key, and file identifier
+     * @param source the path to the local file whose contents are transferred
+     * @param upload the current upload state containing the active transfer and missing chunk list
+     * @throws UncheckedIOException if the source file cannot be opened or read
+     */
+    private void transferChunks(FileReference reference, Path source, FileUpload upload)
+    {
+        DataTransferClient data = this.data();
+        AtomicReference<Transfer> transfer = new AtomicReference<>(upload.transfer());
+        long chunkCount = FileCryptography.chunkCount(reference.size(), reference.chunkSize());
+        try(FileChannel channel = FileChannel.open(source, StandardOpenOption.READ);
+            ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
+        {
+            List<Long> missing = upload.missing();
+            while(!missing.isEmpty())
+            {
+                List<Future<?>> futures = new ArrayList<>();
+                Semaphore slots = new Semaphore(PARALLEL_CHUNKS);
+                for(long index : missing)
+                {
+                    slots.acquireUninterruptibly();
+                    futures.add(executor.submit(() ->
+                    {
+                        try
+                        {
+                            boolean last = index == chunkCount - 1;
+                            byte[] plaintext = FileFormat.readFully(channel, index * reference.chunkSize(),
+                                    last ? (int) (reference.size() % reference.chunkSize()) : reference.chunkSize()).array();
+                            byte[] sealed = FileCryptography.sealChunk(reference.key(), reference.fileUuid(), index, last, reference.chunkSize(), plaintext);
+                            this.withRetries(transfer, () -> this.getUpload(reference.fileUuid()).transfer(), current -> data.put(current, index, sealed));
+                        }
+                        finally
+                        {
+                            slots.release();
+                        }
+
+                        return null;
+                    }));
+                }
+
+                await(futures);
+                FileUpload refreshed = this.getUpload(reference.fileUuid());
+                transfer.set(refreshed.transfer());
+                missing = refreshed.missing();
+            }
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Downloads and decrypts a file wherever it is hosted, writing it to a temporary file next to the target and
+     * moving it into place once every chunk opened. A file hosted on another server is fetched by signing in there
+     * with this session; the hosting server checks that the file was granted to this account.
+     *
+     * @param reference The file.
+     * @param target Where to write it.
+     * @throws SocialboxException With NOT_FOUND if the file is gone or no longer shared with this account.
+     * @throws SocialboxException If the server serves something other than the referenced file.
+     */
+    public void download(FileReference reference, Path target)
+    {
+        this.download(this.client.forDomain(reference.host()).files(), reference, target, () -> null);
+    }
+
+    /**
+     * Downloads and decrypts a file wherever it is hosted into a new temporary file the caller deletes.
+     *
+     * @param reference The file.
+     * @return The temporary file.
+     */
+    public Path downloadToTemporary(FileReference reference)
+    {
+        return this.downloadToTemporary(target -> this.download(reference, target));
+    }
+
+    /**
+     * Saves a copy of a file someone shared (an attachment, a board's file) among this account's own files. It is
+     * downloaded, sealed again under a new key and uploaded to this account's server, so the copy stays when the
+     * original is deleted or no longer shared.
+     *
+     * @param reference The file.
+     * @param folderUuid The folder, null for the top.
+     * @return The account's copy.
+     */
+    public FileEntry saveCopy(FileReference reference, UUID folderUuid)
+    {
+        return this.saveCopy(reference, folderUuid, target -> this.download(reference, target));
+    }
+
+    /**
+     * Saves a copy of a file among this account's own files, fetching it with a given download (for files reached
+     * through a container proof, such as a private board's).
+     *
+     * @param reference The file.
+     * @param folderUuid The folder, null for the top.
+     * @param downloader Writes the file's plaintext to the path it is given.
+     * @return The account's copy.
+     */
+    public FileEntry saveCopy(FileReference reference, UUID folderUuid, Consumer<Path> downloader)
+    {
+        Path copy = this.downloadToTemporary(downloader);
+        try
+        {
+            return this.upload(copy, reference.name(), reference.contentType(), folderUuid);
+        }
+        finally
+        {
+            try
+            {
+                Files.deleteIfExists(copy);
+            }
+            catch(IOException ignored)
+            {
+                // A leftover temporary file
+            }
+        }
+    }
+
+    /**
+     * Downloads content to a temporary file and returns the path to the downloaded file.
+     *
+     * @param downloader the operation that writes the downloaded content to the provided temporary target path
+     * @return the path to the temporary file containing the downloaded content
+     */
+    private Path downloadToTemporary(Consumer<Path> downloader)
+    {
+        Path target;
+        try
+        {
+            Path directory = Files.createTempDirectory("socialbox-copy");
+            directory.toFile().deleteOnExit();
+            target = directory.resolve("file");
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+
+        downloader.accept(target);
+        return target;
+    }
+
+    /**
+     * Downloads a file of a container that admits callers by proof from this client's server (a private board's
+     * media, through the anonymous session that reaches the board).
+     *
+     * @param reference The file.
+     * @param target Where to write it.
+     * @param proof Makes the container's proof for filesOpen.
+     */
+    public void downloadHere(FileReference reference, Path target, Supplier<byte[]> proof)
+    {
+        this.download(this, reference, target, proof);
+    }
+
+    /**
+     * Downloads the file identified by the supplied reference from the specified host and writes it
+     * to the target path.
+     * <p>
+     * The file is downloaded in parallel chunks into a temporary sibling file, verified against the
+     * referenced file shape, flushed to disk, and then atomically moved into place. If the download or
+     * write fails, the temporary file is deleted on a best-effort basis.
+     *
+     * @param host the remote file service used to open the download and retrieve chunk data
+     * @param reference the file reference containing the file identifier, chunk size, and expected metadata
+     * @param target the destination path to replace with the completed downloaded file
+     * @param proof a supplier that provides proof bytes required to authorize download operations
+     * @throws UncheckedIOException if an I/O error occurs while creating, writing, deleting, or moving files
+     * @throws RuntimeException if opening the download, validating the file shape, fetching chunks, or awaiting transfers fails
+     */
+    private void download(FilesMethods host, FileReference reference, Path target, Supplier<byte[]> proof)
+    {
+        FileDownload download = host.open(reference.fileUuid(), proof.get());
+        long chunkCount = requireShape(reference, download.file());
+        DataTransferClient data = host.data();
+        AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
+        Path temporary = target.resolveSibling(target.getFileName() + ".part-" + Uuids.generate());
+        try(FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
+        {
+            List<Future<?>> futures = new ArrayList<>();
+            Semaphore slots = new Semaphore(PARALLEL_CHUNKS);
+            for(long chunk = 0; chunk < chunkCount; chunk++)
+            {
+                long index = chunk;
+                slots.acquireUninterruptibly();
+                futures.add(executor.submit(() ->
+                {
+                    try
+                    {
+                        byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof);
+                        FileFormat.writeFully(channel, index * reference.chunkSize(), plaintext);
+                    }
+                    finally
+                    {
+                        slots.release();
+                    }
+
+                    return null;
+                }));
+            }
+
+            await(futures);
+            channel.force(true);
+        }
+        catch(IOException | RuntimeException e)
+        {
+            try
+            {
+                Files.deleteIfExists(temporary);
+            }
+            catch(IOException ignored)
+            {
+                // Best effort
+            }
+
+            if(e instanceof IOException io)
+            {
+                throw new UncheckedIOException(io);
+            }
+
+            throw (RuntimeException) e;
+        }
+
+        try
+        {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Downloads and decrypts a small file into memory.
+     *
+     * @param reference The file.
+     * @return The plaintext.
+     * @throws IllegalArgumentException If the file is larger than 64 MiB.
+     */
+    public byte[] downloadBytes(FileReference reference)
+    {
+        if(reference.size() > MAX_IN_MEMORY)
+        {
+            throw new IllegalArgumentException("Files larger than 64 MiB are downloaded to a path");
+        }
+
+        return this.downloadBytes(this.client.forDomain(reference.host()).files(), reference, () -> null);
+    }
+
+    /**
+     * Downloads a small file of a container that admits callers by proof from this client's server into memory.
+     *
+     * @param reference The file.
+     * @param proof Makes the container's proof for filesOpen.
+     * @return The plaintext.
+     */
+    public byte[] downloadBytesHere(FileReference reference, Supplier<byte[]> proof)
+    {
+        if(reference.size() > MAX_IN_MEMORY)
+        {
+            throw new IllegalArgumentException("Files larger than 64 MiB are downloaded to a path");
+        }
+
+        return this.downloadBytes(this, reference, proof);
+    }
+
+    /**
+     * Downloads a small file into memory through the files methods of the hosting server's client.
+     */
+    private byte[] downloadBytes(FilesMethods host, FileReference reference, Supplier<byte[]> proof)
+    {
+        FileDownload download = host.open(reference.fileUuid(), proof.get());
+        long chunkCount = requireShape(reference, download.file());
+        AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
+        ByteBuffer buffer = ByteBuffer.allocate((int) reference.size());
+        for(long index = 0; index < chunkCount; index++)
+        {
+            buffer.put(this.fetchChunk(host, reference, download.file(), transfer, host.data(), index, chunkCount, proof));
+        }
+
+        return buffer.array();
+    }
+
+    /**
+     * Fetches, validates, and decrypts a sealed file chunk from the remote transfer.
+     *
+     * @param host the file service used to open or resume the transfer
+     * @param reference the reference containing the file identifier, encryption key, and chunk size
+     * @param file the file metadata used to determine the expected final chunk size
+     * @param transfer the current transfer reference, updated or reused during retry handling
+     * @param data the data transfer client used to retrieve the sealed chunk bytes
+     * @param index the zero-based index of the chunk to fetch
+     * @param chunkCount the total number of chunks in the file
+     * @param proof a supplier that provides the proof required to open the transfer
+     * @return the decrypted bytes of the requested chunk
+     * @throws CryptographyException if the fetched sealed chunk size does not match the expected size
+     */
+    private byte[] fetchChunk(FilesMethods host, FileReference reference, FileInfo file, AtomicReference<Transfer> transfer,
+                              DataTransferClient data, long index, long chunkCount, Supplier<byte[]> proof)
+    {
+        boolean last = index == chunkCount - 1;
+        long expected = FileCryptography.sealedChunkSize(index, chunkCount, reference.chunkSize(), file.finalSize());
+        byte[] sealed = this.withRetries(transfer, () -> host.open(reference.fileUuid(), proof.get()).transfer(),
+                current -> data.get(current, index, expected));
+        if(sealed.length != expected)
+        {
+            throw new CryptographyException("A chunk does not have the size its position requires");
+        }
+
+        return FileCryptography.openChunk(reference.key(), reference.fileUuid(), index, last, reference.chunkSize(), sealed);
+    }
+
+    /**
+     * Checks that what the server holds has the shape the reference describes, before anything is downloaded.
+     *
+     * @return The chunk count.
+     */
+    private static long requireShape(FileReference reference, FileInfo file)
+    {
+        long chunkCount = FileCryptography.chunkCount(reference.size(), reference.chunkSize());
+        if(!reference.fileUuid().equals(file.fileUuid()) || file.chunkSize() != reference.chunkSize() || file.chunkCount() != chunkCount ||
+                file.finalSize() != FileCryptography.finalChunkSealedSize(reference.size(), reference.chunkSize()))
+        {
+            throw new CryptographyException("The server's file does not have the shape of the referenced file");
+        }
+
+        return chunkCount;
+    }
+
+    /**
+     * Writes a file's entry.
+     *
+     * @param entry The entry.
+     */
+    public void putEntry(FileEntry entry)
+    {
+        this.client.sync().put(ENTRIES, entryName(entry.reference()), Codec.encode(Encoding.MSGPACK, entry));
+    }
+
+    /**
+     * Returns a file's entry.
+     *
+     * @param host The hosting domain.
+     * @param fileUuid The file.
+     * @return The entry, null if none.
+     */
+    public FileEntry getEntry(String host, UUID fileUuid)
+    {
+        byte[] value = this.client.sync().get(ENTRIES, host + "/" + fileUuid);
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, FileEntry.class);
+    }
+
+    /**
+     * Lists the account's file entries.
+     *
+     * @return The entries.
+     */
+    public List<FileEntry> listEntries()
+    {
+        List<FileEntry> entries = new ArrayList<>();
+        for(byte[] value : this.client.sync().getAll(ENTRIES).values())
+        {
+            entries.add(Codec.decode(Encoding.MSGPACK, value, FileEntry.class));
+        }
+
+        return entries;
+    }
+
+    /**
+     * Lists the entries of one folder, leaving out the trash.
+     *
+     * @param folderUuid The folder, null for the top.
+     * @return The entries.
+     */
+    public List<FileEntry> listEntries(UUID folderUuid)
+    {
+        return this.listEntries().stream().filter(entry -> !entry.isTrashed() && Objects.equals(entry.folderUuid(), folderUuid)).toList();
+    }
+
+    /**
+     * Lists the trash.
+     *
+     * @return The trashed entries, newest first.
+     */
+    public List<FileEntry> listTrash()
+    {
+        return this.listEntries().stream().filter(FileEntry::isTrashed).sorted(Comparator.comparing(FileEntry::trashed).reversed()).toList();
+    }
+
+    /**
+     * Moves a file to the trash, or restores it; only the sealed entry changes.
+     *
+     * @param entry The entry.
+     * @param trashed True to trash, false to restore.
+     * @return The updated entry.
+     */
+    public FileEntry setTrashed(FileEntry entry, boolean trashed)
+    {
+        long now = System.currentTimeMillis();
+        FileEntry updated = new FileEntry(entry.reference(), entry.folderUuid(), entry.media(), trashed ? now : null, entry.starred(), entry.created(), now);
+        this.putEntry(updated);
+        return updated;
+    }
+
+    /**
+     * Stars or unstars a file.
+     *
+     * @param entry The entry.
+     * @param starred Whether starred.
+     * @return The updated entry.
+     */
+    public FileEntry setStarred(FileEntry entry, boolean starred)
+    {
+        FileEntry updated = new FileEntry(entry.reference(), entry.folderUuid(), entry.media(), entry.trashed(), starred, entry.created(), System.currentTimeMillis());
+        this.putEntry(updated);
+        return updated;
+    }
+
+    /**
+     * Deletes every file in the trash for good.
+     *
+     * @return The number of files deleted.
+     */
+    public int emptyTrash()
+    {
+        List<FileEntry> trash = this.listTrash();
+        trash.forEach(this::deleteEntry);
+        return trash.size();
+    }
+
+    /**
+     * Renames a file or moves it to another folder; only the sealed entry changes.
+     *
+     * @param entry The entry.
+     * @param name The new name.
+     * @param folderUuid The new folder, null for the root.
+     * @return The updated entry.
+     */
+    public FileEntry moveEntry(FileEntry entry, String name, UUID folderUuid)
+    {
+        FileReference reference = entry.reference();
+        FileEntry moved = new FileEntry(new FileReference(reference.host(), reference.fileUuid(), reference.key(), name, reference.contentType(),
+                reference.size(), reference.chunkSize()), folderUuid, entry.media(), entry.trashed(), entry.starred(), entry.created(), System.currentTimeMillis());
+        this.putEntry(moved);
+        return moved;
+    }
+
+    /**
+     * Deletes a file from the server when this account hosts it, and deletes its entry.
+     *
+     * @param entry The entry.
+     */
+    public void deleteEntry(FileEntry entry)
+    {
+        if(entry.reference().host().equals(this.client.getDomain()))
+        {
+            this.delete(List.of(entry.reference().fileUuid()));
+        }
+
+        this.client.sync().delete(ENTRIES, entryName(entry.reference()));
+    }
+
+    /**
+     * Creates a folder, at the top or inside another.
+     *
+     * @param name The name.
+     * @param parentUuid The parent, null for the top.
+     * @return The folder.
+     */
+    public Folder createFolder(String name, UUID parentUuid)
+    {
+        long now = System.currentTimeMillis();
+        Folder folder = new Folder(Uuids.generate(), name, parentUuid, now, now);
+        if(!folder.isWellFormed() || (parentUuid != null && !this.folderTree().canMove(folder.folderUuid(), parentUuid)))
+        {
+            throw new IllegalArgumentException("Not a valid folder");
+        }
+
+        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, folder));
+        return folder;
+    }
+
+    /**
+     * Renames or moves a folder; a move never puts a folder inside itself or deeper than allowed.
+     *
+     * @param folder The folder.
+     * @param name The new name.
+     * @param parentUuid The new parent, null for the top.
+     * @return The updated folder.
+     */
+    public Folder updateFolder(Folder folder, String name, UUID parentUuid)
+    {
+        if(!this.folderTree().canMove(folder.folderUuid(), parentUuid))
+        {
+            throw new IllegalArgumentException("A folder cannot move inside itself or deeper than " + FolderTree.MAX_DEPTH + " levels");
+        }
+
+        Folder updated = folder.with(name, parentUuid);
+        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, updated));
+        return updated;
+    }
+
+    /**
+     * Lists the folders.
+     *
+     * @return The folders.
+     */
+    public List<Folder> listFolders()
+    {
+        List<Folder> folders = new ArrayList<>();
+        for(byte[] value : this.client.sync().getAll(FOLDERS).values())
+        {
+            Folder folder = Codec.decode(Encoding.MSGPACK, value, Folder.class);
+            if(folder.isWellFormed())
+            {
+                folders.add(folder);
+            }
+        }
+
+        return folders;
+    }
+
+    /**
+     * Returns the folders as a tree, for paths, children and moves.
+     *
+     * @return The tree.
+     */
+    public FolderTree folderTree()
+    {
+        return new FolderTree(this.listFolders());
+    }
+
+    /**
+     * Deletes a folder with everything in it. Its files go to the trash, and its folders are deleted.
+     *
+     * @param folder The folder.
+     */
+    public void deleteFolder(Folder folder)
+    {
+        List<UUID> removed = new ArrayList<>(this.folderTree().descendants(folder.folderUuid()));
+        removed.addFirst(folder.folderUuid());
+        for(UUID folderUuid : removed.reversed())
+        {
+            for(FileEntry entry : this.listEntries(folderUuid))
+            {
+                this.setTrashed(this.moveEntry(entry, entry.reference().name(), null), true);
+            }
+
+            this.client.sync().delete(FOLDERS, folderUuid.toString());
+        }
+    }
+
+    /**
+     * Returns the data plane client of this client's server.
+     *
+     * @return The data plane client.
+     */
+    public DataTransferClient data()
+    {
+        DataTransferClient current = this.data;
+        if(current == null)
+        {
+            synchronized(this)
+            {
+                current = this.data;
+                if(current == null)
+                {
+                    current = new DataTransferClient(this.client.getServer().record().getEndpoint(TransportType.HTTP), this.client.getTunnel());
+                    this.data = current;
+                }
+            }
+        }
+
+        return current;
+    }
+
+    /**
+     * Closes the data plane client.
+     */
+    public void closeData()
+    {
+        DataTransferClient current = this.data;
+        this.data = null;
+        if(current != null)
+        {
+            current.close();
+        }
+    }
+
+    /**
+     * Runs a chunk transfer, renewing the ticket when it expired and retrying passing failures (busy server, lost
+     * connection) with growing waits. A ticket that cannot be renewed means access ended; that error is final.
+     */
+    private <T> T withRetries(AtomicReference<Transfer> transfer, Supplier<Transfer> renew, Function<Transfer, T> action)
+    {
+        for(int attempt = 1; ; attempt++)
+        {
+            Transfer current = transfer.get();
+            try
+            {
+                if(current.expires() - System.currentTimeMillis() < 5_000)
+                {
+                    current = renew.get();
+                    transfer.set(current);
+                }
+
+                return action.apply(current);
+            }
+            catch(SocialboxException e)
+            {
+                if(attempt >= MAX_ATTEMPTS)
+                {
+                    throw e;
+                }
+
+                if(e.getError() == StandardError.TRANSFER_INVALID)
+                {
+                    // Renewing fails with NOT_FOUND if the file is gone or access ended
+                    transfer.set(renew.get());
+                    continue;
+                }
+
+                if(e.getError() != StandardError.RATE_LIMITED && e.getError() != StandardError.SERVER_UNAVAILABLE &&
+                        !(e instanceof TransportException))
+                {
+                    throw e;
+                }
+
+                // The server's retry_after when it gave one, a growing wait with jitter otherwise
+                long wait = Retries.delay(e, attempt + 1);
+                sleep(wait < 0 ? 250L << attempt : Math.min(60_000L, wait));
+            }
+        }
+    }
+
+    /**
+     * Returns the entry name for the specified file reference by combining its host
+     * and file UUID with a slash separator.
+     *
+     * @param reference the file reference used to create the entry name
+     * @return the entry name in the form host/fileUuid
+     */
+    private static String entryName(FileReference reference)
+    {
+        return reference.host() + "/" + reference.fileUuid();
+    }
+
+    /**
+     * Waits for all supplied futures to complete.
+     *
+     * If one or more futures complete exceptionally, the first failure is rethrown after
+     * all futures have been awaited. Runtime causes are rethrown directly; non-runtime
+     * causes are wrapped in a RuntimeException.
+     *
+     * If the current thread is interrupted while waiting, the interrupt status is
+     * restored and a SocialboxException is thrown.
+     *
+     * @param futures the futures to wait for
+     * @throws SocialboxException if the current thread is interrupted while waiting
+     * @throws RuntimeException if a future completes exceptionally
+     */
+    private static void await(List<Future<?>> futures)
+    {
+        RuntimeException failure = null;
+        for(Future<?> future : futures)
+        {
+            try
+            {
+                future.get();
+            }
+            catch(ExecutionException e)
+            {
+                if(failure == null)
+                {
+                    failure = e.getCause() instanceof RuntimeException runtime ? runtime : new RuntimeException(e.getCause());
+                }
+            }
+            catch(InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new SocialboxException(StandardError.SERVER_UNAVAILABLE, "Interrupted");
+            }
+        }
+
+        if(failure != null)
+        {
+            throw failure;
+        }
+    }
+
+    /**
+     * Pauses the current thread for the specified number of milliseconds.
+     * If the thread is interrupted while sleeping, the interrupt status is restored.
+     *
+     * @param millis the length of time to sleep in milliseconds
+     */
+    private static void sleep(long millis)
+    {
+        try
+        {
+            Thread.sleep(millis);
+        }
+        catch(InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+}
