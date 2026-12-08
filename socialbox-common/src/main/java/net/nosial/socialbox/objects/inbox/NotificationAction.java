@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.enums.notifications.NotificationActionType;
 import net.nosial.socialbox.enums.notifications.NotificationActionStyle;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
@@ -96,8 +97,7 @@ public record NotificationAction(String id, String label, NotificationActionStyl
      */
     public boolean isWellFormed()
     {
-        return this.id != null && !this.id.isBlank() && this.id.length() <= MAX_ID && this.label != null && !this.label.isBlank() &&
-                this.label.length() <= MAX_LABEL && this.type != null && this.type != NotificationActionType.UNKNOWN &&
+        return Validate.text(this.id, MAX_ID) && Validate.text(this.label, MAX_LABEL) && this.type != null && this.type != NotificationActionType.UNKNOWN &&
                 ((this.type == NotificationActionType.CLIENT) == (this.command != null && !this.command.isBlank() && this.command.length() <= MAX_ID));
     }
 }
