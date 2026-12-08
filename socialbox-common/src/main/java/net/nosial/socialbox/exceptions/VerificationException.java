@@ -3,11 +3,6 @@ package net.nosial.socialbox.exceptions;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
-/**
- * A local check that refused what a server or a peer presented: something is not genuine, or not what was seen
- * before. These are the failures the protocol exists to catch, raised on the side that checks (usually the client),
- * never sent over the wire. A server that meets one on a client's input answers that call with a standard error.
- */
 public class VerificationException extends RuntimeException
 {
     /**
@@ -30,6 +25,12 @@ public class VerificationException extends RuntimeException
          * An account log does not replay: an entry is unsigned, out of order, or not allowed.
          */
         LOG_INVALID,
+
+        /**
+         * A domain's transparency log does not commit to the account log it showed, or a signed head of it is not
+         * consistent with one seen before. Either proves the domain showed different views.
+         */
+        TRANSPARENCY,
 
         /**
          * A space's log (board, chat) does not replay under the space's rules.
