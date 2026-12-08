@@ -3,6 +3,7 @@ package net.nosial.socialbox.objects.files;
 import net.nosial.socialbox.enums.files.FileStatus;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -20,7 +21,19 @@ import java.util.UUID;
  * @param created When the upload started (ms).
  * @param completed When the upload completed (ms), 0 if not yet.
  * @param published Whether the owner published the file (a display picture, core section 12.1), so anyone may read it.
+ * @param items For {@code filesGetInfo} on a file of a public space's container, the posts, comments or messages that
+ *              reference it (their references hold its key); null otherwise.
  */
-public record FileInfo(UUID fileUuid, PeerAddress owner, String container, int chunkSize, long chunkCount, int finalSize, long sealedSize, FileStatus status, long created, long completed, boolean published)
+public record FileInfo(UUID fileUuid, PeerAddress owner, String container, int chunkSize, long chunkCount, int finalSize, long sealedSize, FileStatus status, long created, long completed, boolean published, List<UUID> items)
 {
+    /**
+     * Returns the information with the items that reference the file.
+     *
+     * @param items The items.
+     * @return The information.
+     */
+    public FileInfo withItems(List<UUID> items)
+    {
+        return new FileInfo(this.fileUuid, this.owner, this.container, this.chunkSize, this.chunkCount, this.finalSize, this.sealedSize, this.status, this.created, this.completed, this.published, items);
+    }
 }
