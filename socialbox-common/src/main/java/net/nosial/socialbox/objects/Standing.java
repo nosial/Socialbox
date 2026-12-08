@@ -54,9 +54,9 @@ public record Standing(PeerAddress address, TypedKey sessionKey, StandingStatus 
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.STANDING)
-                .str(this.address == null ? null : this.address.toString())
+                .str(this.address)
                 .key(this.sessionKey)
-                .str(this.status == null ? null : this.status.getName())
+                .str(this.status)
                 .integer(this.logSeq)
                 .lp(this.logHash)
                 .integer(this.issued)
