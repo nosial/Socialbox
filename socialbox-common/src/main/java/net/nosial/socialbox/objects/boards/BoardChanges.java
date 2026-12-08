@@ -16,4 +16,22 @@ import java.util.List;
  */
 public record BoardChanges(BoardAddress board, List<BoardEntry> entries, List<BoardItemView> items, long cursor, boolean more)
 {
+    /**
+     * Normalizes the lists.
+     */
+    public BoardChanges
+    {
+        entries = entries == null ? List.of() : List.copyOf(entries);
+        items = items == null ? List.of() : List.copyOf(items);
+    }
+
+    /**
+     * Returns whether nothing changed.
+     *
+     * @return True if there are no entries or items.
+     */
+    public boolean isEmpty()
+    {
+        return this.entries.isEmpty() && this.items.isEmpty();
+    }
 }
