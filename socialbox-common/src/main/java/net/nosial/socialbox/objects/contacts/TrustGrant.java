@@ -34,10 +34,8 @@ import java.util.UUID;
 public record TrustGrant(UUID grantUuid, PeerAddress grantor, PeerAddress grantee, List<String> scopes, long issued, long expires, TypedKey signer, byte[] signature) implements SignedInterface
 {
     public static final int MAX_SCOPES = 16;
+    public static final int MAX_SCOPE = 64;
 
-    /**
-     * Normalizes the scopes.
-     */
     public TrustGrant
     {
         scopes = scopes == null ? List.of() : List.copyOf(scopes);
@@ -67,8 +65,8 @@ public record TrustGrant(UUID grantUuid, PeerAddress grantor, PeerAddress grante
     {
         LpWriter writer = LpWriter.label(DomainLabel.TRUST_GRANT)
                 .uuid(this.grantUuid)
-                .str(this.grantor == null ? null : this.grantor.toString())
-                .str(this.grantee == null ? null : this.grantee.toString())
+                .str(this.grantor)
+                .str(this.grantee)
                 .integer(this.scopes.size());
         for(String scope : this.scopes)
         {
@@ -83,7 +81,7 @@ public record TrustGrant(UUID grantUuid, PeerAddress grantor, PeerAddress grante
     {
         return this.grantUuid != null && Uuids.isValid(this.grantUuid) && this.grantor != null && !this.grantor.isHost() && this.grantee != null &&
                 !this.grantor.equals(this.grantee) && !this.scopes.isEmpty() && this.scopes.size() <= MAX_SCOPES &&
-                this.scopes.stream().allMatch(scope -> scope != null && !scope.isEmpty() && scope.length() <= 64) &&
+                this.scopes.stream().allMatch(scope -> scope != null && !scope.isEmpty() && scope.length() <= MAX_SCOPE) &&
                 this.scopes.stream().distinct().count() == this.scopes.size() && this.issued > 0 && (this.expires == 0 || this.expires > this.issued) &&
                 this.signer != null && this.signer.isAlgorithm(Algorithm.ML_DSA_65) && this.signature != null;
     }
