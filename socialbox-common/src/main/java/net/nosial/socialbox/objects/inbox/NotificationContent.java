@@ -4,6 +4,7 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 import java.util.HashSet;
@@ -33,7 +34,7 @@ import java.util.UUID;
  * @param unsubscribable Whether the sender stops sending the thread when asked.
  * @param actions The buttons, at most {@link #MAX_ACTIONS}.
  */
-public record NotificationContent(String category, String title, String text, int count, NotificationLink link, boolean unsubscribable, List<NotificationAction> actions)
+public record NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions)
 {
     public static final int MAX_CATEGORY = 64;
     public static final int MAX_TITLE = 500;
@@ -65,7 +66,7 @@ public record NotificationContent(String category, String title, String text, in
     }
 
     /**
-     * Returns whether the content is well formed, with bounded sizes, a well formed link and actions with distinct
+     * Returns whether the content is well formed, with bounded sizes and actions with distinct
      * identifiers.
      *
      * @return True if well formed.
@@ -74,7 +75,7 @@ public record NotificationContent(String category, String title, String text, in
     {
         if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || this.title == null ||
                 this.title.length() > MAX_TITLE || (this.text != null && this.text.length() > MAX_TEXT) || this.count < 1 ||
-                this.actions.size() > MAX_ACTIONS || (this.link != null && !this.link.isWellFormed()))
+                this.actions.size() > MAX_ACTIONS)
         {
             return false;
         }
