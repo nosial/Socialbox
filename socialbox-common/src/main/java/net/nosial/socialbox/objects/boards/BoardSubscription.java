@@ -36,4 +36,10 @@ public record BoardSubscription(BoardAddress board, BoardType type, long added, 
     {
         return this.board;
     }
+
+    @Override
+    public BoardSubscription withKeys(AccountLogHead head, List<SpaceSecrets> secrets, byte[] ownerSecret)
+    {
+        return new BoardSubscription(this.board, this.type, this.added, head, this.nonce, secrets, ownerSecret);
+    }
 }
