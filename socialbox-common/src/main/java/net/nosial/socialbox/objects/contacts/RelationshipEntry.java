@@ -32,9 +32,6 @@ import java.util.UUID;
 public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, RelationshipEntryType type, byte[] tag, UUID grantUuid, long time,
                                 TypedKey signer, byte[] signature) implements SignedInterface
 {
-    /**
-     * The length of a block tag.
-     */
     public static final int TAG_LENGTH = Cryptography.HASH_LENGTH;
 
     /**
@@ -58,17 +55,14 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
         return new RelationshipEntry(address, seq, prev, type, tag, grantUuid, time, sessionKeyPair.publicKey(), sessionKeyPair.sign(unsigned.tbs()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.RELATIONSHIP_ENTRY)
-                .str(this.address == null ? null : this.address.toString())
+                .str(this.address)
                 .integer(this.seq)
                 .lp(this.prev)
-                .str(this.type == null ? null : this.type.getName())
+                .str(this.type)
                 .lp(this.tag == null ? new byte[0] : this.tag)
                 .lp(this.grantUuid == null ? new byte[0] : Uuids.bytes(this.grantUuid))
                 .integer(this.time)
@@ -76,9 +70,6 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
                 .toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
