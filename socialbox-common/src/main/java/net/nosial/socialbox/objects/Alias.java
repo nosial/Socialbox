@@ -33,10 +33,10 @@ public record Alias(String address, String name, String network)
      */
     public boolean isWellFormed()
     {
-        return this.address != null && !this.address.isBlank() && this.address.length() <= Validate.MAX_ADDRESS_LENGTH && printable(this.address) &&
+        return Validate.text(this.address, Validate.MAX_ADDRESS_LENGTH) &&
                 normalize(this.address) != null &&
-                (this.name == null || (this.name.length() <= MAX_NAME && printable(this.name))) &&
-                (this.network == null || (this.network.length() <= MAX_NETWORK && printable(this.network)));
+                Validate.optionalText(this.name, MAX_NAME) &&
+                Validate.optionalText(this.network, MAX_NETWORK);
     }
 
     /**
@@ -119,16 +119,5 @@ public record Alias(String address, String name, String network)
         {
             return null;
         }
-    }
-
-    /**
-     * Returns whether the value contains only printable characters, excluding ISO control and Unicode format characters.
-     *
-     * @param value The value to check.
-     * @return True if the value contains no ISO control or format characters.
-     */
-    private static boolean printable(String value)
-    {
-        return value.codePoints().noneMatch(point -> Character.isISOControl(point) || Character.getType(point) == Character.FORMAT);
     }
 }
