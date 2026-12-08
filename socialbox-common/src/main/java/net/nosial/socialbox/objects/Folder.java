@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects;
 
+import net.nosial.socialbox.classes.Validate;
 import java.util.UUID;
 
 /**
@@ -39,7 +40,6 @@ public record Folder(UUID folderUuid, String name, UUID parentUuid, long created
      */
     public boolean isWellFormed()
     {
-        return this.folderUuid != null && this.name != null && !this.name.isBlank() && this.name.length() <= MAX_NAME &&
-                this.name.codePoints().noneMatch(Character::isISOControl) && !this.folderUuid.equals(this.parentUuid);
+        return this.folderUuid != null && Validate.text(this.name, MAX_NAME) && this.name.codePoints().noneMatch(Character::isISOControl) && !this.folderUuid.equals(this.parentUuid);
     }
 }
