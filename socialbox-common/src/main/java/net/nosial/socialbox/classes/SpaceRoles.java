@@ -6,6 +6,7 @@ import net.nosial.socialbox.interfaces.SpaceStateInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 
+import java.util.UUID;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
@@ -13,9 +14,6 @@ import java.util.Set;
 
 public final class SpaceRoles
 {
-    /**
-     * What every member of a private space may do without being an administrator.
-     */
     private static final Set<SpacePermission> PRIVATE_MEMBER = EnumSet.of(SpacePermission.MODERATE, SpacePermission.PIN);
 
     /**
@@ -125,8 +123,7 @@ public final class SpaceRoles
 
         if(targetRole == SpaceRole.VISITOR)
         {
-            return role == SpaceRole.VISITOR ? "The account is not a member" :
-                    "Accounts become members by accepting an invitation, or by joining an open space";
+            return role == SpaceRole.VISITOR ? "The account is not a member" : "Accounts become members by accepting an invitation, or by joining an open space";
         }
 
         boolean leaders = role == SpaceRole.ADMIN || targetRole == SpaceRole.ADMIN;
@@ -393,8 +390,7 @@ public final class SpaceRoles
             return "Muted accounts are not made administrators";
         }
 
-        return checkGrant(state, invitation.by(), invitation.permissions()) == null ? null :
-                "The invitation's administrator role can no longer be given by its inviter; ask for a new invitation";
+        return checkGrant(state, invitation.by(), invitation.permissions()) == null ? null : "The invitation's administrator role can no longer be given by its inviter; ask for a new invitation";
     }
 
     /**
@@ -432,18 +428,15 @@ public final class SpaceRoles
                     "Administrators lift only the bans they placed";
             case "mute" ->
             {
-                if(targetRole == SpaceRole.ADMIN || targetRole == SpaceRole.OWNER || targetRole == SpaceRole.BANNED ||
-                        !outranks(actorRole, targetRole))
+                if(targetRole == SpaceRole.ADMIN || targetRole == SpaceRole.OWNER || targetRole == SpaceRole.BANNED || !outranks(actorRole, targetRole))
                 {
                     yield "Not allowed to mute this account (administrators are demoted first)";
                 }
 
                 PeerAddress mutedBy = state.getMutedBy(target);
-                yield mutedBy == null || actorRole == SpaceRole.OWNER || actor.equals(mutedBy) ? null :
-                        "Administrators change only the mutes they placed";
+                yield mutedBy == null || actorRole == SpaceRole.OWNER || actor.equals(mutedBy) ? null : "Administrators change only the mutes they placed";
             }
-            case "unmute" -> state.getMutedBy(target) != null && (actorRole == SpaceRole.OWNER || actor.equals(state.getMutedBy(target))) ? null :
-                    "Administrators lift only the mutes they placed";
+            case "unmute" -> state.getMutedBy(target) != null && (actorRole == SpaceRole.OWNER || actor.equals(state.getMutedBy(target))) ? null : "Administrators lift only the mutes they placed";
             default -> "Not a restriction";
         };
     }
@@ -458,5 +451,21 @@ public final class SpaceRoles
     public static String checkDelete(SpaceStateInterface state, PeerAddress actor)
     {
         return state.roleOf(actor) == SpaceRole.OWNER ? null : "Only the owner deletes the space";
+    }
+
+    /**
+     * Decides an entry that moderates or pins an item, the actor holds the permission and outranks the item's author.
+     *
+     * @param state The space.
+     * @param actor The acting account.
+     * @param author The item's author, as the entry names it.
+     * @param itemUuid The item.
+     * @param permission The permission the action needs.
+     * @param refusal The refusal to give.
+     * @return The refusal, null if allowed.
+     */
+    public static String checkItemAction(SpaceStateInterface state, PeerAddress actor, PeerAddress author, UUID itemUuid, SpacePermission permission, String refusal)
+    {
+        return itemUuid != null && has(state, actor, permission) && canModerate(state, actor, author) ? null : refusal;
     }
 }
