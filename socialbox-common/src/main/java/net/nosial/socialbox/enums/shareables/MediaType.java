@@ -9,36 +9,20 @@ public enum MediaType implements NamedEnumInterface
      * A type of a newer protocol minor; shown as a plain file.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown"),
+    UNKNOWN,
 
     /**
      * A still image.
      */
-    IMAGE("image"),
+    IMAGE,
 
     /**
      * A video.
      */
-    VIDEO("video"),
+    VIDEO,
 
     /**
      * A sound or music recording.
      */
-    AUDIO("audio");
-
-    private final String name;
-
-    MediaType(String name)
-    {
-        this.name = name;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String getName()
-    {
-        return this.name;
-    }
+    AUDIO;
 }
