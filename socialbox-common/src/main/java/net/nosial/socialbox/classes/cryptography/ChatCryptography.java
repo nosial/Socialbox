@@ -1,16 +1,13 @@
 package net.nosial.socialbox.classes.cryptography;
 
 import net.nosial.socialbox.exceptions.CryptographyException;
-
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
-import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.chats.ChatEnvelope;
-import net.nosial.socialbox.objects.chats.ChatRecord;
 import net.nosial.socialbox.objects.chats.ChatTyping;
 import net.nosial.socialbox.objects.chats.DirectEvent;
 
@@ -28,45 +25,6 @@ public final class ChatCryptography
     public static byte[] generateKey()
     {
         return Cryptography.randomBytes(Cryptography.KEY_LENGTH);
-    }
-
-    /**
-     * Seals a private group chat record.
-     *
-     * @param contentKey The epoch's content key.
-     * @param chat The chat.
-     * @param epoch The epoch.
-     * @param recordUuid The record's identifier.
-     * @param record The record.
-     * @return The sealed, padded record.
-     */
-    public static byte[] sealRecord(byte[] contentKey, ChatAddress chat, long epoch, UUID recordUuid, ChatRecord record)
-    {
-        return SpaceCryptography.seal(contentKey, chat, epoch, recordUuid, Codec.encode(Encoding.MSGPACK, record));
-    }
-
-    /**
-     * Opens a private group chat record.
-     *
-     * @param contentKey The epoch's content key.
-     * @param chat The chat.
-     * @param epoch The epoch.
-     * @param recordUuid The record's identifier.
-     * @param sealed The sealed record.
-     * @return The record.
-     * @throws SocialboxException If it does not open or is malformed.
-     */
-    public static ChatRecord openRecord(byte[] contentKey, ChatAddress chat, long epoch, UUID recordUuid, byte[] sealed)
-    {
-        byte[] plaintext = SpaceCryptography.open(contentKey, chat, epoch, recordUuid, sealed);
-        try
-        {
-            return Codec.decode(Encoding.MSGPACK, plaintext, ChatRecord.class);
-        }
-        catch(IllegalArgumentException e)
-        {
-            throw new CryptographyException("Malformed chat record", e);
-        }
     }
 
     /**
