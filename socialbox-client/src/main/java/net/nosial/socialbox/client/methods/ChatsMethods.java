@@ -88,7 +88,7 @@ import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
-import net.nosial.socialbox.objects.inbox.NotificationLink;
+import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.spaces.JoinRequest;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
@@ -3175,8 +3175,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     private static ChatAddress linkedChat(NotificationEntry entry)
     {
-        NotificationLink link = entry.content().link();
-        ChatAddress chat = link == null || !FunctionSet.CHATS.getName().equals(link.set()) ? null : ChatAddress.parse(link.address());
+        Hotlink link = entry.content().link();
+        ChatAddress chat = link != null && link.target() instanceof ChatAddress linked ? linked : null;
         if(chat == null || chat.isPrivate() || !entry.sender().isHost() || !chat.domain().equals(entry.sender().domain()))
         {
             throw new IllegalArgumentException("The notification names no chat of its sender");
@@ -3263,8 +3263,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
 
         String title = state.getSettings() == null || state.getSettings().title() == null ? "a private group" : state.getSettings().title();
         String text = content == null ? null : NotificationContent.excerpt(content.text());
-        NotificationLink link = new NotificationLink(FunctionSet.CHATS.getName(),
-                chat.toString(), String.valueOf(message.messageUuid()));
+        Hotlink link = Hotlink.item(chat, message.messageUuid());
         UUID thread = NotificationContent.threadUuid(this.self(), chat.topic());
         List<Map.Entry<PeerAddress, String>> targets = notified.entrySet().stream().limit(MAX_PRIVATE_NOTIFIED).toList();
         Thread.ofVirtual().name("socialbox-chats-notify").start(() ->
