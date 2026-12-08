@@ -41,4 +41,14 @@ public interface SpaceSubscriptionInterface
      * @return The secret, null if not the owner.
      */
     byte[] ownerSecret();
+
+    /**
+     * Returns this subscription with another log head and other keys.
+     *
+     * @param head The log head.
+     * @param secrets The secrets.
+     * @param ownerSecret The owner secret, null if not the owner.
+     * @return The subscription.
+     */
+    SpaceSubscriptionInterface withKeys(AccountLogHead head, List<SpaceSecrets> secrets, byte[] ownerSecret);
 }
