@@ -13,16 +13,17 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Finds the accounts a chat message's text mentions, {@code @alice@coffee.com} and the plain {@code alice@coffee.com}
- * alike. They are the account hotlinks of the text (section 2.8) outside URLs and code, so a board, chat, item or file
- * hotlink is never a mention. Each becomes a {@code mention} entity and an entry of the content's {@code mentions},
- * which is what a public group's origin notifies, and what a private group's members notify each other of.
- */
 public final class ChatMentions
 {
     /**
-     * A mention found in a text.
+     * Represents a mention span found in chat text.
+     * <p>
+     * The span uses zero-based text offsets, with {@code start} inclusive and {@code end} exclusive, and is associated
+     * with the peer address matched by that range.
+     *
+     * @param start The inclusive start offset of the span.
+     * @param end The exclusive end offset of the span.
+     * @param address The peer address mentioned by the span.
      */
     private record Span(int start, int end, PeerAddress address)
     {
@@ -92,12 +93,16 @@ public final class ChatMentions
             return content;
         }
 
-        return new ChatContent(content.type(), content.text(), entities, List.copyOf(mentions), content.items(), content.forward(), content.reaction(),
-                content.key(), content.epoch(), content.alias());
+        return new ChatContent(content.text(), entities, List.copyOf(mentions), content.items(), content.forward(), content.reaction(), content.key(), content.epoch(), content.alias());
     }
 
     /**
-     * Finds the mentions of a text outside links and outside spans existing entities cover.
+     * Returns mention spans found in a text, excluding account hotlinks that overlap existing link, code, preformatted,
+     * mention, or command entities.
+     *
+     * @param text The text to scan, may be null.
+     * @param entities The existing entities whose protected ranges are not replaced.
+     * @return The found mention spans.
      */
     private static List<Span> spans(String text, List<ChatEntity> entities)
     {
