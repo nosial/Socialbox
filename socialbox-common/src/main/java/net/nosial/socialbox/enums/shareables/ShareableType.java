@@ -26,9 +26,9 @@ public enum ShareableType implements NamedEnumInterface
     CONTACT("contact"),
 
     /**
-     * A board or group chat, offered to join (public) or to ask to join (private).
+     * A hotlink (an account, a space, an item or a file), shown as a card from what its origin holds.
      */
-    SPACE("space");
+    LINK("link");
 
     private final String name;
 
