@@ -153,4 +153,38 @@ public final class Validate
             return false;
         }
     }
+
+    /**
+     * Returns whether a value is a label (a title or name shown to people): not blank, at most {@code max} UTF-16 code
+     * units, and free of control characters and of the bidi controls that reorder text, so one label cannot pose as
+     * another. Joiners stay allowed for emoji.
+     *
+     * @param value The label, may be null.
+     * @param max The most UTF-16 code units.
+     * @return True if valid.
+     */
+    public static boolean text(String value, int max)
+    {
+        return value != null && !value.isBlank() && value.length() <= max && value.codePoints().noneMatch(Validate::isHidden);
+    }
+
+    /**
+     * Returns whether a value is absent or a label, as {@link #text(String, int)} says.
+     *
+     * @param value The label, may be null.
+     * @param max The most UTF-16 code units.
+     * @return True if null or valid.
+     */
+    public static boolean optionalText(String value, int max)
+    {
+        return value == null || text(value, max);
+    }
+
+    /**
+     * Returns whether a code point is a control character or a bidi control.
+     */
+    private static boolean isHidden(int point)
+    {
+        return Character.isISOControl(point) || point == 0x061C || point == 0x200E || point == 0x200F || (point >= 0x202A && point <= 0x202E) || (point >= 0x2066 && point <= 0x2069);
+    }
 }
