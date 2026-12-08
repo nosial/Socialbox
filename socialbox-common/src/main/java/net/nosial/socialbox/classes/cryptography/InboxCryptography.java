@@ -1,7 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
 import net.nosial.socialbox.exceptions.CryptographyException;
-
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -10,6 +9,7 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.accounts.Witness;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
@@ -34,17 +34,17 @@ public final class InboxCryptography
      * @param generation The generation of that key.
      * @param summary The summary.
      * @param message The message.
+     * @param witness What the sender saw (section 5.8), null for a host's notification.
      * @return The delivery.
      */
-    public static Delivery seal(PeerAddress sender, SigningKeyPair senderSession, PeerAddress recipient, TypedKey encryptionKey, long generation,
-                                MessageSummary summary, Message message)
+    public static Delivery seal(PeerAddress sender, SigningKeyPair senderSession, PeerAddress recipient, TypedKey encryptionKey, long generation, MessageSummary summary, Message message, Witness witness)
     {
         UUID deliveryUuid = Uuids.generate();
         byte[] messageKey = Cryptography.randomBytes(Cryptography.KEY_LENGTH);
         byte[] summaryBytes = Codec.encode(Encoding.MSGPACK, summary);
         byte[] bodyBytes = Codec.encode(Encoding.MSGPACK, message);
         InboxCategory category = summary.type() == null ? InboxCategory.UNKNOWN : summary.type().getCategory();
-        InboxStamp stamp = InboxStamp.create(sender, recipient, deliveryUuid, message.messageUuid(), category, Cryptography.hash(summaryBytes), Cryptography.hash(bodyBytes), message.time(), senderSession);
+        InboxStamp stamp = InboxStamp.create(sender, recipient, deliveryUuid, message.messageUuid(), category, Cryptography.hash(summaryBytes), Cryptography.hash(bodyBytes), message.time(), witness, senderSession);
         SealedKey key = SealCryptography.seal(DomainLabel.INBOX_KEY, keyContext(recipient, deliveryUuid, generation), recipient, encryptionKey, messageKey);
         byte[] sealedSummary = Cryptography.seal(messageKey, SyncCryptography.pad(new LpWriter().lp(summaryBytes).lp(Codec.encode(Encoding.MSGPACK, stamp))
                 .toByteArray()), LpWriter.label(DomainLabel.INBOX_SUMMARY).uuid(deliveryUuid).toByteArray());
@@ -137,7 +137,12 @@ public final class InboxCryptography
     }
 
     /**
-     * Builds the context the message key's seal is bound to.
+     * Builds the encoded context used for sealing or opening a delivery key.
+     *
+     * @param recipient The delivery recipient.
+     * @param deliveryUuid The delivery UUID.
+     * @param generation The recipient encryption key generation.
+     * @return The encoded key context bytes.
      */
     private static byte[] keyContext(PeerAddress recipient, UUID deliveryUuid, long generation)
     {
