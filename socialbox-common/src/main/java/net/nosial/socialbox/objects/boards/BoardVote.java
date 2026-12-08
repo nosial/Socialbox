@@ -52,9 +52,9 @@ public record BoardVote(BoardAddress board, UUID itemUuid, PeerAddress voter, in
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.BOARD_VOTE)
-                .str(this.board == null ? null : this.board.toString())
+                .str(this.board)
                 .uuid(this.itemUuid)
-                .str(this.voter == null ? null : this.voter.toString())
+                .str(this.voter)
                 .integer(this.value)
                 .integer(this.time)
                 .key(this.signer)
