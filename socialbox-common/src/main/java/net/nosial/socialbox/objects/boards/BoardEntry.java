@@ -1,8 +1,7 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.interfaces.SpaceEntryInterface;
-import net.nosial.socialbox.classes.Uuids;
-import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -39,9 +38,7 @@ import java.util.UUID;
  * @param signature The signature.
  */
 public record BoardEntry(BoardAddress board, long seq, byte[] prev, BoardEntryType type, PeerAddress actor, PeerAddress target, SpaceRole role,
-                         List<SpacePermission> permissions, BoardSettings settings, UUID itemUuid, long until, long time, TypedKey signer,
-                         byte[] signature)
-        implements SpaceEntryInterface
+                         List<SpacePermission> permissions, BoardSettings settings, UUID itemUuid, long until, long time, TypedKey signer, byte[] signature) implements SpaceEntryInterface
 {
     /**
      * Normalizes the permissions.
@@ -101,42 +98,21 @@ public record BoardEntry(BoardAddress board, long seq, byte[] prev, BoardEntryTy
                 session.sign(unsigned.tbs()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
+    @Override
+    public SpaceAddressInterface space()
+    {
+        return this.board;
+    }
+
     @Override
     public byte[] tbs()
     {
-        LpWriter writer = LpWriter.label(DomainLabel.BOARD_ENTRY)
-                .str(this.board == null ? null : this.board.toString())
-                .integer(this.seq)
-                .lp(this.prev)
-                .str(this.type == null ? null : this.type.getName())
-                .str(this.actor == null ? null : this.actor.toString())
-                .str(this.target == null ? null : this.target.toString())
-                .str(this.role == null ? null : this.role.getName())
-                .integer(this.permissions.size());
-        this.permissions.forEach(permission -> writer.str(permission.getName()));
-        writer.bool(this.settings != null);
-        if(this.settings != null)
-        {
-            this.settings.writeTo(writer);
-        }
-
-        writer.uuid(this.itemUuid).integer(this.time).integer(this.until).key(this.signer);
-
-        return writer.toByteArray();
+        return SpaceEntryInterface.tbs(DomainLabel.BOARD_ENTRY, this);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
-        return this.board != null && this.seq >= 0 && this.type != null && this.type != BoardEntryType.UNKNOWN && this.actor != null &&
-                !this.actor.isHost() && (this.seq == 0) == (this.prev.length == 0) && (this.settings == null || this.settings.isValid()) &&
-                (this.itemUuid == null || Uuids.isValid(this.itemUuid)) && this.until >= 0 &&
-                (this.until == 0 || this.type == BoardEntryType.BAN || this.type == BoardEntryType.MUTE);
+        return SpaceEntryInterface.isWellFormed(this, BoardEntryType.UNKNOWN);
     }
 }
