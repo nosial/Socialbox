@@ -117,10 +117,10 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     public byte[] tbs()
     {
         LpWriter writer = LpWriter.label(DomainLabel.ACCOUNT_LOG_ENTRY)
-                .str(this.address == null ? null : this.address.toString())
+                .str(this.address)
                 .integer(this.seq)
                 .lp(this.prev)
-                .str(this.type == null ? null : this.type.getName())
+                .str(this.type)
                 .key(this.key)
                 .key(this.kexKey)
                 .integer(this.members.size());
