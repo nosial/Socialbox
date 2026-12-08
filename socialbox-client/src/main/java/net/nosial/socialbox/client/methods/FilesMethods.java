@@ -152,6 +152,19 @@ public final class FilesMethods extends AbstractMethods
     }
 
     /**
+     * Describes a file this session may read without opening it. A file of a public space's container comes with the
+     * items that reference it.
+     *
+     * @param fileUuid The file.
+     * @return The file.
+     * @throws SocialboxException With NOT_FOUND if the file is unknown, unfinished, deleted or not readable.
+     */
+    public FileInfo getInfo(UUID fileUuid)
+    {
+        return this.call(StandardMethod.FILES_GET_INFO, parameters("file_uuid", fileUuid), FileInfo.class);
+    }
+
+    /**
      * Deletes files.
      *
      * @param fileUuids The files.
@@ -250,8 +263,7 @@ public final class FilesMethods extends AbstractMethods
 
         int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
         FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), null);
-        FileReference reference = new FileReference(this.client.getDomain(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size,
-                chunkSize);
+        FileReference reference = new FileReference(this.client.requireAddress().toString(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
         long now = System.currentTimeMillis();
         FileEntry entry = FileEntry.of(reference, folderUuid, now);
         this.putEntry(entry);
@@ -268,7 +280,8 @@ public final class FilesMethods extends AbstractMethods
      * @param source The file to upload.
      * @param name The file name.
      * @param contentType The media type.
-     * @param container The container, e.g. {@code board:!technology@coffee.com}.
+     * @param container The container, e.g. {@code !technology@coffee.com}; it is the location of the file, except a
+     *                  direct chat's, whose files are located at their uploader.
      * @param proof Makes the container's proof for filesCreate, null for containers that need none.
      * @return The uploaded file.
      */
@@ -286,7 +299,8 @@ public final class FilesMethods extends AbstractMethods
 
         int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
         FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), container, proof == null ? null : proof.get());
-        FileReference reference = new FileReference(this.client.getDomain(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
+        String location = container != null && container.indexOf('@') > 0 ? container : this.client.requireAddress().toString();
+        FileReference reference = new FileReference(location, upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
         this.transferChunks(reference, source, upload);
         this.complete(reference.fileUuid());
         return reference;
@@ -758,7 +772,7 @@ public final class FilesMethods extends AbstractMethods
     public FileEntry moveEntry(FileEntry entry, String name, UUID folderUuid)
     {
         FileReference reference = entry.reference();
-        FileEntry moved = new FileEntry(new FileReference(reference.host(), reference.fileUuid(), reference.key(), name, reference.contentType(),
+        FileEntry moved = new FileEntry(new FileReference(reference.location(), reference.fileUuid(), reference.key(), name, reference.contentType(),
                 reference.size(), reference.chunkSize()), folderUuid, entry.media(), entry.trashed(), entry.starred(), entry.created(), System.currentTimeMillis());
         this.putEntry(moved);
         return moved;
