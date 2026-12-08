@@ -16,43 +16,27 @@ public enum SharedCategory implements NamedEnumInterface
      * A category of a newer protocol minor; filed in Shared itself.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown"),
+    UNKNOWN,
 
     /**
      * Plain files.
      */
-    FILES("files"),
+    FILES,
 
     /**
      * Images, videos, recordings.
      */
-    MEDIA("media"),
+    MEDIA,
 
     /**
      * Contacts.
      */
-    CONTACTS("contacts"),
+    CONTACTS,
 
     /**
      * Hotlinks (accounts, spaces, items, files).
      */
-    LINKS("links");
-
-    private final String name;
-
-    SharedCategory(String name)
-    {
-        this.name = name;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String getName()
-    {
-        return this.name;
-    }
+    LINKS;
 
     /**
      * Returns the category of what a message shares: that of its first shareable.
