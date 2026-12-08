@@ -1,5 +1,7 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.interfaces.SpaceInviteInterface;
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.enums.chats.ChatType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
@@ -41,7 +43,7 @@ import java.util.UUID;
  */
 public record ChatInvite(ChatType type, ChatAddress chat, UUID chatUuid, byte[] key, long epoch, byte[] nonce, List<SpaceSecrets> secrets,
                          List<HostKey> hostKeys, AccountLogHead logHead, SpaceRole role, byte[] ownerSecret, PeerAddress inviter,
-                         Alias alias, List<SpacePermission> permissions)
+                         Alias alias, List<SpacePermission> permissions) implements SpaceInviteInterface
 {
     /**
      * Normalizes the lists.
@@ -51,5 +53,11 @@ public record ChatInvite(ChatType type, ChatAddress chat, UUID chatUuid, byte[] 
         secrets = secrets == null ? List.of() : List.copyOf(secrets);
         hostKeys = hostKeys == null ? List.of() : List.copyOf(hostKeys);
         permissions = permissions == null ? List.of() : List.copyOf(permissions);
+    }
+
+    @Override
+    public SpaceAddressInterface space()
+    {
+        return this.chat;
     }
 }
