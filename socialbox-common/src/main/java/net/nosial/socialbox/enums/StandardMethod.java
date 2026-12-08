@@ -50,6 +50,16 @@ public enum StandardMethod implements NamedEnumInterface
     GET_ACCOUNT_LOG("getAccountLog"),
 
     /**
+     * Returns where a local account stands in this domain's transparency log, with its proofs.
+     */
+    TRANSPARENCY_GET_PROOF("transparencyGetProof"),
+
+    /**
+     * Returns the proof that this domain's transparency history of one size is a prefix of a larger one.
+     */
+    TRANSPARENCY_GET_CONSISTENCY("transparencyGetConsistency"),
+
+    /**
      * Verifies a content signature made by one of a peer's sessions.
      */
     VERIFY_SIGNATURE("verifySignature"),
