@@ -31,19 +31,6 @@ public final class BoardRules
     }
 
     /**
-     * Returns whether an account has a permission ({@link SpaceRoles#has}).
-     *
-     * @param state The board.
-     * @param account The account.
-     * @param permission The permission.
-     * @return True if it has it.
-     */
-    public static boolean has(BoardState state, PeerAddress account, SpacePermission permission)
-    {
-        return SpaceRoles.has(state, account, permission);
-    }
-
-    /**
      * Returns whether an account may write at all, not banned, and of the board's domain unless the board lets other
      * domains write (the owner and administrators always may).
      *
@@ -81,8 +68,6 @@ public final class BoardRules
         SpaceRole role = state.roleOf(account);
         if(account != null && account.isBot())
         {
-            // A bot takes part only as an administrator, invited by whoever manages members, with the permissions it was
-            // invited with
             return role == SpaceRole.ADMIN;
         }
 
@@ -112,7 +97,7 @@ public final class BoardRules
         return switch(state.getSettings().posting())
         {
             case OWNERS -> role == SpaceRole.OWNER;
-            case ADMINS -> has(state, account, SpacePermission.POST);
+            case ADMINS -> SpaceRoles.has(state, account, SpacePermission.POST);
             case MEMBERS -> role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER;
             case EVERYONE -> participates(state, account);
         };
@@ -152,19 +137,6 @@ public final class BoardRules
     public static boolean canVote(BoardState state, PeerAddress account)
     {
         return canWrite(state, account) && state.getMutedBy(account) == null && state.getSettings().votes() && participates(state, account);
-    }
-
-    /**
-     * Returns whether an account may moderate an item of an author ({@link SpaceRoles#canModerate}).
-     *
-     * @param state The board.
-     * @param actor The moderating account.
-     * @param author The item's author.
-     * @return True if allowed, given the matching permission.
-     */
-    public static boolean canModerate(BoardState state, PeerAddress actor, PeerAddress author)
-    {
-        return SpaceRoles.canModerate(state, actor, author);
     }
 
     /**
@@ -222,8 +194,7 @@ public final class BoardRules
 
         return switch(entry.type())
         {
-            case SETTINGS -> entry.settings() != null && entry.settings().isValid() && has(state, actor, SpacePermission.SETTINGS) ? null :
-                    "Not allowed to change the settings";
+            case SETTINGS -> entry.settings() != null && entry.settings().isValid() && SpaceRoles.has(state, actor, SpacePermission.SETTINGS) ? null : "Not allowed to change the settings";
             case ROLE -> SpaceRoles.checkRole(state, actor, target, entry.role(), entry.permissions());
             case TRANSFER -> SpaceRoles.checkTransfer(state, actor, target, state.getType() != BoardType.PERSONAL);
             case INVITE -> SpaceRoles.checkInvite(state, actor, target, entry.role(), entry.permissions());
@@ -232,23 +203,22 @@ public final class BoardRules
             case BAN, UNBAN, MUTE, UNMUTE -> SpaceRoles.checkRestriction(state, entry.type().getName(), actor, target, entry.until(), entry.time());
             case JOIN -> checkJoin(state, actor);
             case DELETE -> state.getType() == BoardType.PERSONAL ? "A personal board lasts as long as its account" : SpaceRoles.checkDelete(state, actor);
-            case REMOVE_ITEM, RESTORE_ITEM, LOCK, UNLOCK -> entry.itemUuid() != null && has(state, actor, SpacePermission.MODERATE) &&
-                    canModerate(state, actor, target) ? null : "Not allowed to moderate this item";
-            case PIN, UNPIN -> entry.itemUuid() != null && has(state, actor, SpacePermission.PIN) && canModerate(state, actor, target) ? null :
-                    "Not allowed to pin this item";
-            case REKEY, PURGE -> state.getType() == BoardType.PRIVATE && has(state, actor, SpacePermission.MEMBERS) ? null :
-                    "Only the owner and administrators who manage members rekey or purge a private board";
+            case REMOVE_ITEM, RESTORE_ITEM, LOCK, UNLOCK -> SpaceRoles.checkItemAction(state, actor, target, entry.itemUuid(), SpacePermission.MODERATE, "Not allowed to moderate this item");
+            case PIN, UNPIN -> SpaceRoles.checkItemAction(state, actor, target, entry.itemUuid(), SpacePermission.PIN, "Not allowed to pin this item");
+            case REKEY, PURGE -> state.getType() == BoardType.PRIVATE && SpaceRoles.has(state, actor, SpacePermission.MEMBERS) ? null : "Only the owner and administrators who manage members rekey or purge a private board";
             default -> "Unknown entry type";
         };
     }
 
     /**
-     * Checks a join, an invited account accepts its invitation (bots never join private boards).
+     * Checks whether a visitor may join the board by accepting an invitation.
+     *
+     * @param state The board before the join.
+     * @param actor The account attempting to join.
+     * @return Why the join is refused, null if allowed.
      */
     private static String checkJoin(BoardState state, PeerAddress actor)
     {
-        // An administrator always may write (remote = false only keeps other domains' members out), so an
-        // invitation as administrator is accepted from any domain
         SpaceInvitation invitation = state.getInvitation(actor);
         if(state.roleOf(actor) != SpaceRole.VISITOR || invitation == null || state.isDeleted() || (!invitation.isAdmin() && !canWrite(state, actor)))
         {
@@ -320,8 +290,7 @@ public final class BoardRules
             return "The entry does not name the item's author";
         }
 
-        boolean postsOnly = entry.type() == BoardEntryType.PIN || entry.type() == BoardEntryType.UNPIN || entry.type() == BoardEntryType.LOCK ||
-                entry.type() == BoardEntryType.UNLOCK;
+        boolean postsOnly = entry.type() == BoardEntryType.PIN || entry.type() == BoardEntryType.UNPIN || entry.type() == BoardEntryType.LOCK || entry.type() == BoardEntryType.UNLOCK;
         return postsOnly && item.type() != BoardItemType.POST ? "Only posts are pinned or locked" : null;
     }
 
