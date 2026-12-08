@@ -1,0 +1,243 @@
+package net.nosial.socialbox.objects.spaces;
+
+import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Who is who in a space, as its log says. It holds the owner, the administrators and their permissions, the members a
+ * log keeps, the pending invitations, and the bans and mutes. Boards and chats replay their membership entries
+ * ({@code create}, {@code role}, {@code transfer}, {@code invite}, {@code withdraw}, {@code decline}, {@code join},
+ * {@code leave}, {@code ban}, {@code unban}, {@code mute}, {@code unmute}) the same way, here; whether an entry is
+ * allowed is decided before, by their rules. Immutable.
+ *
+ * @param owner The owner, null before the space is created.
+ * @param admins The administrators and their permissions.
+ * @param members The members the log keeps (a private space's; public spaces keep none in the log).
+ * @param invited The pending invitations.
+ * @param banned The bans, including ones that have ended (callers ask with a time).
+ * @param muted The mutes, including ones that have ended.
+ */
+public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermission>> admins, Set<PeerAddress> members,
+                              Map<PeerAddress, SpaceInvitation> invited, Map<PeerAddress, SpaceRestriction> banned, Map<PeerAddress, SpaceRestriction> muted)
+{
+    /**
+     * The membership of a space before its first entry.
+     */
+    public static final SpaceMembership EMPTY = owned(null);
+
+    /**
+     * Returns the membership of a space owned by an account and nobody else (a personal board before its first entry).
+     *
+     * @param owner The owner, may be null.
+     * @return The membership.
+     */
+    public static SpaceMembership owned(PeerAddress owner)
+    {
+        return new SpaceMembership(owner, Map.of(), Set.of(), Map.of(), Map.of(), Map.of());
+    }
+
+    /**
+     * Applies one membership entry, already allowed by the space's rules. Bans and mutes that ended by the entry's time
+     * are gone for good after it. Entries that are not about membership change nothing.
+     *
+     * @param type The entry's type ({@code CREATE}, {@code ROLE}, ...), as its enum constant's name.
+     * @param actor The account that wrote the entry.
+     * @param target The account it acts on, may be null.
+     * @param role The role it names, may be null.
+     * @param permissions The administrator permissions it names, may be empty.
+     * @param time The entry's time (ms).
+     * @param until When a ban or mute it places ends (ms), 0 for never.
+     * @param keepsMembers Whether the log keeps the space's plain members (private spaces; public chats keep them in a
+     *                     roster instead).
+     * @return The membership after the entry.
+     */
+    public SpaceMembership apply(String type, PeerAddress actor, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long time, long until, boolean keepsMembers)
+    {
+        PeerAddress owner = this.owner;
+        Map<PeerAddress, Set<SpacePermission>> admins = new HashMap<>(this.admins);
+        Set<PeerAddress> members = new HashSet<>(this.members);
+        Map<PeerAddress, SpaceInvitation> invited = new HashMap<>(this.invited);
+        Map<PeerAddress, SpaceRestriction> banned = new HashMap<>(this.banned);
+        Map<PeerAddress, SpaceRestriction> muted = new HashMap<>(this.muted);
+        banned.values().removeIf(restriction -> !restriction.holdsAt(time));
+        muted.values().removeIf(restriction -> !restriction.holdsAt(time));
+        switch(type)
+        {
+            case "CREATE" -> owner = actor;
+            case "ROLE" ->
+            {
+                // A role change answers for the account, and removal ends a pending invitation (core section 15.2)
+                admins.remove(target);
+                members.remove(target);
+                invited.remove(target);
+                if(role == SpaceRole.ADMIN)
+                {
+                    admins.put(target, permissions(permissions));
+                }
+                else if(role == SpaceRole.MEMBER && keepsMembers)
+                {
+                    members.add(target);
+                }
+            }
+            case "TRANSFER" ->
+            {
+                // The old owner stays as an administrator holding every permission
+                admins.remove(target);
+                members.remove(target);
+                admins.put(owner, Collections.unmodifiableSet(EnumSet.complementOf(EnumSet.of(SpacePermission.UNKNOWN))));
+                owner = target;
+            }
+            case "INVITE" -> invited.put(target, new SpaceInvitation(actor, role == SpaceRole.ADMIN ? SpaceRole.ADMIN : SpaceRole.MEMBER,
+                    role == SpaceRole.ADMIN ? permissions(permissions) : Set.of()));
+            case "WITHDRAW" -> invited.remove(target);
+            case "DECLINE" -> invited.remove(actor);
+            case "JOIN" ->
+            {
+                SpaceInvitation invitation = invited.remove(actor);
+                if(invitation != null && invitation.isAdmin())
+                {
+                    // An invitation as administrator applies its role and permissions as it is accepted
+                    admins.put(actor, permissions(List.copyOf(invitation.permissions())));
+                }
+                else if(keepsMembers)
+                {
+                    members.add(actor);
+                }
+            }
+            case "LEAVE" ->
+            {
+                admins.remove(actor);
+                members.remove(actor);
+            }
+            case "BAN" ->
+            {
+                admins.remove(target);
+                members.remove(target);
+                invited.remove(target);
+                muted.remove(target);
+                banned.put(target, new SpaceRestriction(actor, time, until));
+            }
+            case "UNBAN" -> banned.remove(target);
+            case "MUTE" -> muted.put(target, new SpaceRestriction(actor, time, until));
+            case "UNMUTE" -> muted.remove(target);
+            default ->
+            {
+            }
+        }
+
+        return new SpaceMembership(owner, Collections.unmodifiableMap(admins), Collections.unmodifiableSet(members), Collections.unmodifiableMap(invited),
+                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted));
+    }
+
+    /**
+     * Returns an account's role at a time.
+     *
+     * @param account The account, null for anonymous readers.
+     * @param now The time bans are decided at (ms).
+     * @return The role.
+     */
+    public SpaceRole roleOf(PeerAddress account, long now)
+    {
+        if(account == null)
+        {
+            return SpaceRole.VISITOR;
+        }
+
+        if(account.equals(this.owner))
+        {
+            return SpaceRole.OWNER;
+        }
+
+        if(this.bannedBy(account, now) != null)
+        {
+            return SpaceRole.BANNED;
+        }
+
+        if(this.admins.containsKey(account))
+        {
+            return SpaceRole.ADMIN;
+        }
+
+        return this.members.contains(account) ? SpaceRole.MEMBER : SpaceRole.VISITOR;
+    }
+
+    /**
+     * Returns who banned an account, while the ban holds.
+     *
+     * @param account The account.
+     * @param now The time (ms).
+     * @return The account that placed the ban, or null.
+     */
+    public PeerAddress bannedBy(PeerAddress account, long now)
+    {
+        SpaceRestriction ban = account == null ? null : this.banned.get(account);
+        return ban != null && ban.holdsAt(now) ? ban.by() : null;
+    }
+
+    /**
+     * Returns who muted an account, while the mute holds.
+     *
+     * @param account The account.
+     * @param now The time (ms).
+     * @return The account that placed the mute, or null.
+     */
+    public PeerAddress mutedBy(PeerAddress account, long now)
+    {
+        SpaceRestriction mute = account == null ? null : this.muted.get(account);
+        return mute != null && mute.holdsAt(now) ? mute.by() : null;
+    }
+
+    /**
+     * Returns the bans that hold at a time.
+     *
+     * @param now The time (ms).
+     * @return The bans.
+     */
+    public Map<PeerAddress, SpaceRestriction> bansAt(long now)
+    {
+        return SpaceRestriction.holding(this.banned, now);
+    }
+
+    /**
+     * Returns the mutes that hold at a time.
+     *
+     * @param now The time (ms).
+     * @return The mutes.
+     */
+    public Map<PeerAddress, SpaceRestriction> mutesAt(long now)
+    {
+        return SpaceRestriction.holding(this.muted, now);
+    }
+
+    /**
+     * Returns how many accounts the log names as owner, administrators and members.
+     *
+     * @return The count.
+     */
+    public int size()
+    {
+        return (this.owner == null ? 0 : 1) + this.admins.size() + this.members.size();
+    }
+
+    /**
+     * Normalizes administrator permissions, dropping unknown ones.
+     *
+     * @param permissions The permissions.
+     * @return The set.
+     */
+    public static Set<SpacePermission> permissions(List<SpacePermission> permissions)
+    {
+        Set<SpacePermission> set = permissions == null || permissions.isEmpty() ? EnumSet.noneOf(SpacePermission.class) : EnumSet.copyOf(permissions);
+        set.remove(SpacePermission.UNKNOWN);
+        return Collections.unmodifiableSet(set);
+    }
+}
