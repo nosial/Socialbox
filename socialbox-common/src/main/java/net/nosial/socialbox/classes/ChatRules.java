@@ -7,6 +7,7 @@ import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
 import net.nosial.socialbox.objects.Alias;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatEntry;
@@ -214,8 +215,7 @@ public final class ChatRules
         SpaceStateInterface roles = state.isPrivate() || target == null ? state : asMember(state, target);
         return switch(entry.type())
         {
-            case SETTINGS -> entry.settings() != null && entry.settings().isValid() && SpaceRoles.has(state, actor, SpacePermission.SETTINGS) ?
-                    null : "Not allowed to change the settings";
+            case SETTINGS -> entry.settings() != null && entry.settings().isValid() && SpaceRoles.has(state, actor, SpacePermission.SETTINGS) ? null : "Not allowed to change the settings";
             case ROLE -> !state.isPrivate() && entry.role() == SpaceRole.MEMBER && state.roleOf(target) != SpaceRole.ADMIN ?
                     "Public chats keep their members in a roster" : SpaceRoles.checkRole(roles, actor, target, entry.role(), entry.permissions());
             case TRANSFER -> SpaceRoles.checkTransfer(roles, actor, target, true);
@@ -225,12 +225,9 @@ public final class ChatRules
             case JOIN -> checkJoin(state, actor);
             case DELETE -> SpaceRoles.checkDelete(state, actor);
             case LEAVE -> state.isPrivate() ? SpaceRoles.checkMembership(state, "leave", actor, target) : "Public chats keep their members in a roster";
-            case PIN, UNPIN -> entry.messageUuid() != null && SpaceRoles.has(state, actor, SpacePermission.PIN) && SpaceRoles.canModerate(state, actor,
-                    target) ? null : "Not allowed to pin this message";
-            case REMOVE_MESSAGE, RESTORE_MESSAGE -> entry.messageUuid() != null && SpaceRoles.has(state, actor, SpacePermission.MODERATE) &&
-                    SpaceRoles.canModerate(state, actor, target) ? null : "Not allowed to moderate this message";
-            case REKEY, PURGE -> state.isPrivate() && SpaceRoles.has(state, actor, SpacePermission.MEMBERS) ? null :
-                    "Only the owner and administrators who manage members rekey or purge a private chat";
+            case PIN, UNPIN -> SpaceRoles.checkItemAction(state, actor, target, entry.messageUuid(), SpacePermission.PIN, "Not allowed to pin this message");
+            case REMOVE_MESSAGE, RESTORE_MESSAGE -> SpaceRoles.checkItemAction(state, actor, target, entry.messageUuid(), SpacePermission.MODERATE, "Not allowed to moderate this message");
+            case REKEY, PURGE -> state.isPrivate() && SpaceRoles.has(state, actor, SpacePermission.MEMBERS) ? null : "Only the owner and administrators who manage members rekey or purge a private chat";
             default -> "Unknown entry type";
         };
     }
@@ -463,6 +460,24 @@ public final class ChatRules
             public boolean isPrivate()
             {
                 return false;
+            }
+
+            @Override
+            public Set<PeerAddress> getMembers()
+            {
+                return state.getMembers();
+            }
+
+            @Override
+            public long getSeq()
+            {
+                return state.getSeq();
+            }
+
+            @Override
+            public AccountLogHead getHead()
+            {
+                return state.getHead();
             }
         };
     }
