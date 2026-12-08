@@ -12,41 +12,25 @@ public enum AliasRole implements NamedEnumInterface
      * A role of a newer protocol minor; shown as a participant.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown"),
+    UNKNOWN,
 
     /**
      * Whom the message is from on the other network; the signed sender relays it.
      */
-    FROM("from"),
+    FROM,
 
     /**
      * A recipient on the other network.
      */
-    TO("to"),
+    TO,
 
     /**
      * A copied recipient on the other network.
      */
-    CC("cc"),
+    CC,
 
     /**
      * Someone the message is about or who took part (a notification's commenters, a thread's members).
      */
-    PARTICIPANT("participant");
-
-    private final String name;
-
-    AliasRole(String name)
-    {
-        this.name = name;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String getName()
-    {
-        return this.name;
-    }
+    PARTICIPANT;
 }
