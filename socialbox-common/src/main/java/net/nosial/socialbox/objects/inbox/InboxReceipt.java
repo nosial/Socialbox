@@ -47,7 +47,7 @@ public record InboxReceipt(PeerAddress recipient, UUID deliveryUuid, long receiv
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.INBOX_RECEIPT)
-                .str(this.recipient == null ? null : this.recipient.toString())
+                .str(this.recipient)
                 .uuid(this.deliveryUuid)
                 .integer(this.received)
                 .key(this.hostKey)
