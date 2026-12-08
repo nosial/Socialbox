@@ -62,10 +62,8 @@ public enum InformationFieldName implements NamedEnumInterface
      */
     ACCENT_COLOR(PrivacyState.PUBLIC);
 
-    /**
-     * The maximum length of any information field value.
-     */
     public static final int MAX_VALUE_LENGTH = 8192;
+    public static final int MAX_NAME_LENGTH = 50;
 
 
     private final PrivacyState defaultPrivacy;
@@ -121,8 +119,8 @@ public enum InformationFieldName implements NamedEnumInterface
 
         return switch(this)
         {
-            case DISPLAY_NAME -> value.length() >= 3 && value.length() <= 50;
-            case FIRST_NAME, MIDDLE_NAME, LAST_NAME -> value.length() >= 2 && value.length() <= 50;
+            case DISPLAY_NAME -> value.length() >= 3 && Validate.text(value, MAX_NAME_LENGTH);
+            case FIRST_NAME, MIDDLE_NAME, LAST_NAME -> value.length() >= 2 && Validate.text(value, MAX_NAME_LENGTH);
             case EMAIL_ADDRESS -> Validate.emailAddress(value);
             case PHONE_NUMBER -> Validate.telephoneNumber(value);
             case BIRTHDAY -> Validate.pastDate(value);
