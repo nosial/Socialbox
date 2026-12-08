@@ -1,5 +1,7 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.interfaces.SpaceInviteInterface;
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
@@ -25,13 +27,24 @@ import java.util.List;
  * @param permissions The administrator permissions offered with the administrator role. They are only shown, because
  *                    the signed {@code invite} entry in the board's log is what applies them, and members check it.
  */
-public record BoardInvite(BoardAddress board, byte[] nonce, List<SpaceSecrets> secrets, List<HostKey> hostKeys, AccountLogHead logHead, SpaceRole role, byte[] ownerSecret, List<SpacePermission> permissions)
+public record BoardInvite(BoardAddress board, byte[] nonce, List<SpaceSecrets> secrets, List<HostKey> hostKeys, AccountLogHead logHead, SpaceRole role, byte[] ownerSecret, List<SpacePermission> permissions) implements SpaceInviteInterface
 {
     /**
      * Normalizes the permissions.
      */
     public BoardInvite
     {
+        secrets = secrets == null ? List.of() : List.copyOf(secrets);
+        hostKeys = hostKeys == null ? List.of() : List.copyOf(hostKeys);
         permissions = permissions == null ? List.of() : List.copyOf(permissions);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public SpaceAddressInterface space()
+    {
+        return this.board;
     }
 }
