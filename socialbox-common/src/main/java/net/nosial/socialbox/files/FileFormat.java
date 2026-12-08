@@ -274,8 +274,6 @@ public final class FileFormat
         return readHeader(new DataInputStream(Channels.newInputStream(channel)));
     }
 
-    // Sections
-
     /**
      * Encodes a section's frame.
      *
@@ -407,8 +405,7 @@ public final class FileFormat
     public static void writeAtomically(Path path, byte[] bytes) throws IOException
     {
         Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
-        try(FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE))
+        try(FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE))
         {
             writeFully(channel, 0, bytes);
             channel.force(true);
@@ -416,8 +413,6 @@ public final class FileFormat
 
         Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
-
-    // Keys
 
     /**
      * Builds the properties that lock a new file key, one wrap per lock.
@@ -536,8 +531,6 @@ public final class FileFormat
 
         return ids;
     }
-
-    // Sealing
 
     /**
      * Returns what a sealed payload is bound to,
