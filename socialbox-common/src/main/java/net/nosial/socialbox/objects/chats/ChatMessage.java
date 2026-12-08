@@ -37,12 +37,8 @@ import java.util.UUID;
  * @param signer The author's session key.
  * @param signature The signature.
  */
-public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, ChatMessageType type, UUID targetUuid, UUID replyToUuid, byte[] contentSha256,
-                          long time, TypedKey signer, byte[] signature) implements SignedInterface
+public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, ChatMessageType type, UUID targetUuid, UUID replyToUuid, byte[] contentSha256, long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
-    /**
-     * The prefix of a direct chat's name.
-     */
     public static final String DIRECT_PREFIX = "direct:";
 
     /**
@@ -123,17 +119,14 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
         return content == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, content);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.CHAT_MESSAGE)
                 .str(this.chat)
                 .uuid(this.messageUuid)
-                .str(this.author == null ? null : this.author.toString())
-                .str(this.type == null ? null : this.type.getName())
+                .str(this.author)
+                .str(this.type)
                 .uuid(this.targetUuid)
                 .uuid(this.replyToUuid)
                 .lp(this.contentSha256)
@@ -142,9 +135,6 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
                 .toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
