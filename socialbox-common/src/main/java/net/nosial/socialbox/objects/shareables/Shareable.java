@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.shareables;
 
 import net.nosial.socialbox.enums.shareables.ShareableType;
+import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.files.FileReference;
 
 import java.util.ArrayList;
@@ -16,9 +17,9 @@ import java.util.List;
  * @param file For {@code file}: the file.
  * @param media For {@code file}: how to render it as media, null for a plain file.
  * @param contact For {@code contact}: the account.
- * @param space For {@code space}: the board or chat.
+ * @param link For {@code link}: the hotlink.
  */
-public record Shareable(ShareableType type, FileReference file, MediaInfo media, ContactCard contact, SpaceLink space)
+public record Shareable(ShareableType type, FileReference file, MediaInfo media, ContactCard contact, SharedLink link)
 {
     /**
      * Shares a plain file.
@@ -55,14 +56,26 @@ public record Shareable(ShareableType type, FileReference file, MediaInfo media,
     }
 
     /**
-     * Shares a board or group chat.
+     * Shares a hotlink as a card.
      *
-     * @param space The link.
+     * @param link The link.
      * @return The shareable.
      */
-    public static Shareable space(SpaceLink space)
+    public static Shareable link(SharedLink link)
     {
-        return new Shareable(ShareableType.SPACE, null, null, null, space);
+        return new Shareable(ShareableType.LINK, null, null, null, link);
+    }
+
+    /**
+     * Shares a hotlink as a card.
+     *
+     * @param hotlink The hotlink.
+     * @param title The sharer's name for it, null if none.
+     * @return The shareable.
+     */
+    public static Shareable link(Hotlink hotlink, String title)
+    {
+        return link(new SharedLink(hotlink, title));
     }
 
     /**
@@ -135,9 +148,9 @@ public record Shareable(ShareableType type, FileReference file, MediaInfo media,
 
         return switch(this.type)
         {
-            case FILE -> this.file != null && this.contact == null && this.space == null && (this.media == null || this.media.isWellFormed());
-            case CONTACT -> this.contact != null && this.file == null && this.media == null && this.space == null && this.contact.isWellFormed();
-            case SPACE -> this.space != null && this.file == null && this.media == null && this.contact == null && this.space.isWellFormed();
+            case FILE -> this.file != null && this.contact == null && this.link == null && (this.media == null || this.media.isWellFormed());
+            case CONTACT -> this.contact != null && this.file == null && this.media == null && this.link == null && this.contact.isWellFormed();
+            case LINK -> this.link != null && this.file == null && this.media == null && this.contact == null && this.link.isWellFormed();
             case UNKNOWN -> true;
         };
     }
