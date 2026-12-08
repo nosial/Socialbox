@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * What a message mainly shares, carried in its sealed summary so clients file it in the matching subfolder of Shared
- * (files, media, contacts, boards and chats) without opening the body (inbox section 5).
+ * (files, media, contacts and links) without opening the body.
  */
 public enum SharedCategory implements NamedEnumInterface
 {
@@ -34,9 +34,9 @@ public enum SharedCategory implements NamedEnumInterface
     CONTACTS("contacts"),
 
     /**
-     * Boards and chats.
+     * Hotlinks (accounts, spaces, items, files).
      */
-    SPACES("spaces");
+    LINKS("links");
 
     private final String name;
 
@@ -72,7 +72,7 @@ public enum SharedCategory implements NamedEnumInterface
         {
             case FILE -> first.media() != null ? MEDIA : FILES;
             case CONTACT -> CONTACTS;
-            case SPACE -> SPACES;
+            case LINK -> LINKS;
             case UNKNOWN -> UNKNOWN;
         };
     }
