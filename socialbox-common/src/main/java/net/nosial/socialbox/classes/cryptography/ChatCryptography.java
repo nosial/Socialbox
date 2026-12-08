@@ -131,7 +131,11 @@ public final class ChatCryptography
     }
 
     /**
-     * Builds the additional data a typing signal is sealed with.
+     * Builds the additional authenticated data for a sealed chat typing signal.
+     *
+     * @param chat The chat's address, or {@code direct:<chat_uuid>}.
+     * @param epoch The epoch.
+     * @return The encoded additional authenticated data.
      */
     private static byte[] signalAad(String chat, long epoch)
     {
@@ -139,7 +143,12 @@ public final class ChatCryptography
     }
 
     /**
-     * Builds the additional data an event is sealed with.
+     * Builds the additional authenticated data for a chat event.
+     *
+     * @param chatUuid The chat UUID.
+     * @param eventUuid The event UUID.
+     * @param epoch The epoch.
+     * @return The encoded additional authenticated data.
      */
     private static byte[] aad(UUID chatUuid, UUID eventUuid, long epoch)
     {
