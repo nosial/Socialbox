@@ -12,48 +12,27 @@ public enum CleanupScope implements NamedEnumInterface
      * A scope of a newer protocol minor: ignored.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown"),
+    UNKNOWN,
 
     /**
      * Mail every active device acknowledged storing: the server forgets it (devices keep their copies).
      */
-    INBOX("inbox"),
+    INBOX,
 
     /**
      * Direct chat events every active device acknowledged storing, dropped from the relay.
      */
-    DIRECT("direct"),
+    DIRECT,
 
     /**
      * Sync tombstones every active device has listed past.
      */
-    SYNC("sync"),
+    SYNC,
 
     /**
      * Orphaned files: uploads nobody continued for an hour, and uploads into public spaces that nothing references.
      */
-    FILES("files");
-
-    private final String name;
-
-    /**
-     * Creates a cleanup scope with the specified protocol name.
-     *
-     * @param name The protocol name of the cleanup scope.
-     */
-    CleanupScope(String name)
-    {
-        this.name = name;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String getName()
-    {
-        return this.name;
-    }
+    FILES;
 
     /**
      * Returns the scopes a server cleans up, every one but {@link #UNKNOWN}.
