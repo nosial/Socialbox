@@ -53,8 +53,7 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
      * @param session The author's session key pair.
      * @return The item.
      */
-    public static BoardItem create(BoardAddress board, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, BoardContent content,
-                                   SigningKeyPair session)
+    public static BoardItem create(BoardAddress board, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, BoardContent content, SigningKeyPair session)
     {
         UUID itemUuid = Uuids.generate();
         byte[] hash = Cryptography.hash(content == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, content));
@@ -63,28 +62,22 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
         return new BoardItem(board, itemUuid, type, parentUuid, rootUuid, author, hash, time, session.publicKey(), session.sign(unsigned.tbs()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.BOARD_ITEM)
-                .str(this.board == null ? null : this.board.toString())
+                .str(this.board)
                 .uuid(this.itemUuid)
-                .str(this.type == null ? null : this.type.getName())
+                .str(this.type)
                 .uuid(this.parentUuid)
                 .uuid(this.rootUuid)
-                .str(this.author == null ? null : this.author.toString())
+                .str(this.author)
                 .lp(this.contentSha256)
                 .integer(this.time)
                 .key(this.signer)
                 .toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
