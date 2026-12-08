@@ -1,6 +1,7 @@
 package net.nosial.socialbox.classes.encoding;
 
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.io.ByteArrayOutputStream;
@@ -54,6 +55,17 @@ public final class LpWriter
     public LpWriter str(String value)
     {
         return this.lp(value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Writes a value's text, a protocol enum's name or any other value's {@code toString}.
+     *
+     * @param value The value, null is written as an empty string.
+     * @return This writer.
+     */
+    public LpWriter str(Object value)
+    {
+        return this.str(value instanceof NamedEnumInterface named ? named.getName() : value == null ? null : value.toString());
     }
 
     /**
