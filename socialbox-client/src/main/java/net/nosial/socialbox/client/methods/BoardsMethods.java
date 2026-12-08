@@ -4,13 +4,12 @@ import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceMethods;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
+import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
-import net.nosial.socialbox.enums.spaces.RecordClass;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.BoardRules;
-import net.nosial.socialbox.classes.cryptography.BoardCryptography;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -18,10 +17,8 @@ import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.PrivateBoardReplay;
 import net.nosial.socialbox.client.objects.boards.PrivateBoardView;
 import net.nosial.socialbox.client.objects.boards.TimelineItem;
-import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.enums.InvitationStatus;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
-import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.boards.BoardType;
@@ -37,6 +34,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardChanges;
@@ -55,9 +53,8 @@ import net.nosial.socialbox.objects.boards.BoardVote;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
-import net.nosial.socialbox.objects.addresses.Hotlink;
-import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import net.nosial.socialbox.objects.spaces.SpaceState;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -75,21 +72,13 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class BoardsMethods extends AbstractSpaceMethods
+public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, BoardRecord, BoardSubscription, PrivateBoardReplay>
 {
     public static final String SUBSCRIPTIONS = FunctionSet.BOARDS.collection("subscriptions");
 
     private final Map<String, Long> cursors;
     private final Map<String, List<BoardItemView>> timeline;
-    private final Map<String, PrivateSpaceSession<BoardRecord>> privateSessions;
-    private final Map<String, PrivateBoardReplay> replays = new LinkedHashMap<>(16, 0.75f, true)
-    {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, PrivateBoardReplay> eldest)
-        {
-            return this.size() > MAX_REPLAYS;
-        }
-    };
+
     /**
      * Creates the method group.
      *
@@ -97,10 +86,9 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public BoardsMethods(SocialboxClient client)
     {
-        super(client);
+        super(client, SUBSCRIPTIONS, BoardSubscription.class, BoardRecord.class);
         this.cursors = new ConcurrentHashMap<>();
         this.timeline = new ConcurrentHashMap<>();
-        this.privateSessions = new ConcurrentHashMap<>();
     }
 
     /**
@@ -166,7 +154,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public Page<BoardItemView> listPosts(BoardAddress board, BoardSort sort, int page)
     {
-        return this.origin(board).call(StandardMethod.BOARDS_LIST_POSTS, parameters("board", board, "sort", sort, "page", page), new TypeReference<>() {});
+        return this.genuine(board, this.origin(board).call(StandardMethod.BOARDS_LIST_POSTS, parameters("board", board, "sort", sort, "page", page), new TypeReference<Page<BoardItemView>>() {}));
     }
 
     /**
@@ -183,7 +171,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
         while(true)
         {
             List<BoardItemView> page = List.of(this.origin(board).call(StandardMethod.BOARDS_LIST_COMMENTS, parameters("board", board, "post_uuid", post, "after", after), BoardItemView[].class));
-            comments.addAll(page);
+            comments.addAll(this.genuine(board, page));
             if(page.isEmpty() || page.getLast().item().time() <= after)
             {
                 return comments;
@@ -202,7 +190,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public List<BoardItemView> getItems(BoardAddress board, List<UUID> itemUuids)
     {
-        return List.of(this.origin(board).call(StandardMethod.BOARDS_GET_ITEMS, parameters("board", board, "item_uuids", itemUuids), BoardItemView[].class));
+        return this.genuine(board, List.of(this.origin(board).call(StandardMethod.BOARDS_GET_ITEMS, parameters("board", board, "item_uuids", itemUuids), BoardItemView[].class)));
     }
 
     /**
@@ -228,6 +216,22 @@ public final class BoardsMethods extends AbstractSpaceMethods
     public Page<BoardInfo> listDirectory(String domain, String query, int page)
     {
         return this.client.forDomain(domain).call(StandardMethod.BOARDS_LIST_DIRECTORY, parameters("query", query, "page", page), new TypeReference<>() {});
+    }
+
+    /**
+     * Keeps the items of a board that verify, so an origin cannot pass off forged or altered items.
+     */
+    private List<BoardItemView> genuine(BoardAddress board, List<BoardItemView> views)
+    {
+        return views.stream().filter(view -> view != null && view.item() != null && board.equals(view.item().board()) && this.verify(view)).toList();
+    }
+
+    /**
+     * Keeps the items of a page that verify.
+     */
+    private Page<BoardItemView> genuine(BoardAddress board, Page<BoardItemView> page)
+    {
+        return page == null ? null : new Page<>(this.genuine(board, page.items()), page.page(), page.more());
     }
 
     /**
@@ -347,8 +351,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
         SocialboxClient origin = session == null ? this.origin(board) : session.getClient();
         PicturesMethods.requireValid(image, origin.getServer().information());
         BoardSettings settings = (session == null ? this.getState(board) : this.readPrivate(board).state()).getSettings();
-        FileReference picture = origin.files().uploadToContainer(image, "Picture.jxl", Protocol.PICTURE_CONTENT_TYPE,
-                board.container(), session == null ? null : () -> session.containerProof(StandardMethod.FILES_CREATE.getName()));
+        FileReference picture = this.uploadFile(board, image, "Picture.jxl", Protocol.PICTURE_CONTENT_TYPE);
         this.applySettings(board, settings.withPicture(picture));
         return picture;
     }
@@ -383,22 +386,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Changes a member's role. It makes it an administrator (with permissions), demotes it to a member, or removes it
-     * (visitor). Only the owner, or an administrator it allowed to promote, changes administrators; accounts become
-     * members by accepting an invitation, and the owner hands the board on with {@link #transfer}.
-     *
-     * @param board The board.
-     * @param account The account.
-     * @param role The role.
-     * @param permissions The permissions of an administrator, empty otherwise.
-     * @return The board's information.
-     */
-    public BoardInfo setRole(BoardAddress board, PeerAddress account, SpaceRole role, List<SpacePermission> permissions)
-    {
-        return this.append(board, BoardEntryType.ROLE, account, role, permissions, null, null);
-    }
-
-    /**
      * Invites an account to administer a public or personal board with permissions (at most those this account may
      * grant; never PROMOTE unless this account is the owner). Accepting the invitation (its {@code join}) applies them
      * at once. Public boards have no members, so this is their only invitation.
@@ -411,33 +398,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
     public BoardInfo invite(BoardAddress board, PeerAddress account, List<SpacePermission> permissions)
     {
         return this.append(board, BoardEntryType.INVITE, account, SpaceRole.ADMIN, permissions, null, null);
-    }
-
-    /**
-     * Bans an account from a public or personal board, for good or until a time.
-     *
-     * @param board The board.
-     * @param account The account.
-     * @param until When the ban ends (ms), 0 for never.
-     * @return The board's information.
-     */
-    public BoardInfo ban(BoardAddress board, PeerAddress account, long until)
-    {
-        return this.append(board, BoardEntryType.BAN, account, null, null, null, null, until);
-    }
-
-    /**
-     * Mutes an account on a public or personal board (it reads but writes nothing), for good or until a time; a mute
-     * is lifted with {@link #act} and UNMUTE.
-     *
-     * @param board The board.
-     * @param account The account.
-     * @param until When the mute ends (ms), 0 for never.
-     * @return The board's information.
-     */
-    public BoardInfo mute(BoardAddress board, PeerAddress account, long until)
-    {
-        return this.append(board, BoardEntryType.MUTE, account, null, null, null, null, until);
     }
 
     /**
@@ -482,19 +442,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Hands a board this account owns to one of its members or administrators; this account stays on as an
-     * administrator with every permission.
-     *
-     * @param board The board.
-     * @param account The new owner.
-     * @return The board's information.
-     */
-    public BoardInfo transfer(BoardAddress board, PeerAddress account)
-    {
-        return this.append(board, BoardEntryType.TRANSFER, account, null, null, null, null);
-    }
-
-    /**
      * Applies an action on an account (INVITE, WITHDRAW, BAN, UNBAN) or an item (REMOVE_ITEM, RESTORE_ITEM, PIN,
      * UNPIN, LOCK, UNLOCK), or leaves (LEAVE). An item action names the item's author, as the rules require; it is
      * looked up when not given.
@@ -525,7 +472,9 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public Page<BoardItemView> listFiles(BoardAddress board, int page)
     {
-        return this.origin(board).call(StandardMethod.BOARDS_LIST_FILES, parameters("board", board, "page", page), new TypeReference<>() {});
+        return this.genuine(board, this.origin(board).call(StandardMethod.BOARDS_LIST_FILES, parameters("board", board, "page", page),
+                new TypeReference<Page<BoardItemView>>() {})
+        );
     }
 
     /**
@@ -540,7 +489,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public BoardItemView addFile(BoardAddress board, Path file, String title, String text)
     {
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(this.origin(board), board, List.of(file), null));
+        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, List.of(file)));
         return this.submit(board, BoardItem.create(board, BoardItemType.FILE, null, null, this.self(), content, this.session()), content);
     }
 
@@ -570,28 +519,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
         }
         finally
         {
-            deleteQuietly(copy);
+            FilesMethods.deleteQuietly(copy);
         }
-    }
-
-    /**
-     * Saves a copy of a board's file (from a post or the library) among this account's own files.
-     *
-     * @param board The board.
-     * @param reference The file.
-     * @param folderUuid The folder among the account's files, null for the top.
-     * @return The account's copy.
-     */
-    public FileEntry saveFile(BoardAddress board, FileReference reference, UUID folderUuid)
-    {
-        if(!board.isPrivate())
-        {
-            return this.client.files().saveCopy(reference, folderUuid);
-        }
-
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        return this.client.files().saveCopy(reference, folderUuid, (target) -> session.getClient().files().downloadHere(reference, target,
-                () -> session.containerProof(StandardMethod.FILES_OPEN.getName())));
     }
 
     /**
@@ -602,23 +531,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public void registerCommands(NotificationsMethods notifications)
     {
-        notifications.registerCommand(NotificationCommand.BOARD_JOIN.getName(), entry -> this.join(linkedBoard(entry)));
-        notifications.registerCommand(NotificationCommand.BOARD_DECLINE.getName(), entry -> this.decline(linkedBoard(entry)));
-    }
-
-    /**
-     * Returns the board a notification links to, which must be on the notifying host's own domain.
-     */
-    private static BoardAddress linkedBoard(NotificationEntry entry)
-    {
-        Hotlink link = entry.content().link();
-        BoardAddress board = link != null && link.target() instanceof BoardAddress linked ? linked : null;
-        if(board == null || board.isPrivate() || !entry.sender().isHost() || !board.domain().equals(entry.sender().domain()))
-        {
-            throw new IllegalArgumentException("The notification names no board of its sender");
-        }
-
-        return board;
+        notifications.registerCommand(NotificationCommand.BOARD_JOIN.getName(), entry -> this.join(this.linked(entry, BoardAddress.class)));
+        notifications.registerCommand(NotificationCommand.BOARD_DECLINE.getName(), entry -> this.decline(this.linked(entry, BoardAddress.class)));
     }
 
     /**
@@ -632,7 +546,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public BoardItemView post(BoardAddress board, String title, String text, List<Path> media)
     {
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(this.origin(board), board, media, null));
+        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, media));
         return this.submit(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
     }
 
@@ -768,32 +682,9 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public boolean unsubscribe(BoardAddress board)
     {
-        PrivateSpaceSession<BoardRecord> session = this.privateSessions.remove(board.toString());
-        synchronized(this.replays)
-        {
-            this.replays.remove(board.toString());
-        }
-
-        if(session != null)
-        {
-            session.close();
-        }
-
         this.timeline.remove(board.toString());
         this.cursors.remove(board.toString());
-        return this.client.sync().delete(SUBSCRIPTIONS, board.toString());
-    }
-
-    /**
-     * Lists the followed boards.
-     *
-     * @return The subscriptions.
-     */
-    public List<BoardSubscription> listSubscriptions()
-    {
-        List<BoardSubscription> subscriptions = new ArrayList<>();
-        this.client.sync().getAll(SUBSCRIPTIONS).values().forEach(value -> subscriptions.add(Codec.decode(Encoding.MSGPACK, value, BoardSubscription.class)));
-        return subscriptions;
+        return this.forget(board);
     }
 
     /**
@@ -845,7 +736,14 @@ public final class BoardsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Brings the cached posts of one origin's followed boards up to date with one call.
+     * Refreshes the local timeline and cursor state for the specified board subscriptions.
+     *
+     * Retrieves board changes from the origin associated with the first subscribed board, starting from
+     * the currently stored cursor for each board or from zero when no cursor is available. Merges returned
+     * item views into the local timeline by item UUID, updates each board cursor, and continues requesting
+     * changes while any board reports that more changes are available.
+     *
+     * @param boards the board subscriptions to refresh
      */
     private void refresh(List<BoardSubscription> boards)
     {
@@ -890,13 +788,13 @@ public final class BoardsMethods extends AbstractSpaceMethods
     {
         this.requireNotBot();
         byte[] nonce = Cryptography.randomBytes(SpaceCryptography.NONCE_LENGTH);
-        SpaceSecrets secrets = new SpaceSecrets(1, BoardCryptography.generateSecret(), BoardCryptography.generateSecret());
-        TypedKey access = BoardCryptography.accessKey(nonce, 1, secrets.member()).publicKey();
-        TypedKey admin = BoardCryptography.adminKey(nonce, 1, secrets.admin()).publicKey();
-        byte[] ownerSecret = BoardCryptography.generateSecret();
-        TypedKey owner = BoardCryptography.ownerKey(nonce, ownerSecret).publicKey();
-        BoardAddress board = new BoardAddress(BoardCryptography.name(domain, nonce, access, admin), domain);
-        PrivateSpaceSession<BoardRecord> session = new PrivateSpaceSession<>(this.client, board, nonce, List.of(secrets), ownerSecret, BoardRecord.class, BoardsMethods::classOf);
+        SpaceSecrets secrets = new SpaceSecrets(1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
+        TypedKey access = SpaceCryptography.accessKey(SpaceType.BOARD, nonce, 1, secrets.member()).publicKey();
+        TypedKey admin = SpaceCryptography.adminKey(SpaceType.BOARD, nonce, 1, secrets.admin()).publicKey();
+        byte[] ownerSecret = SpaceCryptography.generateSecret();
+        TypedKey owner = SpaceCryptography.ownerKey(SpaceType.BOARD, nonce, ownerSecret).publicKey();
+        BoardAddress board = new BoardAddress(SpaceCryptography.name(SpaceType.BOARD, domain, nonce, access, admin), domain);
+        PrivateSpaceSession<BoardRecord> session = new PrivateSpaceSession<>(this.client, board, nonce, List.of(secrets), ownerSecret, BoardRecord.class, AbstractSpaceMethods::classOf);
         session.create(owner);
         session.setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
         this.privateSessions.put(board.toString(), session);
@@ -947,10 +845,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
         }
     }
 
-    /**
-     * Returns a private board's replayed state, without building its items.
-     */
-    private BoardState privateState(BoardAddress board)
+    @Override
+    protected BoardState privateState(BoardAddress board)
     {
         return this.replayPrivate(board, false).state();
     }
@@ -1025,7 +921,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
     public BoardItem postPrivate(BoardAddress board, String title, String text, List<Path> media)
     {
         PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(session.getClient(), board, media, session));
+        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, media));
         return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
     }
 
@@ -1119,107 +1015,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Invites an account to a private board. It records the invitation in the board's log and sends the account an
-     * {@code boards.invite} message with the board's member secrets, sealed to it by the inbox. The invitee becomes a
-     * member when it accepts; it can be made an administrator afterwards ({@link #setRolePrivate}).
-     *
-     * @param board The board.
-     * @param account The account.
-     */
-    public void invitePrivate(BoardAddress board, PeerAddress account)
-    {
-        this.invitePrivate(board, account, null, null);
-    }
-
-    /**
-     * Invites an account to a private board, as a member or as an administrator with permissions; an invitee whose
-     * permissions let it manage members gets the administrator secret with the invitation.
-     *
-     * @param board The board.
-     * @param account The account.
-     * @param role {@link SpaceRole#ADMIN} for an administrator, null for a member.
-     * @param permissions The administrator permissions.
-     */
-    public void invitePrivate(BoardAddress board, PeerAddress account, SpaceRole role, List<SpacePermission> permissions)
-    {
-        boolean admin = role == SpaceRole.ADMIN;
-        BoardState state = this.appendPrivate(board, BoardEntryType.INVITE, account, admin ? SpaceRole.ADMIN : null, admin ? permissions : null, null, null);
-        this.sendSecrets(board, account, SpaceRole.MEMBER, state, InboxMessageType.BOARD_INVITE, null);
-    }
-
-    /**
-     * Bans an account from a private board, for good or until a time; a member is moved off the board's keys.
-     *
-     * @param board The board.
-     * @param account The account.
-     * @param until When the ban ends (ms), 0 for never.
-     */
-    public void banPrivate(BoardAddress board, PeerAddress account, long until)
-    {
-        boolean member = this.privateState(board).roleOf(account) != SpaceRole.VISITOR;
-        this.appendPrivate(board, BoardEntryType.BAN, account, null, null, null, null, until);
-        if(member)
-        {
-            this.rekeyPrivate(board, account);
-        }
-    }
-
-    /**
-     * Changes a private board member's role. Whoever gains the right to manage members gets the administrator secret;
-     * whoever loses it is moved off it at once. The board moves to new keys, and only those still allowed get the new
-     * administrator secret.
-     *
-     * @param board The board.
-     * @param account The member.
-     * @param role ADMIN, MEMBER, or VISITOR to remove it.
-     * @param permissions The permissions of an administrator, empty otherwise.
-     */
-    public void setRolePrivate(BoardAddress board, PeerAddress account, SpaceRole role, List<SpacePermission> permissions)
-    {
-        if(role == SpaceRole.VISITOR)
-        {
-            this.removePrivateMember(board, account, false);
-            return;
-        }
-
-        BoardState before = this.privateState(board);
-        boolean held = BoardRules.has(before, account, SpacePermission.MEMBERS);
-        BoardState state = this.appendPrivate(board, BoardEntryType.ROLE, account, role, permissions, null, null);
-        boolean holds = BoardRules.has(state, account, SpacePermission.MEMBERS);
-        if(held && !holds)
-        {
-            this.rekeyPrivate(board, null);
-        }
-        else if(holds && !held)
-        {
-            this.sendSecrets(board, account, role, state, InboxMessageType.BOARD_REKEY, null);
-        }
-    }
-
-    /**
-     * Hands a private board this account owns to one of its members or administrators. It records the transfer, and
-     * sends the new owner the owner secret, which it replaces at once with one of its own.
-     *
-     * @param board The board.
-     * @param account The new owner.
-     */
-    public void transferPrivate(BoardAddress board, PeerAddress account)
-    {
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        byte[] ownerSecret = session.getOwnerSecret();
-        if(ownerSecret == null)
-        {
-            throw new SocialboxException(StandardError.FORBIDDEN, "Only the owner hands a board on");
-        }
-
-        BoardState state = this.appendPrivate(board, BoardEntryType.TRANSFER, account, null, null, null, null);
-        this.sendSecrets(board, account, SpaceRole.OWNER, state, InboxMessageType.BOARD_REKEY, ownerSecret);
-        session.dropOwnerSecret();
-        BoardSubscription current = this.getSubscription(board);
-        this.putSubscription(new BoardSubscription(board, BoardType.PRIVATE, current.added(), state.getHead(), current.nonce(), session.getSecrets(), null));
-    }
-
-    /**
      * Declines an invitation to a private board.
      *
      * @param message The opened invitation.
@@ -1227,25 +1022,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
     public void declineInvite(OpenedMessage message)
     {
         BoardInvite invite = this.openInvite(message, InboxMessageType.BOARD_INVITE);
-        ChatsMethods.requireOpen(this.invitationStatus(message));
-        boolean followed = this.getSubscription(invite.board()) != null;
-        if(!followed)
-        {
-            this.putSubscription(new BoardSubscription(invite.board(), BoardType.PRIVATE, System.currentTimeMillis(), invite.logHead(),
-                    invite.nonce(), invite.secrets(), null));
-        }
-
-        try
-        {
-            this.appendPrivate(invite.board(), BoardEntryType.DECLINE, null, null, null, null, null);
-        }
-        finally
-        {
-            if(!followed)
-            {
-                this.unsubscribe(invite.board());
-            }
-        }
+        requireOpen(this.invitationStatus(message));
+        this.declinePrivate(invite.board(), invite);
 
         this.client.inbox().setAnswer(message.entry(), "decline");
     }
@@ -1275,12 +1053,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
             return InvitationStatus.DECLINED;
         }
 
-        if(this.getSubscription(invite.board()) != null)
-        {
-            return ChatsMethods.status(this.privateState(invite.board()), this.client.requireAddress(), answer);
-        }
-
-        return answer != null ? InvitationStatus.ACCEPTED : InvitationStatus.PENDING;
+        return this.privateInvitationStatus(invite.board(), answer);
     }
 
     /**
@@ -1293,115 +1066,11 @@ public final class BoardsMethods extends AbstractSpaceMethods
     public BoardAddress acceptInvite(OpenedMessage message)
     {
         BoardInvite invite = this.openInvite(message, InboxMessageType.BOARD_INVITE);
-        ChatsMethods.requireOpen(this.invitationStatus(message));
-        // Accepting an invitation is a direct interaction with whoever sent it
-        this.client.contacts().remember(message.message().from());
-        BoardSubscription subscription = new BoardSubscription(invite.board(), BoardType.PRIVATE, System.currentTimeMillis(), invite.logHead(),
-                invite.nonce(), invite.secrets(), null);
-        this.putSubscription(subscription);
-        BoardState state = this.privateState(invite.board());
-        if(!state.getInvited().contains(this.self()) && state.roleOf(this.self()) == SpaceRole.VISITOR)
-        {
-            this.unsubscribe(invite.board());
-            throw new SocialboxException(StandardError.FORBIDDEN, "The board's log holds no invitation for this account");
-        }
-
-        if(state.roleOf(this.self()) == SpaceRole.VISITOR && state.getInvited().contains(this.self()))
-        {
-            this.appendPrivate(invite.board(), BoardEntryType.JOIN, null, null, null, null, null);
-        }
+        requireOpen(this.invitationStatus(message));
+        this.joinPrivate(message, invite.board(), invite.nonce(), invite.secrets(), invite.logHead());
 
         this.client.inbox().setAnswer(message.entry(), "accept");
         return invite.board();
-    }
-
-    /**
-     * Applies new secrets of a private board an administrator sent after removing members.
-     *
-     * @param message The opened {@code boards.rekey} message.
-     * @return The board.
-     */
-    public BoardAddress acceptRekey(OpenedMessage message)
-    {
-        BoardInvite invite = this.openInvite(message, InboxMessageType.BOARD_REKEY);
-        BoardSubscription current = this.getSubscription(invite.board());
-        if(current == null)
-        {
-            throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the board");
-        }
-
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(invite.board());
-        invite.secrets().forEach(session::addSecrets);
-        if(invite.ownerSecret() != null)
-        {
-            // The board was handed to this account. Replace the owner key so the previous owner's secret stops working
-            BoardState state = this.privateState(invite.board());
-            if(!this.self().equals(state.getOwner()))
-            {
-                throw new SocialboxException(StandardError.FORBIDDEN, "The board's log does not hand the board to this account");
-            }
-
-            session.setOwnerKey(invite.ownerSecret(), BoardCryptography.generateSecret());
-        }
-
-        this.putSubscription(new BoardSubscription(current.board(), BoardType.PRIVATE, current.added(), current.logHead(), current.nonce(), session.getSecrets(), session.getOwnerSecret()));
-        return invite.board();
-    }
-
-    /**
-     * Removes (or bans) a member of a private board. It records this in the log, moves the board to new keys the
-     * removed member never gets, and sends the new secrets to every remaining member through the inbox.
-     *
-     * @param board The board.
-     * @param account The member.
-     * @param ban Whether to ban rather than only remove.
-     */
-    public void removePrivateMember(BoardAddress board, PeerAddress account, boolean ban)
-    {
-        this.appendPrivate(board, ban ? BoardEntryType.BAN : BoardEntryType.ROLE, account, ban ? null : SpaceRole.VISITOR, null, null, null);
-        this.rekeyPrivate(board, account);
-    }
-
-    /**
-     * Moves a private board to new keys and sends them to everyone who remains. The administrator secret goes only to
-     * the owner and administrators who manage members, and the member secret to everyone else. Proves the administrator
-     * key, or the owner key, so the owner can always rekey an administrator out.
-     *
-     * @param board The board.
-     * @param removed An account that gets nothing, null if none.
-     */
-    public void rekeyPrivate(BoardAddress board, PeerAddress removed)
-    {
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        session.rekey(new SpaceSecrets(session.current().epoch() + 1, BoardCryptography.generateSecret(), BoardCryptography.generateSecret()), true);
-        BoardState state = this.appendPrivate(board, BoardEntryType.REKEY, null, null, null, null, null);
-        BoardSubscription current = this.getSubscription(board);
-        this.putSubscription(new BoardSubscription(board, BoardType.PRIVATE, current.added(), state.getHead(), current.nonce(), session.getSecrets(), session.getOwnerSecret()));
-
-        List<PeerAddress> remaining = new ArrayList<>();
-        remaining.add(state.getOwner());
-        remaining.addAll(state.getAdmins().keySet());
-        remaining.addAll(state.getMembers());
-        for(PeerAddress member : remaining)
-        {
-            if(member != null && !member.equals(this.self()) && !member.equals(removed))
-            {
-                this.sendSecrets(board, member, state.roleOf(member), state, InboxMessageType.BOARD_REKEY, null);
-            }
-        }
-    }
-
-    /**
-     * Downloads a file of a private board's post.
-     *
-     * @param board The board.
-     * @param reference The file.
-     * @param target Where to write it.
-     */
-    public void downloadPrivateMedia(BoardAddress board, FileReference reference, Path target)
-    {
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        session.getClient().files().downloadHere(reference, target, () -> session.containerProof(StandardMethod.FILES_OPEN.getName()));
     }
 
     /**
@@ -1429,37 +1098,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Sends a board invitation or key update containing the current private-space secrets to the specified account.
-     * <p>
-     * The message includes the current epoch secrets, the board head, server key information, the offered role, and any
-     * owner secret provided. Administrative secrets are included only when the recipient is entitled to member-management
-     * permissions, either through the supplied role, current board permissions, or an administrative invitation.
-     *
-     * @param board the address of the board whose secrets are being sent
-     * @param account the recipient account address
-     * @param role the role to offer or confirm for the recipient
-     * @param state the current board state used to determine invitations, permissions, settings, and head information
-     * @param type the inbox message type to send, such as a board invitation or key update
-     * @param ownerSecret the owner secret to include in the invitation payload, or {@code null} if none is being sent
-     */
-    private void sendSecrets(BoardAddress board, PeerAddress account, SpaceRole role, BoardState state, InboxMessageType type, byte[] ownerSecret)
-    {
-        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        SpaceInvitation invitation = state.getInvitation(account);
-        boolean invitedAdmin = invitation != null && invitation.isAdmin() && state.roleOf(account) == SpaceRole.VISITOR;
-        boolean admin = role == SpaceRole.OWNER || BoardRules.has(state, account, SpacePermission.MEMBERS) ||
-                (invitedAdmin && invitation.permissions().contains(SpacePermission.MEMBERS));
-        SpaceRole offered = invitedAdmin && type == InboxMessageType.BOARD_INVITE ? SpaceRole.ADMIN : role;
-        SpaceSecrets held = session.current();
-        List<SpaceSecrets> secrets = List.of(admin && held.admin() != null ? held : new SpaceSecrets(held.epoch(), held.member(), null));
-        BoardInvite invite = new BoardInvite(board, session.getNonce(), secrets, session.getClient().getServer().information().keys(),
-                state.getHead(), offered, ownerSecret, invitedAdmin ? List.copyOf(invitation.permissions()) : null);
-        String title = state.getSettings() == null ? "a private board" : state.getSettings().title();
-        this.client.inbox().send(new MailDraft(type, List.of(account), null, null, (type == InboxMessageType.BOARD_INVITE ? "Invitation to " :
-                "New keys of ") + title, null, null, Codec.toMap(invite), null, null, null, null, null));
-    }
-
-    /**
      * Opens and validates a board invite carried by the specified opened message.
      * The message must match the expected inbox message type, have a verified entry,
      * and contain a valid private board invite with secrets and a nonce.
@@ -1470,7 +1108,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
      * @throws SocialboxException if the message type does not match, the message is not verified, or the invite content
      * is missing required board invite data
      */
-    private BoardInvite openInvite(OpenedMessage message, InboxMessageType type)
+    @Override
+    protected BoardInvite openInvite(OpenedMessage message, InboxMessageType type)
     {
         if(message.message().type() != type || !message.entry().verification().isVerified())
         {
@@ -1484,28 +1123,6 @@ public final class BoardsMethods extends AbstractSpaceMethods
         }
 
         return invite;
-    }
-
-    /**
-     * Retrieves the private space session associated with the specified board address, creating and caching it if absent.
-     * If the account does not follow the private board or the subscription nonce is unavailable, an exception is thrown.
-     *
-     * @param board the address of the private board for which to retrieve or create a session
-     * @return the cached or newly created private space session for the specified board
-     */
-    private PrivateSpaceSession<BoardRecord> privateSession(BoardAddress board)
-    {
-        return this.privateSessions.computeIfAbsent(board.toString(), key ->
-        {
-            BoardSubscription subscription = this.getSubscription(board);
-            if(subscription == null || subscription.nonce() == null)
-            {
-                throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the private board " + board);
-            }
-
-            return new PrivateSpaceSession<>(this.client, board, subscription.nonce(), subscription.secrets(), subscription.ownerSecret(),
-                    BoardRecord.class, BoardsMethods::classOf);
-        });
     }
 
     /**
@@ -1531,13 +1148,11 @@ public final class BoardsMethods extends AbstractSpaceMethods
     /**
      * Uploads the provided media files to the board container and returns references to the uploaded files.
      *
-     * @param origin the client used to upload files to the container
      * @param board the board address that provides the target container
      * @param media the paths of the media files to upload; {@code null} is treated as an empty list
-     * @param session the private space session used to provide a container proof, or {@code null} if no proof is required
      * @return the list of file references created for the uploaded media files
      */
-    private List<FileReference> uploadMedia(SocialboxClient origin, BoardAddress board, List<Path> media, PrivateSpaceSession<BoardRecord> session)
+    private List<FileReference> uploadMedia(BoardAddress board, List<Path> media)
     {
         List<FileReference> references = new ArrayList<>();
         for(Path file : media == null ? List.<Path>of() : media)
@@ -1552,64 +1167,10 @@ public final class BoardsMethods extends AbstractSpaceMethods
                 type = null;
             }
 
-            references.add(origin.files().uploadToContainer(file, file.getFileName().toString(), type == null ? "application/octet-stream" : type,
-                    board.container(), session == null ? null : () -> session.containerProof(StandardMethod.FILES_CREATE.getName())));
+            references.add(this.uploadFile(board, file, file.getFileName().toString(), type == null ? "application/octet-stream" : type));
         }
 
         return references;
-    }
-
-    /**
-     * Deletes the specified file if it exists, suppressing any {@link IOException}
-     * that occurs during deletion.
-     *
-     * @param file the path of the file to delete
-     */
-    private static void deleteQuietly(Path file)
-    {
-        try
-        {
-            Files.deleteIfExists(file);
-        }
-        catch(IOException ignored)
-        {
-            // A leftover temporary file
-        }
-    }
-
-    /**
-     * Determines whether the specified signer is a genuine signing key for the given author at the specified time.
-     *
-     * @param author the peer address of the author whose signer is being verified
-     * @param signer the typed key to verify as the author's signer
-     * @param time the time at which the signer should be considered valid
-     * @return true if the signer is recognized as genuine for the author at the specified time, otherwise false
-     */
-    private boolean isGenuine(PeerAddress author, TypedKey signer, long time)
-    {
-        return this.client.contacts().signedBySession(author, signer, time, true);
-    }
-
-    /**
-     * Retrieves the subscription associated with the specified board address.
-     *
-     * @param board the board address whose subscription should be retrieved
-     * @return the subscription for the specified board, or null if no subscription exists
-     */
-    private BoardSubscription getSubscription(BoardAddress board)
-    {
-        byte[] value = this.client.sync().get(SUBSCRIPTIONS, board.toString());
-        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, BoardSubscription.class);
-    }
-
-    /**
-     * Stores the specified board subscription using the configured synchronous client.
-     *
-     * @param subscription the board subscription to encode and store
-     */
-    private void putSubscription(BoardSubscription subscription)
-    {
-        this.client.sync().put(SUBSCRIPTIONS, subscription.board().toString(), Codec.encode(Encoding.MSGPACK, subscription));
     }
 
     /**
@@ -1617,20 +1178,7 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public void close()
     {
-        this.privateSessions.values().forEach(PrivateSpaceSession::close);
-        this.privateSessions.clear();
-    }
-
-    /**
-     * Returns what a private board's record is to its origin's cleanup. Governance is kept, and posts, comments and
-     * votes are content.
-     *
-     * @param record The record.
-     * @return The class.
-     */
-    private static RecordClass classOf(BoardRecord record)
-    {
-        return record.entry() != null ? RecordClass.LOG : RecordClass.CONTENT;
+        this.closeSessions();
     }
 
     /**
@@ -1644,19 +1192,55 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     public void requestJoin(BoardAddress board, String note, PeerAddress member)
     {
-        if(!board.isPrivate() || member == null)
-        {
-            throw new IllegalArgumentException("Only a private board is asked to join, of one of its members");
-        }
+        this.requestPrivateJoin(board, note, member, InboxMessageType.BOARD_REQUEST, "board");
+    }
 
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("board", board.toString());
-        if(note != null)
-        {
-            content.put("note", note);
-        }
+    @Override
+    protected BoardState appendGovernance(BoardAddress board, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    {
+        return this.appendPrivate(board, BoardEntryType.valueOf(type), target, role, permissions, null, null, until);
+    }
 
-        this.client.inbox().send(new MailDraft(InboxMessageType.BOARD_REQUEST, List.of(member), null, null, "Request to join " + board, note, null,
-                content, null, null, null, null, null));
+    @Override
+    protected void appendPublic(BoardAddress board, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    {
+        this.append(board, BoardEntryType.valueOf(type), target, role, permissions, null, null, until);
+    }
+
+    @Override
+    protected InboxMessageType rekeyType()
+    {
+        return InboxMessageType.BOARD_REKEY;
+    }
+
+    @Override
+    protected boolean keepsHistory(SpaceState<?, ?, ?> state)
+    {
+        return true;
+    }
+
+    @Override
+    protected InboxMessageType inviteType()
+    {
+        return InboxMessageType.BOARD_INVITE;
+    }
+
+    @Override
+    protected Object invite(BoardAddress board, byte[] nonce, List<SpaceSecrets> secrets, List<HostKey> hostKeys, AccountLogHead head, SpaceRole offered, byte[] ownerSecret, List<SpacePermission> permissions)
+    {
+        return new BoardInvite(board, nonce, secrets, hostKeys, head, offered, ownerSecret, permissions);
+    }
+
+    @Override
+    protected BoardSubscription joinedSubscription(BoardAddress board, AccountLogHead head, byte[] nonce, List<SpaceSecrets> secrets)
+    {
+        return new BoardSubscription(board, BoardType.PRIVATE, System.currentTimeMillis(), head, nonce, secrets, null);
+    }
+
+    @Override
+    protected List<SpaceSecrets> invitedSecrets(OpenedMessage opened, BoardAddress board, byte[] nonce)
+    {
+        BoardInvite invite = this.openInvite(opened, InboxMessageType.BOARD_INVITE);
+        return board.equals(invite.board()) && Arrays.equals(nonce, invite.nonce()) ? invite.secrets() : null;
     }
 }
