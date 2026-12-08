@@ -116,6 +116,30 @@ public final class Codec
     }
 
     /**
+     * Decodes bytes this process stored itself, skipping the input validation {@link #decode(Encoding, byte[], Class)}
+     * applies to untrusted bytes. Only for values that were validated when they were accepted, such as store values and
+     * database columns the server wrote. Revalidating them on every read was a large share of the server's work.
+     *
+     * @param encoding The encoding.
+     * @param data The stored bytes.
+     * @param type The target type.
+     * @param <T> The target type.
+     * @return The decoded value.
+     * @throws IllegalArgumentException If the data cannot be decoded.
+     */
+    public static <T> T decodeStored(Encoding encoding, byte[] data, Class<T> type)
+    {
+        try
+        {
+            return getMapper(encoding).readValue(data, type);
+        }
+        catch(IOException | RuntimeException e)
+        {
+            throw new IllegalArgumentException("Failed to decode " + type.getSimpleName(), e);
+        }
+    }
+
+    /**
      * Converts a decoded value (maps, lists, strings, numbers) to a typed value.
      *
      * @param value The value.
