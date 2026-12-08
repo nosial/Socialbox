@@ -2,6 +2,7 @@ package net.nosial.socialbox.interfaces;
 
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 
@@ -83,4 +84,25 @@ public interface SpaceStateInterface
      * @return True if private.
      */
     boolean isPrivate();
+
+    /**
+     * Returns the members the log lists (without the owner and administrators).
+     *
+     * @return The members.
+     */
+    Set<PeerAddress> getMembers();
+
+    /**
+     * Returns the seq of the last entry.
+     *
+     * @return The seq, -1 if the log is empty.
+     */
+    long getSeq();
+
+    /**
+     * Returns the head of the log, to pin.
+     *
+     * @return The head, null if the log is empty.
+     */
+    AccountLogHead getHead();
 }
