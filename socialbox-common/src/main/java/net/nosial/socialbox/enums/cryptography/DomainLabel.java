@@ -8,6 +8,26 @@ public enum DomainLabel
     STANDING("standing"),
 
     /**
+     * A transparency tree head signed by a host key.
+     */
+    TRANSPARENCY_HEAD("transparency-head"),
+
+    /**
+     * An account's key in a domain's transparency map.
+     */
+    TRANSPARENCY_KEY("transparency-key"),
+
+    /**
+     * An account's value in a domain's transparency map, its account log head.
+     */
+    TRANSPARENCY_VALUE("transparency-value"),
+
+    /**
+     * A leaf of a domain's transparency history, one map root.
+     */
+    TRANSPARENCY_EPOCH("transparency-epoch"),
+
+    /**
      * An entry of an account log, signed by the account key.
      */
     ACCOUNT_LOG_ENTRY("account-log-entry"),
@@ -300,6 +320,11 @@ public enum DomainLabel
     CHAT_ROSTER("chat-roster"),
 
     /**
+     * A join or leave of a public chat's roster, signed by the member.
+     */
+    CHAT_ROSTER_CHANGE("chat-roster-change"),
+
+    /**
      * An entry of an account's block list or grant revocation list, signed by one of its sessions
      */
     RELATIONSHIP_ENTRY("relationship-entry"),
@@ -348,9 +373,6 @@ public enum DomainLabel
         return this.label;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public String toString()
     {
