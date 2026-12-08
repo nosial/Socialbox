@@ -206,12 +206,12 @@ public final class InboxMethods extends AbstractMethods
             throw new IllegalArgumentException("A message may have at most " + (max - 1) + " recipients on this server");
         }
 
-        // Attachments are fetched from the sender's own server only, so recipients never contact a third party
+        // Attachments are the sender's own files, so recipients never contact a third party
         for(FileReference attachment : draft.attachments())
         {
-            if(!attachment.host().equals(this.client.getDomain()))
+            if(!attachment.isAt(this.client.getAddress()))
             {
-                throw new IllegalArgumentException("Attachments must be hosted on the sender's own server: " + attachment.name());
+                throw new IllegalArgumentException("Attachments must be the sender's own files: " + attachment.name());
             }
         }
 
@@ -720,10 +720,10 @@ public final class InboxMethods extends AbstractMethods
                     message.subject(), message.time(), message.inReplyToUuid(), message.referenceUuids(), message.content(), message.items(), List.of());
         }
 
-        // Shareables are inert. Malformed ones, and any whose files are hosted elsewhere than the sender's server, are
-        // dropped, so a message never makes its recipient contact a third party
+        // Shareables are inert. Malformed ones, and any whose files are not the sender's own, are dropped, so a message
+        // never makes its recipient contact a third party
         List<Shareable> items = message.items().stream().filter(item -> item != null && item.isWellFormed() && item.references().stream()
-                .allMatch(reference -> sender.domain().equals(reference.host()))).toList();
+                .allMatch(reference -> reference.isAt(sender))).toList();
         List<FileReference> attachments = Shareable.filesOf(items);
         MailContent mail = message.type() == InboxMessageType.MAIL ? Codec.convert(message.content(), MailContent.class) : null;
         if(message.type() == InboxMessageType.MAIL && !sender.equals(self) && !sender.isHost() && entry.verification().isVerified() && !isKept(entry))
@@ -1413,7 +1413,7 @@ public final class InboxMethods extends AbstractMethods
     }
 
     /**
-     * Files a shared category (files, media, contacts, spaces) in a folder of the account's, on every session;
+     * Files a shared category (files, media, contacts, links) in a folder of the account's, on every session;
      * null files it in Shared again.
      *
      * @param category The shared category.
