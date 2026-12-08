@@ -556,16 +556,6 @@ public final class PrivateSpaceSession<R> implements AutoCloseable
     }
 
     /**
-     * Returns the space.
-     *
-     * @return The space.
-     */
-    public SpaceAddressInterface getSpace()
-    {
-        return this.space;
-    }
-
-    /**
      * Returns the space's creation nonce.
      *
      * @return The nonce.
