@@ -97,7 +97,7 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
     public boolean isWellFormed()
     {
         return this.location != null && this.location.length() <= Validate.MAX_ADDRESS_LENGTH && this.address() != null && this.fileUuid != null && this.key != null &&
-                this.key.length == FileCryptography.KEY_LENGTH && this.name != null && this.name.length() <= MAX_NAME_LENGTH && this.contentType != null &&
+                this.key.length == FileCryptography.KEY_LENGTH && Validate.text(this.name, MAX_NAME_LENGTH) && this.contentType != null &&
                 this.contentType.length() <= MAX_NAME_LENGTH && this.size >= 0 && this.chunkSize > 0 && Integer.bitCount(this.chunkSize) == 1;
     }
 
