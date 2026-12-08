@@ -1,8 +1,7 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.interfaces.SpaceEntryInterface;
-import net.nosial.socialbox.classes.Uuids;
-import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -92,48 +91,31 @@ public record ChatEntry(ChatAddress chat, long seq, byte[] prev, ChatEntryType t
         long seq = head == null ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.getHash() == null ? new byte[0] : head.getHash();
         long time = System.currentTimeMillis();
-        ChatEntry unsigned = new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(),
-                new byte[0]);
-        return new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(),
-                session.sign(unsigned.tbs()));
+        ChatEntry unsigned = new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(), new byte[0]);
+        return new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(), session.sign(unsigned.tbs()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
+    @Override
+    public SpaceAddressInterface space()
+    {
+        return this.chat;
+    }
+
+    @Override
+    public UUID itemUuid()
+    {
+        return this.messageUuid;
+    }
+
     @Override
     public byte[] tbs()
     {
-        LpWriter writer = LpWriter.label(DomainLabel.CHAT_ENTRY)
-                .str(this.chat == null ? null : this.chat.toString())
-                .integer(this.seq)
-                .lp(this.prev)
-                .str(this.type == null ? null : this.type.getName())
-                .str(this.actor == null ? null : this.actor.toString())
-                .str(this.target == null ? null : this.target.toString())
-                .str(this.role == null ? null : this.role.getName())
-                .integer(this.permissions.size());
-        this.permissions.forEach(permission -> writer.str(permission.getName()));
-        writer.bool(this.settings != null);
-        if(this.settings != null)
-        {
-            this.settings.writeTo(writer);
-        }
-
-        writer.uuid(this.messageUuid).integer(this.time).integer(this.until).key(this.signer);
-
-        return writer.toByteArray();
+        return SpaceEntryInterface.tbs(DomainLabel.CHAT_ENTRY, this);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
-        return this.chat != null && this.seq >= 0 && this.type != null && this.type != ChatEntryType.UNKNOWN && this.actor != null &&
-                !this.actor.isHost() && (this.seq == 0) == (this.prev.length == 0) && (this.settings == null || this.settings.isValid()) &&
-                (this.messageUuid == null || Uuids.isValid(this.messageUuid)) && this.until >= 0 &&
-                (this.until == 0 || this.type == ChatEntryType.BAN || this.type == ChatEntryType.MUTE);
+        return SpaceEntryInterface.isWellFormed(this, ChatEntryType.UNKNOWN);
     }
 }
