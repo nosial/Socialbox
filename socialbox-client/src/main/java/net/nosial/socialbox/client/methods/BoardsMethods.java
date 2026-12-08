@@ -55,7 +55,7 @@ import net.nosial.socialbox.objects.boards.BoardVote;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
-import net.nosial.socialbox.objects.inbox.NotificationLink;
+import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 
@@ -611,8 +611,8 @@ public final class BoardsMethods extends AbstractSpaceMethods
      */
     private static BoardAddress linkedBoard(NotificationEntry entry)
     {
-        NotificationLink link = entry.content().link();
-        BoardAddress board = link == null || !FunctionSet.BOARDS.getName().equals(link.set()) ? null : BoardAddress.parse(link.address());
+        Hotlink link = entry.content().link();
+        BoardAddress board = link != null && link.target() instanceof BoardAddress linked ? linked : null;
         if(board == null || board.isPrivate() || !entry.sender().isHost() || !board.domain().equals(entry.sender().domain()))
         {
             throw new IllegalArgumentException("The notification names no board of its sender");
