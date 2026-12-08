@@ -16,7 +16,7 @@ import java.util.List;
  * position per window however many join or leave. The signed form is shown below.
  * <pre>
  *     chat-roster(a host key of the chat's domain) = {chat: str, modseq: int, time: int,
- *                                                     changes: int(count) || [{type: str, account: str, time: int}]}
+ *                                                     changes: int(count) || [lp(hash of each member-signed change)]}
  * </pre>
  * Readers check the signer against the chat domain's trusted host keys, so only the origin speaks for its roster and
  * nobody else (another server, a member) can make one up; the origin can still leave changes out, as it can refuse
@@ -57,34 +57,27 @@ public record ChatRosterBatch(ChatAddress chat, long modseq, long time, List<Cha
         return new ChatRosterBatch(chat, modseq, time, changes, host.publicKey(), host.sign(unsigned.tbs()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
         LpWriter writer = LpWriter.label(DomainLabel.CHAT_ROSTER)
-                .str(this.chat == null ? null : this.chat.toString())
+                .str(this.chat)
                 .integer(this.modseq)
                 .integer(this.time)
                 .integer(this.changes.size());
         for(ChatRosterChange change : this.changes)
         {
-            writer.str(change == null || change.type() == null ? null : change.type().getName())
-                    .str(change == null || change.account() == null ? null : change.account().toString())
-                    .integer(change == null ? 0 : change.time());
+            writer.lp(change == null ? null : change.hash());
         }
 
         return writer.key(this.signer).toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
         return this.chat != null && !this.chat.isPrivate() && this.modseq > 0 && this.time > 0 && !this.changes.isEmpty() &&
-                this.changes.size() <= MAX_CHANGES && this.changes.stream().allMatch(change -> change != null && change.isWellFormed());
+                this.changes.size() <= MAX_CHANGES && this.changes.stream().allMatch(change -> change != null && change.isWellFormed() &&
+                this.chat.equals(change.chat()));
     }
 }
