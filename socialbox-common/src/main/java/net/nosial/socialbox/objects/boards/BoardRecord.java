@@ -1,5 +1,7 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.interfaces.SpaceRecordInterface;
+
 /**
  * The plaintext of one private board record. It holds exactly one of a log entry, an item with its content, or a vote,
  * each signed by its author's session exactly like on public boards.
@@ -9,6 +11,6 @@ package net.nosial.socialbox.objects.boards;
  * @param content The item's content, may be null.
  * @param vote A vote, may be null.
  */
-public record BoardRecord(BoardEntry entry, BoardItem item, BoardContent content, BoardVote vote)
+public record BoardRecord(BoardEntry entry, BoardItem item, BoardContent content, BoardVote vote) implements SpaceRecordInterface
 {
 }
