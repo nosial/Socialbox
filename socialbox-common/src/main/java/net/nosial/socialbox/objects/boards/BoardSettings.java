@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.interfaces.SpaceSettingsInterface;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.ProtocolConstant;
@@ -152,7 +153,7 @@ public record BoardSettings(String title, String description, SpacePosting posti
      */
     public boolean isValid()
     {
-        return this.title != null && !this.title.isBlank() && this.title.length() <= ProtocolConstant.SPACE_MAX_TITLE.getDefault() &&
+        return Validate.text(this.title, (int) ProtocolConstant.SPACE_MAX_TITLE.getDefault()) &&
                 this.posting != null && (this.description == null || this.description.length() <= ProtocolConstant.SPACE_MAX_DESCRIPTION.getDefault()) && this.cleanup >= 0 &&
                 (this.picture == null || this.picture.isWellFormed());
     }
