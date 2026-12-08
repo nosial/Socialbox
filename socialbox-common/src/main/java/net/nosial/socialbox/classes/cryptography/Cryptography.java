@@ -506,8 +506,41 @@ public final class Cryptography
      */
     public static byte[] seal(byte[] key, byte[] plaintext, byte[] aad)
     {
-        byte[] nonce = randomBytes(NONCE_LENGTH);
-        return concat(nonce, encrypt(key, nonce, plaintext, aad));
+        byte[] sealed = new byte[plaintext.length + SEAL_OVERHEAD];
+        System.arraycopy(plaintext, 0, sealed, NONCE_LENGTH, plaintext.length);
+        return sealInPlace(key, sealed, aad);
+    }
+
+    /**
+     * Encrypts in place, for callers that build the plaintext straight into the output to spare copies of large
+     * payloads. The buffer holds {@link #NONCE_LENGTH} free bytes, the plaintext, then {@link #TAG_LENGTH} free bytes.
+     * On return it is {@code nonce || ciphertext}, exactly what {@link #seal(byte[], byte[], byte[])} returns.
+     *
+     * @param key The 32 byte key.
+     * @param buffer The buffer, laid out as above.
+     * @param aad The additional authenticated data, may be null.
+     * @return The buffer.
+     */
+    public static byte[] sealInPlace(byte[] key, byte[] buffer, byte[] aad)
+    {
+        System.arraycopy(randomBytes(NONCE_LENGTH), 0, buffer, 0, NONCE_LENGTH);
+
+        try
+        {
+            Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "ChaCha20"), new IvParameterSpec(buffer, 0, NONCE_LENGTH));
+            if(aad != null && aad.length > 0)
+            {
+                cipher.updateAAD(aad);
+            }
+
+            cipher.doFinal(buffer, NONCE_LENGTH, buffer.length - SEAL_OVERHEAD, buffer, NONCE_LENGTH);
+            return buffer;
+        }
+        catch(GeneralSecurityException e)
+        {
+            throw new CryptographyException("Encryption failed", e);
+        }
     }
 
     /**
@@ -525,7 +558,21 @@ public final class Cryptography
             throw new CryptographyException("Sealed data is too short");
         }
 
-        return decrypt(key, Arrays.copyOfRange(sealed, 0, NONCE_LENGTH), Arrays.copyOfRange(sealed, NONCE_LENGTH, sealed.length), aad);
+        try
+        {
+            Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "ChaCha20"), new IvParameterSpec(sealed, 0, NONCE_LENGTH));
+            if(aad != null && aad.length > 0)
+            {
+                cipher.updateAAD(aad);
+            }
+
+            return cipher.doFinal(sealed, NONCE_LENGTH, sealed.length - NONCE_LENGTH);
+        }
+        catch(GeneralSecurityException e)
+        {
+            throw new CryptographyException("Decryption failed", e);
+        }
     }
 
     /**
