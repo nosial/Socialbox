@@ -38,24 +38,18 @@ public record ChatTyping(String chat, PeerAddress from, String type, long time, 
         );
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
         return LpWriter.label(DomainLabel.CHAT_TYPING)
                 .str(this.chat)
-                .str(this.from == null ? null : this.from.toString())
+                .str(this.from)
                 .str(this.type)
                 .integer(this.time)
                 .key(this.signer)
                 .toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
