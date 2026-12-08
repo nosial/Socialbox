@@ -13,66 +13,50 @@ public enum BotFeature implements NamedEnumInterface
      * A feature of a newer protocol minor.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown"),
+    UNKNOWN,
 
     /**
      * Sends and receives mail.
      */
-    INBOX("inbox"),
+    INBOX,
 
     /**
      * Sends notifications (as mail of type notification).
      */
-    NOTIFICATIONS("notifications"),
+    NOTIFICATIONS,
 
     /**
      * Opens and answers direct chats.
      */
-    DIRECT_CHATS("direct_chats"),
+    DIRECT_CHATS,
 
     /**
      * Takes part in public group chats it is added to.
      */
-    GROUPS("groups"),
+    GROUPS,
 
     /**
      * Takes part in public boards it is added to.
      */
-    BOARDS("boards"),
+    BOARDS,
 
     /**
      * Stores and shares files.
      */
-    FILES("files"),
+    FILES,
 
     /**
      * Visits other servers with its sessions.
      */
-    REMOTE("remote"),
+    REMOTE,
 
     /**
      * May be made an administrator of the spaces it is in.
      */
-    ADMIN("admin"),
+    ADMIN,
 
     /**
      * Speaks for identities of other networks (aliases).
      */
-    ALIASES("aliases");
-
-    private final String name;
-
-    BotFeature(String name)
-    {
-        this.name = name;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public String getName()
-    {
-        return this.name;
-    }
+    ALIASES;
 }
