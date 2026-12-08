@@ -257,7 +257,7 @@ public final class ArchiveMethods extends AbstractMethods
             Path temporary = Files.createTempFile("socialbox-", ".part");
             try
             {
-                this.client.boards().downloadPrivateMedia(board, reference, temporary);
+                this.client.boards().downloadFile(board, reference, temporary);
                 return Files.readAllBytes(temporary);
             }
             finally
