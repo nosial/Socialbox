@@ -340,6 +340,12 @@ public enum StandardMethod implements NamedEnumInterface
     FILES_OPEN("filesOpen", FunctionSet.FILES),
 
     /**
+     * Describes a file the session may read without opening it, with the items of a public space that reference it, so
+     * a client resolves a file's hotlink.
+     */
+    FILES_GET_INFO("filesGetInfo", FunctionSet.FILES),
+
+    /**
      * Deletes files; they stop being available to everyone at once.
      */
     FILES_DELETE("filesDelete", FunctionSet.FILES),
