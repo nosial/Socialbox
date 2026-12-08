@@ -1,7 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.enums.chats.ChatContentType;
 import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.Alias;
@@ -22,7 +21,6 @@ import java.util.List;
  *     <li>{@code key} and {@code epoch}: for a direct chat's rekey, the next key.</li>
  * </ul>
  *
- * @param type The type.
  * @param text The text, may be null.
  * @param entities The formatting of the text.
  * @param mentions The accounts mentioned.
@@ -34,8 +32,7 @@ import java.util.List;
  * @param alias The identity of another network the message speaks for (a bridged sender), shown with the author;
  *              null if none.
  */
-public record ChatContent(ChatContentType type, String text, List<ChatEntity> entities, List<PeerAddress> mentions, List<Shareable> items,
-                          ChatForward forward, String reaction, byte[] key, long epoch, Alias alias)
+public record ChatContent(String text, List<ChatEntity> entities, List<PeerAddress> mentions, List<Shareable> items, ChatForward forward, String reaction, byte[] key, long epoch, Alias alias)
 {
     public static final int MAX_REACTION_BYTES = 64;
 
@@ -44,7 +41,6 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
      */
     public ChatContent
     {
-        type = type == null ? ChatContentType.TEXT : type;
         entities = entities == null ? List.of() : List.copyOf(entities);
         mentions = mentions == null ? List.of() : List.copyOf(mentions);
         items = items == null ? List.of() : List.copyOf(items);
@@ -58,7 +54,7 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
      */
     public static ChatContent text(String text)
     {
-        return new ChatContent(ChatContentType.TEXT, text, null, null, null, null, null, null, 0, null);
+        return new ChatContent(text, null, null, null, null, null, null, 0, null);
     }
 
     /**
@@ -69,7 +65,7 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
      */
     public static ChatContent reaction(String reaction)
     {
-        return new ChatContent(ChatContentType.TEXT, null, null, null, null, null, reaction, null, 0, null);
+        return new ChatContent(null, null, null, null, null, reaction, null, 0, null);
     }
 
     /**
@@ -80,7 +76,7 @@ public record ChatContent(ChatContentType type, String text, List<ChatEntity> en
      */
     public ChatContent withAlias(Alias alias)
     {
-        return new ChatContent(this.type, this.text, this.entities, this.mentions, this.items, this.forward, this.reaction, this.key, this.epoch, alias);
+        return new ChatContent(this.text, this.entities, this.mentions, this.items, this.forward, this.reaction, this.key, this.epoch, alias);
     }
 
     /**
