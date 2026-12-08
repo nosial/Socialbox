@@ -29,7 +29,7 @@ public interface SpaceEntryInterface extends SignedInterface
     List<SpacePermission> permissions();
 
     SpaceSettingsInterface settings();
-    
+
     UUID itemUuid();
 
     long until();
