@@ -23,6 +23,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <jackson.version>2.23.0</jackson.version>
         <msgpack.version>0.9.12</msgpack.version>
+        <capnproto.version>0.1.16</capnproto.version>
         <netty.version>4.2.20.Final</netty.version>
         <mariadb.version>4.0.0</mariadb.version>
         <hikari.version>7.1.0</hikari.version>
@@ -89,6 +90,11 @@
                 <groupId>org.msgpack</groupId>
                 <artifactId>jackson-dataformat-msgpack</artifactId>
                 <version>${msgpack.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.capnproto</groupId>
+                <artifactId>runtime</artifactId>
+                <version>${capnproto.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.netty</groupId>
