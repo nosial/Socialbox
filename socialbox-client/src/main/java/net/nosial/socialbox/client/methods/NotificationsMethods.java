@@ -175,7 +175,7 @@ public final class NotificationsMethods extends AbstractMethods
 
         if(entry.sender().isHost())
         {
-            this.setMuted(entry.sender().domain(), List.of(entry.threadUuid()), muted);
+            this.mute(entry.sender().domain(), List.of(entry.threadUuid()), muted);
         }
         else if(muted)
         {
@@ -190,7 +190,7 @@ public final class NotificationsMethods extends AbstractMethods
      * @param threadUuids The thread ids.
      * @param muted Whether to unsubscribe.
      */
-    public void setMuted(String domain, List<UUID> threadUuids, boolean muted)
+    public void mute(String domain, List<UUID> threadUuids, boolean muted)
     {
         this.client.forDomain(domain).call(StandardMethod.NOTIFICATIONS_MUTE, parameters("thread_uuids", threadUuids, "muted", muted), Boolean.class);
     }
