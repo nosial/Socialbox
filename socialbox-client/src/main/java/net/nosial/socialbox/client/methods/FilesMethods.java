@@ -436,14 +436,7 @@ public final class FilesMethods extends AbstractMethods
         }
         finally
         {
-            try
-            {
-                Files.deleteIfExists(copy);
-            }
-            catch(IOException ignored)
-            {
-                // A leftover temporary file
-            }
+            deleteQuietly(copy);
         }
     }
 
@@ -572,11 +565,6 @@ public final class FilesMethods extends AbstractMethods
      */
     public byte[] downloadBytes(FileReference reference)
     {
-        if(reference.size() > MAX_IN_MEMORY)
-        {
-            throw new IllegalArgumentException("Files larger than 64 MiB are downloaded to a path");
-        }
-
         return this.downloadBytes(this.client.forDomain(reference.host()).files(), reference, () -> null);
     }
 
@@ -589,11 +577,6 @@ public final class FilesMethods extends AbstractMethods
      */
     public byte[] downloadBytesHere(FileReference reference, Supplier<byte[]> proof)
     {
-        if(reference.size() > MAX_IN_MEMORY)
-        {
-            throw new IllegalArgumentException("Files larger than 64 MiB are downloaded to a path");
-        }
-
         return this.downloadBytes(this, reference, proof);
     }
 
@@ -602,6 +585,11 @@ public final class FilesMethods extends AbstractMethods
      */
     private byte[] downloadBytes(FilesMethods host, FileReference reference, Supplier<byte[]> proof)
     {
+        if(reference.size() > MAX_IN_MEMORY)
+        {
+            throw new IllegalArgumentException("Files larger than 64 MiB are downloaded to a path");
+        }
+
         FileDownload download = host.open(reference.fileUuid(), proof.get());
         long chunkCount = requireShape(reference, download.file());
         AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
@@ -1036,6 +1024,23 @@ public final class FilesMethods extends AbstractMethods
         catch(InterruptedException e)
         {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Deletes a file if it exists, leaving a temporary file behind when that fails.
+     *
+     * @param file The file.
+     */
+    public static void deleteQuietly(Path file)
+    {
+        try
+        {
+            Files.deleteIfExists(file);
+        }
+        catch(IOException ignored)
+        {
+            // A leftover temporary file
         }
     }
 }
