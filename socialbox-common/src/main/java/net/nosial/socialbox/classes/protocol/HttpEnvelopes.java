@@ -26,7 +26,6 @@ public final class HttpEnvelopes
         headers.put(HttpHeader.ENVELOPE.getName(), typeName(header.type()));
         headers.put(HttpHeader.SESSION.getName(), header.sessionUuid().toString());
         headers.put(HttpHeader.SEQUENCE.getName(), Long.toString(header.seq()));
-        headers.put(HttpHeader.REFERENCE.getName(), Long.toString(header.ref()));
         headers.put(HttpHeader.TIMESTAMP.getName(), Long.toString(header.time()));
         return headers;
     }
@@ -47,14 +46,13 @@ public final class HttpEnvelopes
         {
             UUID session = UUID.fromString(require(headers, HttpHeader.SESSION));
             long seq = Long.parseUnsignedLong(require(headers, HttpHeader.SEQUENCE));
-            long ref = Long.parseUnsignedLong(require(headers, HttpHeader.REFERENCE));
             long time = Long.parseLong(require(headers, HttpHeader.TIMESTAMP));
-            if(seq < 0 || ref < 0)
+            if(seq < 0)
             {
                 throw new IllegalArgumentException("Sequence numbers must be below 2^63");
             }
 
-            EnvelopeHeader header = new EnvelopeHeader(version, type, session, seq, ref, time);
+            EnvelopeHeader header = new EnvelopeHeader(version, type, session, seq, time);
             header.encode();
             return header;
         }
@@ -87,7 +85,7 @@ public final class HttpEnvelopes
      * Returns the header value of an envelope type: its lower case name.
      *
      * @param type The envelope type.
-     * @return The value, e.g. {@code request}.
+     * @return The value, e.g. {@code messages}.
      */
     private static String typeName(EnvelopeType type)
     {
