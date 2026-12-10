@@ -25,8 +25,6 @@ import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
-import net.nosial.socialbox.client.objects.inbox.SendResult;
-import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ProtocolConstant;
@@ -38,11 +36,9 @@ import net.nosial.socialbox.enums.chats.ChatType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.contacts.GrantStatus;
 import net.nosial.socialbox.enums.contacts.TrustScope;
-import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
-import net.nosial.socialbox.enums.spaces.RecordClass;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.spaces.SpaceType;
@@ -51,10 +47,10 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
-import net.nosial.socialbox.interfaces.SpaceStateInterface;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatChanges;
@@ -69,6 +65,8 @@ import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.objects.chats.ChatRecord;
 import net.nosial.socialbox.objects.chats.ChatRosterBatch;
+import net.nosial.socialbox.enums.chats.ChatRosterEventType;
+import net.nosial.socialbox.objects.chats.ChatRosterChange;
 import net.nosial.socialbox.objects.chats.ChatServiceMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.chats.ChatSignal;
@@ -76,7 +74,6 @@ import net.nosial.socialbox.objects.chats.ChatState;
 import net.nosial.socialbox.objects.chats.ChatSubscription;
 import net.nosial.socialbox.objects.chats.ChatTyping;
 import net.nosial.socialbox.objects.chats.DirectChat;
-import net.nosial.socialbox.objects.chats.DirectChatInfo;
 import net.nosial.socialbox.objects.chats.DirectChatResult;
 import net.nosial.socialbox.objects.chats.DirectEvent;
 import net.nosial.socialbox.objects.chats.DirectPull;
@@ -85,7 +82,6 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
-import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
 import net.nosial.socialbox.objects.addresses.Hotlink;
@@ -93,6 +89,7 @@ import net.nosial.socialbox.objects.spaces.JoinRequest;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import net.nosial.socialbox.objects.spaces.SpaceState;
 import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.objects.updates.UpdatePage;
 
@@ -108,7 +105,6 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -117,7 +113,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-public final class ChatsMethods extends AbstractSpaceMethods
+public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRecord, ChatSubscription, PrivateChatReplay>
 {
     public static final String SUBSCRIPTIONS = FunctionSet.CHATS.collection("subscriptions");
     public static final String DIRECT = FunctionSet.CHATS.collection("direct");
@@ -127,16 +123,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
     public static final long DIRECT_START_GRACE = 60_000L;
     private static final int MAX_PRIVATE_NOTIFIED = 50;
 
-    private final Map<String, PrivateSpaceSession<ChatRecord>> privateSessions;
     private final Map<String, ChatCache> caches;
-    private final Map<String, PrivateChatReplay> replays = new LinkedHashMap<>(16, 0.75f, true)
-    {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, PrivateChatReplay> eldest)
-        {
-            return this.size() > MAX_REPLAYS;
-        }
-    };    private final List<ChatEnvelope> relayed;
+    private final List<ChatEnvelope> relayed;
     private final Map<SocialboxClient, UpdateListenerInterface> listening;
     private static final String DIRECT_TOPIC = UpdateStreams.DIRECT;
     private final Object liveLock = new Object();
@@ -172,8 +160,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     public ChatsMethods(SocialboxClient client)
     {
-        super(client);
-        this.privateSessions = new ConcurrentHashMap<>();
+        super(client, SUBSCRIPTIONS, ChatSubscription.class, ChatRecord.class);
         this.caches = new ConcurrentHashMap<>();
         this.relayed = new ArrayList<>();
         this.listening = Collections.synchronizedMap(new IdentityHashMap<>());
@@ -186,9 +173,9 @@ public final class ChatsMethods extends AbstractSpaceMethods
      * @param settings The settings.
      * @return The chat's information.
      */
-    public ChatInfo createGroup(String name, ChatSettings settings)
+    public ChatInfo create(String name, ChatSettings settings)
     {
-        return this.createGroup(new ChatAddress(name, this.client.getDomain()), settings);
+        return this.create(new ChatAddress(name, this.client.getDomain()), settings);
     }
 
     /**
@@ -198,7 +185,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
      * @param settings The settings.
      * @return The chat's information.
      */
-    public ChatInfo createGroup(ChatAddress chat, ChatSettings settings)
+    public ChatInfo create(ChatAddress chat, ChatSettings settings)
     {
         this.requireNotBot();
         ChatEntry entry = ChatEntry.create(chat, null, ChatEntryType.CREATE, this.self(), null, null, null, settings, null, this.session());
@@ -324,7 +311,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
     {
         try
         {
-            return batch != null && chat.equals(batch.chat()) && batch.verifySignature() && this.client.getResolver().isTrustedKey(chat.domain(), batch.signer());
+            return batch != null && chat.equals(batch.chat()) && batch.verifySignature() && this.client.getResolver().isTrustedKey(chat.domain(), batch.signer()) &&
+                    batch.changes().stream().allMatch(change -> change.verifySignature() && this.isGenuine(change.account(), change.signer(), change.time()));
         }
         catch(TransportException e)
         {
@@ -382,8 +370,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
             {
                 if(subscription != null && state.getHead() != null && (pin == null || state.getSeq() > pin.seq()))
                 {
-                    this.putSubscription(new ChatSubscription(chat, subscription.added(), state.getHead(), subscription.nonce(), subscription.secrets(),
-                            subscription.ownerSecret()));
+                    this.putSubscription(new ChatSubscription(chat, subscription.added(), state.getHead(), subscription.nonce(), subscription.secrets(), subscription.ownerSecret()));
                 }
 
                 this.serviceStates.put(chat.toString(), state);
@@ -410,7 +397,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
         }
         else
         {
-            info = this.origin(chat).call(StandardMethod.CHATS_JOIN, parameters("chat", chat), ChatInfo.class);
+            info = this.origin(chat).call(StandardMethod.CHATS_JOIN, parameters("change", ChatRosterChange.create(chat, ChatRosterEventType.JOIN, this.self(), this.session())), ChatInfo.class);
         }
 
         if(this.getSubscription(chat) == null)
@@ -431,12 +418,12 @@ public final class ChatsMethods extends AbstractSpaceMethods
         if(chat.isPrivate())
         {
             this.appendPrivate(chat, ChatEntryType.LEAVE, null, null, null, null, null);
-            this.unfollow(chat);
+            this.forget(chat);
             return;
         }
 
-        this.origin(chat).call(StandardMethod.CHATS_LEAVE, parameters("chat", chat), ChatInfo.class);
-        this.unfollow(chat);
+        this.origin(chat).call(StandardMethod.CHATS_LEAVE, parameters("change", ChatRosterChange.create(chat, ChatRosterEventType.LEAVE, this.self(), this.session())), ChatInfo.class);
+        this.forget(chat);
     }
 
     /**
@@ -525,64 +512,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Bans an account, taking it off the chat (a private chat moves to new keys it never gets), for good or until a time.
-     *
-     * @param chat The chat.
-     * @param account The account.
-     * @param until When the ban ends (ms), 0 for never.
-     */
-    public void ban(ChatAddress chat, PeerAddress account, long until)
-    {
-        if(!chat.isPrivate())
-        {
-            this.append(chat, ChatEntryType.BAN, account, null, null, null, null, until);
-            return;
-        }
-
-        ChatState before = this.privateState(chat);
-        boolean member = before.roleOf(account) != SpaceRole.VISITOR;
-        this.appendPrivate(chat, ChatEntryType.BAN, account, null, null, null, null, until);
-        if(member)
-        {
-            this.rekeyPrivate(chat, account);
-        }
-    }
-
-    /**
-     * Lifts a ban (the owner lifts any, administrators those they placed).
-     *
-     * @param chat The chat.
-     * @param account The account.
-     */
-    public void unban(ChatAddress chat, PeerAddress account)
-    {
-        this.append(chat, ChatEntryType.UNBAN, account, null, null, null, null);
-    }
-
-    /**
-     * Mutes an account. It stays in the chat and reads it, but writes nothing, for good or until a time.
-     *
-     * @param chat The chat.
-     * @param account The account.
-     * @param until When the mute ends (ms), 0 for never.
-     */
-    public void mute(ChatAddress chat, PeerAddress account, long until)
-    {
-        this.append(chat, ChatEntryType.MUTE, account, null, null, null, null, until);
-    }
-
-    /**
-     * Lifts a mute (the owner lifts any, administrators those they placed).
-     *
-     * @param chat The chat.
-     * @param account The account.
-     */
-    public void unmute(ChatAddress chat, PeerAddress account)
-    {
-        this.append(chat, ChatEntryType.UNMUTE, account, null, null, null, null);
-    }
-
-    /**
      * Deletes a chat this account owns. Nothing more is written to it, and its origin removes its messages and files. A
      * private chat's origin is told with the owner key, after the sealed entry every member replays.
      *
@@ -595,72 +524,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
         {
             this.privateSession(chat).delete();
         }
-    }
-
-    /**
-     * Changes a member's role. On a private chat, whoever gains the right to manage members gets the administrator
-     * secret and whoever loses it is moved off it with new keys.
-     *
-     * @param chat The chat.
-     * @param account The member.
-     * @param role ADMIN, MEMBER, or VISITOR to remove it.
-     * @param permissions The permissions of an administrator, empty otherwise.
-     */
-    public void setRole(ChatAddress chat, PeerAddress account, SpaceRole role, List<SpacePermission> permissions)
-    {
-        if(!chat.isPrivate())
-        {
-            this.append(chat, ChatEntryType.ROLE, account, role, permissions, null, null);
-            return;
-        }
-
-        if(role == SpaceRole.VISITOR)
-        {
-            this.removeMember(chat, account, false);
-            return;
-        }
-
-        ChatState before = this.privateState(chat);
-        boolean held = SpaceRoles.has(before, account, SpacePermission.MEMBERS);
-        ChatState state = this.appendPrivate(chat, ChatEntryType.ROLE, account, role, permissions, null, null);
-        boolean holds = SpaceRoles.has(state, account, SpacePermission.MEMBERS);
-        if(held && !holds)
-        {
-            this.rekeyPrivate(chat, null);
-        }
-        else if(holds && !held)
-        {
-            this.sendSecrets(chat, account, role, state, InboxMessageType.CHAT_REKEY, null);
-        }
-    }
-
-    /**
-     * Hands a chat this account owns to one of its members or administrators; on a private chat the new owner gets the
-     * owner secret and replaces it at once.
-     *
-     * @param chat The chat.
-     * @param account The new owner.
-     */
-    public void transfer(ChatAddress chat, PeerAddress account)
-    {
-        if(!chat.isPrivate())
-        {
-            this.append(chat, ChatEntryType.TRANSFER, account, null, null, null, null);
-            return;
-        }
-
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        byte[] ownerSecret = session.getOwnerSecret();
-        if(ownerSecret == null)
-        {
-            throw new SocialboxException(StandardError.FORBIDDEN, "Only the owner hands a chat on");
-        }
-
-        ChatState state = this.appendPrivate(chat, ChatEntryType.TRANSFER, account, null, null, null, null);
-        this.sendSecrets(chat, account, SpaceRole.OWNER, state, InboxMessageType.CHAT_REKEY, ownerSecret);
-        session.dropOwnerSecret();
-        ChatSubscription current = this.getSubscription(chat);
-        this.putSubscription(new ChatSubscription(chat, current.added(), state.getHead(), current.nonce(), session.getSecrets(), null));
     }
 
     /**
@@ -724,18 +587,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     public List<ChatMessageView> listFiles(ChatAddress chat, Long before, Integer limit)
     {
-        return this.origin(chat).call(StandardMethod.CHATS_LIST_FILES, parameters("chat", chat, "before", before, "limit", limit), new TypeReference<>() {});
-    }
-
-    /**
-     * Returns the direct chats this account registered on its own server, as the server knows them (its devices keep
-     * the chats themselves).
-     *
-     * @return The registered direct chats.
-     */
-    public List<DirectChatInfo> listRegisteredDirect()
-    {
-        return this.call(StandardMethod.CHATS_LIST_DIRECT, parameters(), new TypeReference<>() {});
+        return this.genuine(chat, this.origin(chat).call(StandardMethod.CHATS_LIST_FILES, parameters("chat", chat, "before", before, "limit", limit), new TypeReference<List<ChatMessageView>>() {}));
     }
 
     /**
@@ -748,7 +600,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     public List<ChatMessageView> listHistory(ChatAddress chat, Long before, int limit)
     {
-        return List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_HISTORY, parameters("chat", chat, "before", before == null ? Long.MAX_VALUE : before, "limit", limit), ChatMessageView[].class));
+        return this.genuine(chat, List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_HISTORY, parameters("chat", chat, "before", before == null ?
+                Long.MAX_VALUE : before, "limit", limit), ChatMessageView[].class)));
     }
 
     /**
@@ -779,21 +632,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Returns a public chat's messages after a message position ({@code seq}), oldest first. Only new messages have
-     * positions after it. To catch up on edits, deletions and reactions as well, read {@link #listChanges} by
-     * {@code modseq} instead.
-     *
-     * @param chat The chat.
-     * @param after The message position ({@code seq}) after which to read.
-     * @param limit The most messages.
-     * @return The messages.
-     */
-    public List<ChatMessageView> listHistoryAfter(ChatAddress chat, long after, int limit)
-    {
-        return List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_HISTORY, parameters("chat", chat, "after", after, "limit", limit), ChatMessageView[].class));
-    }
-
-    /**
      * Returns what changed in a public chat after a change position ({@code modseq}, the chat's update stream position
      * and {@link ChatMessageView#modseq()}). The changes are log entries, and messages new or changed (edited, deleted,
      * reacted to), oldest change first. Only participants read a chat's changes.
@@ -807,7 +645,9 @@ public final class ChatsMethods extends AbstractSpaceMethods
     {
         List<ChatChanges> changes = List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_CHANGES, parameters("cursors",
                 List.of(new ChatCursor(chat, after)), "limit", limit), ChatChanges[].class));
-        return changes.stream().filter(change -> chat.equals(change.chat())).findFirst().orElse(new ChatChanges(chat, List.of(), List.of(), after, false, List.of()));
+        ChatChanges found = changes.stream().filter(change -> chat.equals(change.chat())).findFirst().orElse(null);
+        return found == null ? new ChatChanges(chat, List.of(), List.of(), after, false, List.of()) : new ChatChanges(chat, found.entries(),
+                this.genuine(chat, found.messages()), found.cursor(), found.more(), found.roster());
     }
 
     /**
@@ -819,7 +659,16 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     public List<ChatMessageView> getMessages(ChatAddress chat, List<UUID> messageUuids)
     {
-        return List.of(this.origin(chat).call(StandardMethod.CHATS_GET_MESSAGES, parameters("chat", chat, "message_uuids", messageUuids), ChatMessageView[].class));
+        return this.genuine(chat, List.of(this.origin(chat).call(StandardMethod.CHATS_GET_MESSAGES, parameters("chat", chat, "message_uuids", messageUuids), ChatMessageView[].class)));
+    }
+
+    /**
+     * Keeps the messages of a chat that verify, so an origin cannot pass off forged or altered messages.
+     */
+    private List<ChatMessageView> genuine(ChatAddress chat, List<ChatMessageView> views)
+    {
+        return views == null ? List.of() : views.stream().filter(view -> view != null && view.message() != null &&
+                chat.toString().equals(view.message().chat()) && this.verify(view)).toList();
     }
 
     /**
@@ -873,27 +722,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Uploads a file into a group chat's container, for a message's {@code files}.
-     *
-     * @param chat The chat.
-     * @param source The file.
-     * @param name Its name.
-     * @param contentType Its media type.
-     * @return The file's reference (with its key).
-     */
-    public FileReference uploadFile(ChatAddress chat, Path source, String name, String contentType)
-    {
-        if(chat.isPrivate())
-        {
-            PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-            return session.getClient().files().uploadToContainer(source, name, contentType, chat.container(), () ->
-                    session.containerProof(StandardMethod.FILES_CREATE.getName()));
-        }
-
-        return this.origin(chat).files().uploadToContainer(source, name, contentType, chat.container(), null);
-    }
-
-    /**
      * Sets a group chat's display picture (core section 12.1), as the owner or an administrator allowed to change the
      * settings. The image is checked against the origin's rules, uploaded into the chat's container and named in its
      * settings. A public chat's origin checks and decodes it before it accepts the settings, then publishes it, so
@@ -943,44 +771,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Saves a copy of a chat's file among this account's own files.
-     *
-     * @param chat The group chat the file belongs to, null for a direct chat.
-     * @param reference The file.
-     * @param folderUuid The folder, null for the top.
-     * @return The account's copy.
-     */
-    public FileEntry saveFile(ChatAddress chat, FileReference reference, UUID folderUuid)
-    {
-        if(chat == null || !chat.isPrivate())
-        {
-            return this.client.files().saveCopy(reference, folderUuid);
-        }
-
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        return this.client.files().saveCopy(reference, folderUuid, target -> session.getClient().files().downloadHere(reference, target,
-                () -> session.containerProof(StandardMethod.FILES_OPEN.getName())));
-    }
-
-    /**
-     * Downloads a chat's file.
-     *
-     * @param chat The group chat the file belongs to, null for a direct chat.
-     * @param reference The file.
-     * @return Its bytes.
-     */
-    public byte[] downloadFile(ChatAddress chat, FileReference reference)
-    {
-        if(chat == null || !chat.isPrivate())
-        {
-            return this.client.files().downloadBytes(reference);
-        }
-
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        return session.getClient().files().downloadBytesHere(reference, () -> session.containerProof(StandardMethod.FILES_OPEN.getName()));
-    }
-
-    /**
      * Creates a private group chat on a server, owned by this account. Its name derives from its first keys; the
      * server learns neither who created it nor anything it will hold.
      *
@@ -997,7 +787,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
         TypedKey admin = SpaceCryptography.adminKey(SpaceType.CHAT, nonce, 1, secrets.admin()).publicKey();
         byte[] ownerSecret = SpaceCryptography.generateSecret();
         ChatAddress chat = new ChatAddress(SpaceCryptography.name(SpaceType.CHAT, domain, nonce, access, admin), domain);
-        PrivateSpaceSession<ChatRecord> session = new PrivateSpaceSession<>(this.client, chat, nonce, List.of(secrets), ownerSecret, ChatRecord.class, ChatsMethods::classOf);
+        PrivateSpaceSession<ChatRecord> session = new PrivateSpaceSession<>(this.client, chat, nonce, List.of(secrets), ownerSecret, ChatRecord.class, AbstractSpaceMethods::classOf);
         session.create(SpaceCryptography.ownerKey(SpaceType.CHAT, nonce, ownerSecret).publicKey());
         session.setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
         this.privateSessions.put(chat.toString(), session);
@@ -1023,7 +813,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
     /**
      * Returns a private chat's replayed state, without building its messages' views.
      */
-    private ChatState privateState(ChatAddress chat)
+    @Override
+    protected ChatState privateState(ChatAddress chat)
     {
         return this.replayPrivate(chat, false).state();
     }
@@ -1061,223 +852,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
             this.caches.put(chat.toString(), cache);
             return new PrivateChatView(state, views ? cache.views(state) : List.of(), replay.getServices());
         }
-    }
-
-    /**
-     * Invites an account to a private chat. It records the invitation in the chat's log and sends the account a
-     * {@code chats.invite} message with the chat's secrets (every epoch's when the chat shows history to new members).
-     *
-     * @param chat The chat.
-     * @param account The account.
-     * @throws SocialboxException With LIMIT_EXCEEDED past the origin's {@code chat_max_private_members}.
-     */
-    public void invitePrivate(ChatAddress chat, PeerAddress account)
-    {
-        this.invitePrivate(chat, account, null, null);
-    }
-
-    /**
-     * Invites an account to a private chat, as a member or as an administrator with permissions; an invitee whose
-     * permissions let it manage members gets the administrator secret with the invitation.
-     *
-     * @param chat The chat.
-     * @param account The account.
-     * @param role {@link SpaceRole#ADMIN} for an administrator, null for a member.
-     * @param permissions The administrator permissions.
-     */
-    public void invitePrivate(ChatAddress chat, PeerAddress account, SpaceRole role, List<SpacePermission> permissions)
-    {
-        ChatState before = this.privateState(chat);
-        SpaceInvitation pending = before.getInvitation(account);
-        boolean same = pending != null && (pending.isAdmin() == (role == SpaceRole.ADMIN)) && (!pending.isAdmin() ||
-                pending.permissions().equals(permissions == null ? Set.of() : Set.copyOf(permissions)));
-        if(same && before.roleOf(account) == SpaceRole.VISITOR)
-        {
-            requireDelivered(this.sendSecrets(chat, account, SpaceRole.MEMBER, before, InboxMessageType.CHAT_INVITE, null), account);
-            return;
-        }
-
-        long max = this.privateSession(chat).getClient().getServer().information().getProperty(ServerProperty.MAX_PRIVATE_MEMBERS);
-        if(pending == null && before.size() + before.getInvited().size() >= max)
-        {
-            throw new SocialboxException(StandardError.LIMIT_EXCEEDED, String.format("The chat has %d members and %d pending invitations of the %d " +
-                    "its server allows; withdraw an invitation to make room", before.size(), before.getInvited().size(), max));
-        }
-
-        ChatState state = this.appendPrivate(chat, ChatEntryType.INVITE, account, role, permissions, null, null);
-        SendResult sent;
-        try
-        {
-            sent = this.sendSecrets(chat, account, SpaceRole.MEMBER, state, InboxMessageType.CHAT_INVITE, null);
-        }
-        catch(RuntimeException e)
-        {
-            this.appendPrivate(chat, ChatEntryType.WITHDRAW, account, null, null, null, null);
-            throw e;
-        }
-
-        DeliveryResult failed = failure(sent, account);
-        if(failed != null)
-        {
-            this.appendPrivate(chat, ChatEntryType.WITHDRAW, account, null, null, null, null);
-            requireDelivered(sent, account);
-        }
-    }
-
-    /**
-     * Withdraws a pending invitation to a chat, public or private, freeing its place.
-     *
-     * @param chat The chat.
-     * @param account The invited account.
-     */
-    public void withdrawInvite(ChatAddress chat, PeerAddress account)
-    {
-        if(chat.isPrivate())
-        {
-            this.appendPrivate(chat, ChatEntryType.WITHDRAW, account, null, null, null, null);
-            return;
-        }
-
-        this.append(chat, ChatEntryType.WITHDRAW, account, null, null, null, null);
-    }
-
-    /**
-     * Finds the failed delivery result for the specified recipient account.
-     *
-     * @param sent the send result containing delivery results to inspect
-     * @param account the recipient account to match
-     * @return the matching failed delivery result, or null if the send result is null, contains no results, or no failed result exists for the account
-     */
-    private static DeliveryResult failure(SendResult sent, PeerAddress account)
-    {
-        if(sent == null || sent.results() == null)
-        {
-            return null;
-        }
-
-        return sent.results().stream().filter(result -> account.equals(result.recipient()) && result.status() ==
-                DeliveryStatus.FAILED).findFirst().orElse(null);
-    }
-
-    /**
-     * Verifies that an invitation send result was delivered successfully to the specified account.
-     * If delivery failed, maps the reported delivery error to a standard error and throws a
-     * {@link SocialboxException} with a message describing the failure.
-     *
-     * @param sent the send result to inspect for delivery failure
-     * @param account the peer address that was expected to receive the invitation
-     * @throws SocialboxException if the invitation could not be delivered
-     */
-    private static void requireDelivered(SendResult sent, PeerAddress account)
-    {
-        DeliveryResult failed = failure(sent, account);
-        if(failed == null)
-        {
-            return;
-        }
-
-        StandardError error = Arrays.stream(StandardError.values()).filter(value -> value.getCode() == failed.error()).findFirst()
-                .orElse(StandardError.INTERNAL_SERVER_ERROR);
-        String reason = switch(error)
-        {
-            case RECIPIENT_REJECTED -> account + " does not accept invitations";
-            case RATE_LIMITED -> "Too many invitations to " + account + " today";
-            case PEER_NOT_FOUND -> "No account " + account;
-            default -> "The invitation could not be delivered to " + account + (failed.message() == null ? "" : ": " + failed.message());
-        };
-        throw new SocialboxException(error, reason);
-    }
-
-    /**
-     * Removes (or bans) a member of a private chat. It records this, moves the chat to new keys the member never gets,
-     * and sends them to every remaining member.
-     *
-     * @param chat The chat.
-     * @param account The member.
-     * @param ban Whether to ban rather than only remove.
-     */
-    public void removeMember(ChatAddress chat, PeerAddress account, boolean ban)
-    {
-        if(!chat.isPrivate())
-        {
-            this.append(chat, ban ? ChatEntryType.BAN : ChatEntryType.ROLE, account, ban ? null : SpaceRole.VISITOR, null, null, null);
-            return;
-        }
-
-        this.appendPrivate(chat, ban ? ChatEntryType.BAN : ChatEntryType.ROLE, account, ban ? null : SpaceRole.VISITOR, null, null, null);
-        this.rekeyPrivate(chat, account);
-    }
-
-    /**
-     * Moves a private chat to new keys and sends them to everyone who remains. The administrator secret goes only to
-     * the owner and administrators who manage members.
-     *
-     * @param chat The chat.
-     * @param removed An account that gets nothing, null if none.
-     */
-    public void rekeyPrivate(ChatAddress chat, PeerAddress removed)
-    {
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        ChatState before = this.privateState(chat);
-        boolean history = before.getSettings() == null || before.getSettings().history();
-        session.rekey(new SpaceSecrets(session.current().epoch() + 1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret()), history);
-        ChatState state = this.appendPrivate(chat, ChatEntryType.REKEY, null, null, null, null, null);
-        ChatSubscription current = this.getSubscription(chat);
-        this.putSubscription(new ChatSubscription(chat, current.added(), state.getHead(), current.nonce(), session.getSecrets(), session.getOwnerSecret()));
-
-        List<PeerAddress> remaining = new ArrayList<>();
-        remaining.add(state.getOwner());
-        remaining.addAll(state.getAdmins().keySet());
-        remaining.addAll(state.getMembers());
-        for(PeerAddress member : remaining)
-        {
-            if(member != null && !member.equals(this.self()) && !member.equals(removed))
-            {
-                this.sendSecrets(chat, member, state.roleOf(member), state, InboxMessageType.CHAT_REKEY, null);
-            }
-        }
-
-        // Accounts still invited get the invitation again with the new keys, so they can write once they join
-        for(PeerAddress invited : state.getInvited())
-        {
-            if(!invited.equals(removed) && state.roleOf(invited) == SpaceRole.VISITOR)
-            {
-                this.sendSecrets(chat, invited, SpaceRole.MEMBER, state, InboxMessageType.CHAT_INVITE, null);
-            }
-        }
-    }
-
-    /**
-     * Applies new secrets (or the owner secret, when a private chat is handed to this account) from a
-     * {@code chats.rekey} message.
-     *
-     * @param message The opened message.
-     * @return The chat.
-     */
-    public ChatAddress acceptRekey(OpenedMessage message)
-    {
-        ChatInvite invite = this.openInvite(message, InboxMessageType.CHAT_REKEY);
-        ChatAddress chat = invite.chat();
-        ChatSubscription current = this.getSubscription(chat);
-        if(chat == null || current == null)
-        {
-            throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the chat");
-        }
-
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        invite.secrets().forEach(session::addSecrets);
-        if(invite.ownerSecret() != null)
-        {
-            if(!this.self().equals(this.privateState(chat).getOwner()))
-            {
-                throw new SocialboxException(StandardError.FORBIDDEN, "The chat's log does not hand the chat to this account");
-            }
-
-            session.setOwnerKey(invite.ownerSecret(), SpaceCryptography.generateSecret());
-        }
-
-        this.putSubscription(new ChatSubscription(chat, current.added(), current.logHead(), current.nonce(), session.getSecrets(), session.getOwnerSecret()));
-        return chat;
     }
 
     /**
@@ -1340,42 +914,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
         }
 
         return next;
-    }
-
-    /**
-     * Sends the current private chat secrets to the specified account through the inbox.
-     * <p>
-     * The sent invite contains the current session nonce, server keys, chat head, offered role, owner secret,
-     * and the secret material appropriate for the recipient. Administrative secrets are included only when
-     * the recipient is allowed to manage members, is the owner, or has an administrative invitation with member
-     * permissions. Otherwise, administrative secret material is omitted.
-     *
-     * @param chat the private chat address whose secrets are being sent
-     * @param account the peer address of the recipient account
-     * @param role the role to offer to the recipient
-     * @param state the current chat state used to determine permissions, invitations, settings, and chat head
-     * @param type the inbox message type to send, such as a chat invitation or key update
-     * @param ownerSecret the owner secret to include in the invitation payload
-     * @return the result of sending the inbox message
-     */
-    private SendResult sendSecrets(ChatAddress chat, PeerAddress account, SpaceRole role, ChatState state, InboxMessageType type, byte[] ownerSecret)
-    {
-        PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        SpaceInvitation invitation = state.getInvitation(account);
-        boolean invitedAdmin = invitation != null && invitation.isAdmin() && state.roleOf(account) == SpaceRole.VISITOR;
-        boolean admin = role == SpaceRole.OWNER || SpaceRoles.has(state, account, SpacePermission.MEMBERS) ||
-                (invitedAdmin && invitation.permissions().contains(SpacePermission.MEMBERS));
-        SpaceRole offered = invitedAdmin && type == InboxMessageType.CHAT_INVITE ? SpaceRole.ADMIN : role;
-        List<SpaceSecrets> held = List.of(session.current());
-
-        List<SpaceSecrets> secrets = held.stream().map(secret -> admin && secret.admin() != null ? secret : new SpaceSecrets(secret.epoch(),
-                secret.member(), null)).toList();
-        ChatInvite invite = new ChatInvite(ChatType.PRIVATE, chat, null, null, 0, session.getNonce(), secrets,
-                session.getClient().getServer().information().keys(), state.getHead(), offered, ownerSecret, this.self(), null,
-                invitedAdmin ? List.copyOf(invitation.permissions()) : null);
-        String title = state.getSettings() == null ? "a private chat" : state.getSettings().title();
-        return this.client.inbox().send(new MailDraft(type, List.of(account), null, null, (type == InboxMessageType.CHAT_INVITE ? "Invitation to " :
-                "New keys of ") + title, null, null, Codec.toMap(invite), null, null, null, null, null));
     }
 
     /**
@@ -1448,30 +986,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
                     throw new SocialboxException(StandardError.FORBIDDEN, "The invitation carries no chat");
                 }
 
-                Map<Long, SpaceSecrets> secrets = new TreeMap<>();
-                invite.secrets().forEach(secret -> secrets.put(secret.epoch(), secret));
-                Set<PeerAddress> contributors = this.otherInvitations(chat, invite.nonce(), secrets);
-                this.putSubscription(new ChatSubscription(chat, System.currentTimeMillis(), invite.logHead(), invite.nonce(), List.copyOf(secrets.values()), null));
-                ChatState state = this.privateState(chat);
-                for(PeerAddress contributor : contributors)
-                {
-                    if(!SpaceRoles.has(state, contributor, SpacePermission.MEMBERS))
-                    {
-                        this.unfollow(chat);
-                        throw new SocialboxException(StandardError.FORBIDDEN, contributor + " sent keys for the chat without the right to invite");
-                    }
-                }
-                if(!state.getInvited().contains(this.self()) && state.roleOf(this.self()) == SpaceRole.VISITOR)
-                {
-                    this.unfollow(chat);
-                    throw new SocialboxException(StandardError.FORBIDDEN, "The chat's log holds no invitation for this account");
-                }
-
-                if(state.roleOf(this.self()) == SpaceRole.VISITOR)
-                {
-                    this.appendPrivate(chat, ChatEntryType.JOIN, null, null, null, null, null);
-                }
-
+                this.joinPrivate(message, chat, invite.nonce(), invite.secrets(), invite.logHead());
                 return chat.toString();
             }
             case PUBLIC ->
@@ -1481,52 +996,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
             }
             default -> throw new SocialboxException(StandardError.FORBIDDEN, "Unknown type of chat");
         }
-    }
-
-    /**
-     * Searches the inbox for other verified private chat invitations that match the specified chat and nonce, and imports
-     * any previously unknown space secret epochs into the supplied secrets map.
-     *
-     * @param chat the chat address that matching invitations must reference
-     * @param nonce the nonce that matching invitations must contain
-     * @param secrets the map of known space secrets, keyed by epoch, to be updated with newly discovered epochs
-     * @return the set of peer addresses that contributed at least one newly discovered secret epoch
-     */
-    private Set<PeerAddress> otherInvitations(ChatAddress chat, byte[] nonce, Map<Long, SpaceSecrets> secrets)
-    {
-        Set<PeerAddress> contributors = new HashSet<>();
-        for(var entry : this.client.inbox().listEntries())
-        {
-            if(entry.summary() == null || entry.summary().type() != InboxMessageType.CHAT_INVITE || !entry.verification().isVerified())
-            {
-                continue;
-            }
-
-            try
-            {
-                OpenedMessage opened = this.client.inbox().open(entry);
-                ChatInvite other = this.openInvite(opened, InboxMessageType.CHAT_INVITE);
-                if(other.type() != ChatType.PRIVATE || !chat.equals(other.chat()) || other.secrets() == null ||
-                        !Arrays.equals(nonce, other.nonce()))
-                {
-                    continue;
-                }
-
-                for(SpaceSecrets secret : other.secrets())
-                {
-                    if(secrets.putIfAbsent(secret.epoch(), new SpaceSecrets(secret.epoch(), secret.member(), null)) == null)
-                    {
-                        contributors.add(opened.message().from());
-                    }
-                }
-            }
-            catch(RuntimeException ignored)
-            {
-                // Not an invitation this account can use
-            }
-        }
-
-        return contributors;
     }
 
     /**
@@ -1546,28 +1015,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
         {
             case DIRECT -> this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(message.message().from()), null, null, null,
                     null, null, Map.of("chat_uuid", invite.chatUuid()), null, null, null, null, null));
-            case PRIVATE ->
-            {
-                // The log only takes a decline while the invitation is pending; the chat is followed just long enough to write it
-                ChatAddress chat = invite.chat();
-                boolean followed = this.getSubscription(chat) != null;
-                if(!followed)
-                {
-                    this.putSubscription(new ChatSubscription(chat, System.currentTimeMillis(), invite.logHead(), invite.nonce(), invite.secrets(), null));
-                }
-
-                try
-                {
-                    this.appendPrivate(chat, ChatEntryType.DECLINE, null, null, null, null, null);
-                }
-                finally
-                {
-                    if(!followed)
-                    {
-                        this.unfollow(chat);
-                    }
-                }
-            }
+            case PRIVATE -> this.declinePrivate(invite.chat(), invite);
             case PUBLIC -> this.append(invite.chat(), ChatEntryType.DECLINE, null, null, null, null, null);
             default ->
             {
@@ -1621,53 +1069,12 @@ public final class ChatsMethods extends AbstractSpaceMethods
                     return InvitationStatus.WITHDRAWN;
                 }
 
-                return this.getSubscription(invite.chat()) != null ? status(this.privateState(invite.chat()), this.self(), answer) :
-                        answer != null ? InvitationStatus.ACCEPTED : InvitationStatus.PENDING;
+                return this.privateInvitationStatus(invite.chat(), answer);
             }
             default ->
             {
                 return InvitationStatus.WITHDRAWN;
             }
-        }
-    }
-
-    /**
-     * Determines the invitation status for the specified peer within the given space state.
-     *
-     * @param state the space state used to determine the peer role, invitation presence, and privacy setting
-     * @param self the peer address whose invitation status is being evaluated
-     * @param answer the recorded invitation answer, expected to indicate acceptance or decline when present
-     * @return the resolved invitation status for the peer
-     */
-    static InvitationStatus status(SpaceStateInterface state, PeerAddress self, String answer)
-    {
-        SpaceRole role = state.roleOf(self);
-        if(role != SpaceRole.VISITOR && role != SpaceRole.BANNED)
-        {
-            return InvitationStatus.ACCEPTED;
-        }
-
-        // A public space's invitation is accepted by joining its roster, which its log never records, so the answer
-        // this account's devices share says so
-        if(state.getInvited().contains(self) && !("accept".equals(answer) && !state.isPrivate()))
-        {
-            return InvitationStatus.PENDING;
-        }
-
-        return "accept".equals(answer) ? InvitationStatus.ACCEPTED : "decline".equals(answer) ? InvitationStatus.DECLINED : InvitationStatus.WITHDRAWN;
-    }
-
-    /**
-     * Ensures that the specified invitation status is open.
-     *
-     * @param status the invitation status to validate
-     * @throws SocialboxException if the invitation status is not open
-     */
-    static void requireOpen(InvitationStatus status)
-    {
-        if(!status.isOpen())
-        {
-            throw new SocialboxException(StandardError.CONFLICT, "The invitation was already " + status.name().toLowerCase(Locale.ROOT));
         }
     }
 
@@ -1997,7 +1404,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
         DirectChat chat = this.requireActive(chatUuid);
         long epoch = chat.current().epoch() + 1;
         byte[] key = ChatCryptography.generateKey();
-        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, null, null, key, epoch, null));
+        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, null, key, epoch, null));
         List<DirectChat.DirectKey> keys = new ArrayList<>(chat.keys());
         keys.add(new DirectChat.DirectKey(epoch, key));
         this.putDirect(new DirectChat(chat.chatUuid(), chat.peer(), keys, chat.state(), chat.initiator(), chat.created(), chat.alias()));
@@ -2018,7 +1425,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
         List<ChatMessage> applied = new ArrayList<>(this.retryUnopened());
         while(true)
         {
-            UpdatePage page = this.client.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, this.directCursor)), null, limit, 0).streams()
+            UpdatePage page = this.client.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, this.directCursor)), null, limit).streams()
                     .getFirst();
             List<ChatEnvelope> envelopes = page.items().stream().map(item -> Codec.convert(item, ChatEnvelope.class)).toList();
             DirectPull pull = new DirectPull(envelopes, page.cursor(), page.more(), page.floor() == null ? 0 : page.floor());
@@ -2767,8 +2174,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
                         return;
                     }
 
-                    UpdatePage page = target.updates().poll(List.of(this.liveCursor(chat, known, StandardMethod.UPDATES_POLL)), null, null, 0).streams()
-                            .getFirst();
+                    UpdatePage page = target.updates().poll(List.of(this.liveCursor(chat, known, StandardMethod.UPDATES_POLL)), null, null).streams().getFirst();
                     boolean contiguous;
                     synchronized(this.liveCursors)
                     {
@@ -2914,18 +2320,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
         {
             return property.getDefault();
         }
-    }
-
-    /**
-     * Returns how often to send typing signals while the user types, which is two thirds of the time to live, so
-     * receivers never drop a typist between two signals.
-     *
-     * @param chat The chat's address, or {@code direct:<chat_uuid>}.
-     * @return The interval (ms).
-     */
-    public long typingInterval(String chat)
-    {
-        return this.typingTtl(chat) * 2 / 3;
     }
 
     /**
@@ -3143,16 +2537,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Returns the group chats the account follows.
-     *
-     * @return The subscriptions.
-     */
-    public List<ChatSubscription> listSubscriptions()
-    {
-        return this.client.sync().getAll(SUBSCRIPTIONS).values().stream().map(value -> Codec.decode(Encoding.MSGPACK, value, ChatSubscription.class)).toList();
-    }
-
-    /**
      * Registers what chats do with the actions of their notifications, which is joining or declining the public chat an
      * invitation names.
      *
@@ -3160,29 +2544,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
      */
     public void registerCommands(NotificationsMethods notifications)
     {
-        notifications.registerCommand(NotificationCommand.CHAT_JOIN.getName(), entry -> this.join(linkedChat(entry)));
-        notifications.registerCommand(NotificationCommand.CHAT_DECLINE.getName(), entry -> this.append(linkedChat(entry), ChatEntryType.DECLINE, null, null, null, null, null));
-    }
-
-    /**
-     * Resolves the chat address linked by the specified notification entry and verifies that it identifies
-     * a non-private chat owned by the notification sender's domain.
-     *
-     * @param entry the notification entry whose content link and sender information are used to resolve and validate the linked chat
-     * @return the validated linked chat address
-     * @throws IllegalArgumentException if the notification does not link to a chat, links to a private chat,
-     *                                  is not sent by a host, or links to a chat outside the sender's domain
-     */
-    private static ChatAddress linkedChat(NotificationEntry entry)
-    {
-        Hotlink link = entry.content().link();
-        ChatAddress chat = link != null && link.target() instanceof ChatAddress linked ? linked : null;
-        if(chat == null || chat.isPrivate() || !entry.sender().isHost() || !chat.domain().equals(entry.sender().domain()))
-        {
-            throw new IllegalArgumentException("The notification names no chat of its sender");
-        }
-
-        return chat;
+        notifications.registerCommand(NotificationCommand.CHAT_JOIN.getName(), entry -> this.join(this.linked(entry, ChatAddress.class)));
+        notifications.registerCommand(NotificationCommand.CHAT_DECLINE.getName(), entry -> this.append(this.linked(entry, ChatAddress.class), ChatEntryType.DECLINE, null, null, null, null, null));
     }
 
     /**
@@ -3229,7 +2592,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
 
         return message;
     }
-
 
     /**
      * Notifies the members a private chat message mentions, and the author of the message it answers, with a sealed
@@ -3443,7 +2805,8 @@ public final class ChatsMethods extends AbstractSpaceMethods
      * @throws SocialboxException if the message type is incorrect, the entry is not verified,
      *         the invite content is missing or invalid, or the inviter does not match the sender
      */
-    private ChatInvite openInvite(OpenedMessage message, InboxMessageType type)
+    @Override
+    protected ChatInvite openInvite(OpenedMessage message, InboxMessageType type)
     {
         if(message.message().type() != type || !message.entry().verification().isVerified())
         {
@@ -3460,52 +2823,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     }
 
     /**
-     * Returns the private space session associated with the specified private chat.
-     * If a session for the chat already exists, the cached session is returned.
-     * Otherwise, a new session is created from the chat subscription information.
-     *
-     * @param chat the private chat address used to locate or create the session
-     * @return the private space session for the specified chat
-     * @throws SocialboxException if the account does not follow the specified private chat or the subscription nonce is unavailable
-     */
-    private PrivateSpaceSession<ChatRecord> privateSession(ChatAddress chat)
-    {
-        return this.privateSessions.computeIfAbsent(chat.toString(), key ->
-        {
-            ChatSubscription subscription = this.getSubscription(chat);
-            if(subscription == null || subscription.nonce() == null)
-            {
-                throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the private chat " + chat);
-            }
-
-            return new PrivateSpaceSession<>(this.client, chat, subscription.nonce(), subscription.secrets(), subscription.ownerSecret(), ChatRecord.class,
-                    ChatsMethods::classOf);
-        });
-    }
-
-    /**
-     * Unfollows the specified chat by deleting its subscription, removing any
-     * associated private session and replay state, and closing the session if one
-     * was active.
-     *
-     * @param chat the chat address to unfollow
-     */
-    private void unfollow(ChatAddress chat)
-    {
-        this.client.sync().delete(SUBSCRIPTIONS, chat.toString());
-        PrivateSpaceSession<ChatRecord> session = this.privateSessions.remove(chat.toString());
-        synchronized(this.replays)
-        {
-            this.replays.remove(chat.toString());
-        }
-
-        if(session != null)
-        {
-            session.close();
-        }
-    }
-
-    /**
      * Determines whether the specified typing event is a signed and genuine typing
      * signal for the given chat.
      *
@@ -3518,52 +2835,6 @@ public final class ChatsMethods extends AbstractSpaceMethods
     {
         return chat.equals(typing.chat()) && ChatSignal.TYPING.equals(typing.type()) && typing.verifySignature() &&
                 this.isGenuine(typing.from(), typing.signer(), typing.time(), false);
-    }
-
-    /**
-     * Determines whether the specified author and signer are considered genuine at the given time.
-     *
-     * @param author the peer address of the claimed author
-     * @param signer the typed key used to verify the signer identity
-     * @param time the time at which the genuineness check is evaluated
-     * @return true if the author and signer are considered genuine at the specified time; false otherwise
-     */
-    private boolean isGenuine(PeerAddress author, TypedKey signer, long time)
-    {
-        return this.isGenuine(author, signer, time, true);
-    }
-
-    /**
-     * Determines whether the specified signer is a genuine session signer for the given author at the specified time.
-     *
-     * @param author the peer address of the author whose session signature is being checked
-     * @param signer the typed key of the signer to validate
-     * @param time the time at which the signer should be considered valid
-     * @param recheck whether to force or allow a refreshed validation check
-     * @return true if the signer is recognized as a valid session signer for the author; false otherwise
-     */
-    private boolean isGenuine(PeerAddress author, TypedKey signer, long time, boolean recheck)
-    {
-        return this.client.contacts().signedBySession(author, signer, time, recheck);
-    }
-
-    /**
-     * Returns a subscription.
-     */
-    private ChatSubscription getSubscription(ChatAddress chat)
-    {
-        byte[] value = this.client.sync().get(SUBSCRIPTIONS, chat.toString());
-        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, ChatSubscription.class);
-    }
-
-    /**
-     * Stores the specified chat subscription in the subscription storage.
-     *
-     * @param subscription the chat subscription to store
-     */
-    private void putSubscription(ChatSubscription subscription)
-    {
-        this.client.sync().put(SUBSCRIPTIONS, subscription.chat().toString(), Codec.encode(Encoding.MSGPACK, subscription));
     }
 
     /**
@@ -3624,19 +2895,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
             }
         }
 
-        this.privateSessions.values().forEach(PrivateSpaceSession::close);
-    }
-
-    /**
-     * Returns what a private chat's record is to its origin's cleanup. Governance (and pins, which carry the pinned
-     * message) is kept, and messages are content.
-     *
-     * @param record The record.
-     * @return The class.
-     */
-    private static RecordClass classOf(ChatRecord record)
-    {
-        return record.entry() != null ? RecordClass.LOG : RecordClass.CONTENT;
+        this.closeSessions();
     }
 
     /**
@@ -3656,20 +2915,7 @@ public final class ChatsMethods extends AbstractSpaceMethods
             return;
         }
 
-        if(member == null)
-        {
-            throw new IllegalArgumentException("A private chat is asked of one of its members");
-        }
-
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("chat", chat.toString());
-        if(note != null)
-        {
-            content.put("note", note);
-        }
-
-        this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_REQUEST, List.of(member), null, null, "Request to join " + chat, note, null,
-                content, null, null, null, null, null));
+        this.requestPrivateJoin(chat, note, member, InboxMessageType.CHAT_REQUEST, "chat");
     }
 
     /**
@@ -3694,5 +2940,54 @@ public final class ChatsMethods extends AbstractSpaceMethods
     public boolean deleteRequest(ChatAddress chat, PeerAddress account)
     {
         return this.origin(chat).call(StandardMethod.CHATS_DELETE_REQUEST, parameters("chat", chat, "address", account), Boolean.class);
+    }
+
+    @Override
+    protected ChatState appendGovernance(ChatAddress chat, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    {
+        return this.appendPrivate(chat, ChatEntryType.valueOf(type), target, role, permissions, null, null, until);
+    }
+
+    @Override
+    protected void appendPublic(ChatAddress chat, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    {
+        this.append(chat, ChatEntryType.valueOf(type), target, role, permissions, null, null, until);
+    }
+
+    @Override
+    protected InboxMessageType rekeyType()
+    {
+        return InboxMessageType.CHAT_REKEY;
+    }
+
+    @Override
+    protected boolean keepsHistory(SpaceState<?, ?, ?> state)
+    {
+        return state.getSettings() == null || ((ChatSettings) state.getSettings()).history();
+    }
+
+    @Override
+    protected InboxMessageType inviteType()
+    {
+        return InboxMessageType.CHAT_INVITE;
+    }
+
+    @Override
+    protected Object invite(ChatAddress chat, byte[] nonce, List<SpaceSecrets> secrets, List<HostKey> hostKeys, AccountLogHead head, SpaceRole offered, byte[] ownerSecret, List<SpacePermission> permissions)
+    {
+        return new ChatInvite(ChatType.PRIVATE, chat, null, null, 0, nonce, secrets, hostKeys, head, offered, ownerSecret, this.self(), null, permissions);
+    }
+
+    @Override
+    protected ChatSubscription joinedSubscription(ChatAddress chat, AccountLogHead head, byte[] nonce, List<SpaceSecrets> secrets)
+    {
+        return new ChatSubscription(chat, System.currentTimeMillis(), head, nonce, secrets, null);
+    }
+
+    @Override
+    protected List<SpaceSecrets> invitedSecrets(OpenedMessage opened, ChatAddress chat, byte[] nonce)
+    {
+        ChatInvite invite = this.openInvite(opened, InboxMessageType.CHAT_INVITE);
+        return invite.type() == ChatType.PRIVATE && chat.equals(invite.chat()) && invite.secrets() != null && Arrays.equals(nonce, invite.nonce()) ? invite.secrets() : null;
     }
 }
