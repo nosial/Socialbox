@@ -1,0 +1,232 @@
+package net.nosial.socialbox.classes.rpc;
+
+import net.nosial.socialbox.classes.encoding.capnp.CapnpStruct;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class RpcStateTest
+{
+    private static final long CORE = RpcMethods.interfaceOf(FunctionSet.CORE);
+
+    /**
+     * A server whose Session hands out a Core capability that answers ping (method 0) with true.
+     *
+     * @param limits The server's limits.
+     * @return The server's state.
+     */
+    private static RpcState<Void> server(RpcState.Limits limits)
+    {
+        RpcState.Target<Void> core = (interfaceId, methodId, call) ->
+        {
+            if(interfaceId != CORE || methodId != 0)
+            {
+                throw new SocialboxException(StandardError.RPC_METHOD_NOT_FOUND, "Unknown method");
+            }
+
+            return RpcState.Results.of(content -> RpcMethods.writeResults(StandardMethod.PING, true, content));
+        };
+        RpcState.Target<Void> session = (interfaceId, methodId, call) -> RpcState.Results.capability(core);
+        return new RpcState<>(session, limits, null);
+    }
+
+    /**
+     * Moves what one side has queued to the other.
+     *
+     * @param from The sending side.
+     * @param to The receiving side.
+     */
+    private static void pump(RpcState<Void> from, RpcState<Void> to)
+    {
+        byte[] body = from.flush();
+        if(body != null)
+        {
+            to.receive(read(body), null);
+        }
+    }
+
+    private static CapnpStruct.Reader read(byte[] body)
+    {
+        return RpcState.readMessages(body, 1 << 20);
+    }
+
+    /**
+     * Starts a ping pipelined on the bootstrap and the core capability, all in one envelope.
+     *
+     * @param client The client.
+     * @return The ping.
+     */
+    private static RpcState.Pending ping(RpcState<Void> client)
+    {
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Pending core = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true);
+        return client.call(core.pipeline(0), CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+    }
+
+    private static SocialboxException failure(CompletableFuture<?> future)
+    {
+        ExecutionException e = assertThrows(ExecutionException.class, () -> future.get(1, TimeUnit.SECONDS));
+        return assertInstanceOf(SocialboxException.class, e.getCause());
+    }
+
+    @Test
+    public void testPipelining() throws Exception
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState<Void> server = server(RpcState.Limits.DEFAULT);
+
+        RpcState.Pending ping = ping(client);
+        pump(client, server);
+        pump(server, client);
+
+        RpcState.Returned returned = ping.result().get(1, TimeUnit.SECONDS);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, returned.content()));
+        // Every question was answered; the held bootstrap and function-set questions only send no Finish
+        assertEquals(0, client.pendingCalls());
+    }
+
+    @Test
+    public void testCrossEnvelopePipeliningWaits() throws Exception
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState<Void> server = server(RpcState.Limits.DEFAULT);
+
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Pending core = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true);
+        byte[] first = client.flush();
+        RpcState.Pending ping = client.call(core.pipeline(0), CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        assertNull(client.flush());
+        assertSame(core.result(), client.blocker());
+
+        server.receive(read(first), null);
+        pump(server, client);
+        assertNull(client.blocker());
+        pump(client, server);
+        pump(server, client);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
+    }
+
+    @Test
+    public void testUnwritableMessagesFailAlone() throws Exception
+    {
+        RpcState.Target<Void> core = (interfaceId, methodId, call) -> methodId == 0
+                ? RpcState.Results.of(content -> RpcMethods.writeResults(StandardMethod.PING, true, content))
+                : RpcState.Results.of(content ->
+                {
+                    throw new IllegalStateException("Cannot be written");
+                });
+        RpcState<Void> server = new RpcState<>((interfaceId, methodId, call) -> RpcState.Results.capability(core), RpcState.Limits.DEFAULT, null);
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Ref target = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true).pipeline(0);
+        RpcState.Pending unwritableResults = client.call(target, CORE, 1, (content, caps) -> {});
+        RpcState.Pending unwritableParams = client.call(target, CORE, 0, (content, caps) ->
+        {
+            throw new IllegalStateException("Cannot be written");
+        });
+        RpcState.Pending ping = client.call(target, CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+
+        pump(client, server);
+        ExecutionException params = assertThrows(ExecutionException.class, () -> unwritableParams.result().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, params.getCause());
+
+        pump(server, client);
+        // An RPC exception of type failed, since this layer does not know the method's results (the server writes those
+        // failures as the method's error instead)
+        assertEquals(StandardError.RPC_BAD_REQUEST, failure(unwritableResults.result()).getError());
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
+        assertEquals(0, client.pendingCalls());
+    }
+
+    @Test
+    public void testErrors()
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState<Void> server = server(RpcState.Limits.DEFAULT);
+
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Pending core = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true);
+        RpcState.Pending unknown = client.call(core.pipeline(0), CORE, 999, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        RpcState.Pending stray = client.call(new RpcState.Ref.Promise(4242, new short[0]), CORE, 0, (content, caps) -> {});
+        pump(client, server);
+        pump(server, client);
+
+        assertEquals(StandardError.RPC_METHOD_NOT_FOUND, failure(unknown.result()).getError());
+        assertEquals(StandardError.RPC_BAD_REQUEST, failure(stray.result()).getError());
+        assertFalse(server.isAborted());
+    }
+
+    @Test
+    public void testTooManyMessages()
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState<Void> server = server(new RpcState.Limits(2, 64, 256, 64, 64, 1024));
+
+        ping(client);
+        byte[] body = client.flush();
+        assertThrows(RpcState.AbortException.class, () -> server.receive(read(body), null));
+        assertTrue(server.isAborted());
+    }
+
+    @Test
+    public void testRefuseAll() throws Exception
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState.Pending ping = ping(client);
+        CapnpStruct.Reader sent = read(client.flush());
+        assertTrue(RpcState.startsAfresh(sent));
+
+        SocialboxException refusal = new SocialboxException(StandardError.REPLAY_DETECTED, "Seen", Map.of("reason", "stale",
+                "highest", 7L));
+        byte[] refusals = RpcState.refuseAll(sent, refusal, RpcMethods.errorResults());
+        client.receive(read(refusals), null);
+
+        RpcState.Returned returned = ping.result().get(1, TimeUnit.SECONDS);
+        SocialboxException error = assertThrows(SocialboxException.class,
+                () -> RpcMethods.readResults(StandardMethod.PING, returned.content()));
+        assertEquals(StandardError.REPLAY_DETECTED, error.getError());
+        assertEquals("stale", ((Map<?, ?>) error.getData()).get("reason"));
+
+        // Nothing to refuse without calls
+        assertNull(RpcState.refuseAll(read(RpcState.emptyMessages()), refusal, RpcMethods.errorResults()));
+        assertFalse(RpcState.startsAfresh(read(RpcState.emptyMessages())));
+    }
+
+    @Test
+    public void testErrorResults() throws Exception
+    {
+        RpcState.Target<Void> core = (interfaceId, methodId, call) -> RpcState.Results.of(content ->
+                RpcMethods.writeError(StandardMethod.PING, new SocialboxException(StandardError.RATE_LIMITED, "Slow down",
+                        Map.of("retry_after", 3L)), content));
+        RpcState<Void> server = new RpcState<>((interfaceId, methodId, call) -> RpcState.Results.capability(core),
+                RpcState.Limits.DEFAULT, null);
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+
+        RpcState.Pending ping = ping(client);
+        pump(client, server);
+        pump(server, client);
+
+        RpcState.Returned returned = ping.result().get(1, TimeUnit.SECONDS);
+        SocialboxException error = assertThrows(SocialboxException.class,
+                () -> RpcMethods.readResults(StandardMethod.PING, returned.content()));
+        assertEquals(StandardError.RATE_LIMITED, error.getError());
+        assertEquals("Slow down", error.getMessage());
+        assertEquals(3L, ((Map<?, ?>) error.getData()).get("retry_after"));
+    }
+}

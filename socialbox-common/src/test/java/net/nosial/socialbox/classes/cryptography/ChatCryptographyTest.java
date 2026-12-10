@@ -1,0 +1,101 @@
+package net.nosial.socialbox.classes.cryptography;
+
+import static net.nosial.socialbox.ErrorAssert.assertCryptography;
+
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.enums.chats.ChatMessageType;
+import net.nosial.socialbox.enums.spaces.SpaceType;
+import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatEnvelope;
+import net.nosial.socialbox.objects.chats.ChatMessage;
+import net.nosial.socialbox.objects.chats.DirectEvent;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.spaces.SpaceProof;
+import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class ChatCryptographyTest
+{
+    private static final UUID RECORD = Uuids.generate();
+    private static final PeerAddress ALICE = PeerAddress.parse("alice@coffee.com");
+
+    @Test
+    public void testMessageSignature()
+    {
+        SigningKeyPair session = SigningKeyPair.generate();
+        ChatContent content = ChatContent.text("Hello");
+        ChatMessage message = ChatMessage.create("#lounge@coffee.com", ALICE, ChatMessageType.MESSAGE, null, null, content, session);
+        assertTrue(message.verifySignature());
+        assertTrue(message.matches(ChatMessage.encode(content)));
+        assertFalse(message.matches(ChatMessage.encode(ChatContent.text("Goodbye"))));
+        ChatMessage moved = new ChatMessage("#other@coffee.com", message.messageUuid(), message.author(), message.type(), null, null,
+                message.contentSha256(), message.time(), message.signer(), message.signature());
+        assertFalse(moved.verifySignature());
+    }
+
+    @Test
+    public void testEnvelopeBinding()
+    {
+        byte[] key = ChatCryptography.generateKey();
+        UUID chatUuid = Uuids.generate();
+        ChatMessage message = ChatMessage.create(ChatMessage.direct(chatUuid), ALICE, ChatMessageType.MESSAGE, null, null, ChatContent.text("Hi"), SigningKeyPair.generate());
+        ChatEnvelope envelope = ChatCryptography.seal(key, chatUuid, 1, new DirectEvent(message, ChatContent.text("Hi")));
+        assertEquals("Hi", ChatCryptography.open(key, envelope).content().text());
+
+        ChatEnvelope otherChat = new ChatEnvelope(Uuids.generate(), envelope.eventUuid(), 1, envelope.sealed(), 0);
+        ChatEnvelope otherEvent = new ChatEnvelope(chatUuid, Uuids.generate(), 1, envelope.sealed(), 0);
+        ChatEnvelope otherEpoch = new ChatEnvelope(chatUuid, envelope.eventUuid(), 2, envelope.sealed(), 0);
+        assertCryptography(() -> ChatCryptography.open(key, otherChat));
+        assertCryptography(() -> ChatCryptography.open(key, otherEvent));
+        assertCryptography(() -> ChatCryptography.open(key, otherEpoch));
+        assertCryptography(() -> ChatCryptography.open(ChatCryptography.generateKey(), envelope));
+    }
+
+    @Test
+    public void testSpaceTypesAreSeparated()
+    {
+        byte[] nonce = Cryptography.randomBytes(16);
+        byte[] secret = SpaceCryptography.generateSecret();
+        assertNotEquals(SpaceCryptography.accessKey(SpaceType.BOARD, nonce, 1, secret).publicKey(), SpaceCryptography.accessKey(SpaceType.CHAT, nonce, 1, secret).publicKey());
+        assertFalse(Arrays.equals(SpaceCryptography.contentKey(SpaceType.BOARD, nonce, 1, secret), SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 1, secret)));
+
+        BoardAddress board = BoardAddress.parse("!" + "ab".repeat(32) + "@coffee.com");
+        ChatAddress chat = ChatAddress.parse("#" + "ab".repeat(32) + "@coffee.com");
+        UUID session = UUID.randomUUID();
+        SigningKeyPair access = SpaceCryptography.accessKey(SpaceType.CHAT, nonce, 1, secret);
+        SpaceProof proof = SpaceCryptography.prove(access, false, chat, 1, session, "spacesGetRecords", new byte[32]);
+        assertTrue(Cryptography.verify(access.publicKey(), SpaceCryptography.proofInput(chat, 1, session, "spacesGetRecords", new byte[32], proof.time()), proof.signature()));
+        assertFalse(Cryptography.verify(access.publicKey(), SpaceCryptography.proofInput(board, 1, session, "spacesGetRecords", new byte[32], proof.time()), proof.signature()));
+
+        byte[] sealed = SpaceCryptography.seal(SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 1, secret), chat, 1, RECORD, new byte[]{1, 2, 3});
+        assertArrayEquals(new byte[]{1, 2, 3}, SpaceCryptography.open(SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 1, secret), chat, 1, RECORD, sealed));
+    }
+
+    @Test
+    public void testEpochLink()
+    {
+        byte[] nonce = Cryptography.randomBytes(16);
+        ChatAddress chat = ChatAddress.parse("#" + "ef".repeat(32) + "@coffee.com");
+        SpaceSecrets first = new SpaceSecrets(1, SpaceCryptography.generateSecret(),
+                SpaceCryptography.generateSecret());
+        byte[] next = SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 2, SpaceCryptography.generateSecret());
+        UUID record = Uuids.generate();
+        byte[] link = SpaceCryptography.sealLink(next, chat, 2, record, first);
+        assertArrayEquals(first.member(), SpaceCryptography.openLink(next, chat, 2, record, link).member());
+        assertEquals(1, SpaceCryptography.openLink(next, chat, 2, record, link).epoch());
+        assertCryptography(() -> SpaceCryptography.openLink(next, chat, 3, record, link));
+        assertCryptography(() -> SpaceCryptography.open(next, chat, 2, record, link));
+    }
+}
