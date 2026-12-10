@@ -41,9 +41,6 @@
     <build>
         <plugins>
             <plugin>
-                <!-- Compiles the hand-written Cap'n Proto schemas with the machine's capnp. The compiler's request, which
-                     holds every struct's layout, is packaged as a resource that CapnpSchema reads at runtime; no Java is
-                     generated. -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
