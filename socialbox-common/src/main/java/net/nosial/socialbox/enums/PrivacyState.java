@@ -5,7 +5,7 @@ import net.nosial.socialbox.interfaces.NamedEnumInterface;
 public enum PrivacyState implements NamedEnumInterface
 {
     /**
-     * Visible to everyone through {@code resolvePeer}.
+     * Visible to everyone through {@code peersResolve}.
      */
     PUBLIC,
 
