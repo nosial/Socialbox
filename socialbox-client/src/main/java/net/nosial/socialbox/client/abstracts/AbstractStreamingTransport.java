@@ -8,7 +8,6 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.protocol.Frames;
 import net.nosial.socialbox.client.interfaces.TransportInterface;
 import net.nosial.socialbox.enums.Encoding;
-import net.nosial.socialbox.enums.EnvelopeType;
 import net.nosial.socialbox.enums.FrameType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -22,24 +21,21 @@ import net.nosial.socialbox.objects.server.ServerInfo;
 
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Consumer;
 
 public abstract class AbstractStreamingTransport implements TransportInterface
 {
     protected static final long TIMEOUT = SocialboxClient.DEFAULT_TIMEOUT;
-    private final Map<Long, CompletableFuture<SealedEnvelope>> pendingEnvelopes;
     private final ReentrantLock controlLock;
     private final ExecutorService pushExecutor;
     private volatile CompletableFuture<byte[]> pendingControl;
     private volatile FrameType expectedControl;
-    private volatile Consumer<SealedEnvelope> pushListener;
+    private volatile Listener listener;
     private volatile boolean closed;
     private volatile int maxFrameSize = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
     private volatile SocialboxException fatalError;
@@ -49,7 +45,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
      */
     protected AbstractStreamingTransport()
     {
-        this.pendingEnvelopes = new ConcurrentHashMap<>();
         this.controlLock = new ReentrantLock();
         this.pushExecutor = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("socialbox-push").factory());
     }
@@ -88,9 +83,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
      */
     protected abstract void closeConnection();
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public ServerInfo getInformation()
     {
@@ -98,9 +90,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         return Codec.decode(Encoding.MSGPACK, payload, ServerInfo.class);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public ServerHello hello(ClientHello hello)
     {
@@ -108,9 +97,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         return Codec.decode(Encoding.MSGPACK, payload, ServerHello.class);
     }
 
-    /**
-     * Sends a keep-alive ping and waits for the pong.
-     */
     @Override
     public boolean ping()
     {
@@ -118,49 +104,25 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         return true;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
-    public SealedEnvelope exchange(SealedEnvelope request, long timeoutMillis)
+    public void send(SealedEnvelope envelope, long waitMillis)
     {
         this.requireUsable();
-        long seq = request.header().seq();
-        CompletableFuture<SealedEnvelope> future = new CompletableFuture<>();
-        this.pendingEnvelopes.put(seq, future);
-        try
-        {
-            this.send(Frames.build(FrameType.ENVELOPE, request.toBytes()));
-            // The caller's timeout holds, short or long (a long poll); without one the transport's default applies
-            return await(future, timeoutMillis > 0 ? timeoutMillis : TIMEOUT);
-        }
-        finally
-        {
-            this.pendingEnvelopes.remove(seq);
-        }
+        this.send(Frames.build(FrameType.ENVELOPE, envelope.toBytes()));
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
-    public void setPushListener(Consumer<SealedEnvelope> listener)
+    public void setListener(Listener listener)
     {
-        this.pushListener = listener;
+        this.listener = listener;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isConnected()
     {
         return !this.closed;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public void close()
     {
@@ -268,7 +230,7 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     }
 
     /**
-     * Routes an envelope to the request it answers, or to the push listener.
+     * Hands an envelope to the listener, on the transport's one delivery thread, in arrival order.
      *
      * @param bytes The envelope bytes.
      */
@@ -284,21 +246,28 @@ public abstract class AbstractStreamingTransport implements TransportInterface
             return;
         }
 
-        if(envelope.header().type() == EnvelopeType.RESPONSE)
+        Listener current = this.listener;
+        if(current != null)
         {
-            CompletableFuture<SealedEnvelope> future = this.pendingEnvelopes.get(envelope.header().ref());
-            if(future != null)
-            {
-                future.complete(envelope);
-            }
-
-            return;
+            this.deliver(() -> current.onEnvelope(envelope));
         }
+    }
 
-        Consumer<SealedEnvelope> listener = this.pushListener;
-        if(envelope.header().type() == EnvelopeType.EVENT && listener != null && !this.pushExecutor.isShutdown())
+    /**
+     * Submits a delivery task to the executor for execution. If the task cannot be executed
+     * because the executor has been shut down or closed, the exception is silently ignored.
+     *
+     * @param delivery The {@link Runnable} task to be executed.
+     */
+    private void deliver(Runnable delivery)
+    {
+        try
         {
-            this.pushExecutor.execute(() -> listener.accept(envelope));
+            this.pushExecutor.execute(delivery);
+        }
+        catch(java.util.concurrent.RejectedExecutionException ignored)
+        {
+            // Closed meanwhile
         }
     }
 
@@ -322,10 +291,11 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         TransportException exception = toException(error);
         if(error.ref() != 0)
         {
-            CompletableFuture<SealedEnvelope> future = this.pendingEnvelopes.get(error.ref());
-            if(future != null)
+            Listener current = this.listener;
+            long ref = error.ref();
+            if(current != null)
             {
-                future.completeExceptionally(exception);
+                this.deliver(() -> current.onError(ref, exception));
             }
 
             return;
@@ -343,7 +313,7 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     }
 
     /**
-     * Fails every pending request.
+     * Fails the pending control exchange and tells the listener the connection ended.
      *
      * @param cause The failure.
      */
@@ -356,9 +326,11 @@ public abstract class AbstractStreamingTransport implements TransportInterface
             control.completeExceptionally(failure);
         }
 
-        for(CompletableFuture<SealedEnvelope> future : this.pendingEnvelopes.values())
+        Listener current = this.listener;
+        if(current != null)
         {
-            future.completeExceptionally(failure);
+            // Not through the delivery thread, which close() shuts down
+            current.onError(0, failure);
         }
     }
 
