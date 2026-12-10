@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.interfaces.SpaceSettingsInterface;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.ProtocolConstant;
@@ -31,6 +32,11 @@ public record ChatSettings(String title, String description, SpacePosting postin
      * The default Auto Cleanup, content inactive for two weeks is removed (ms).
      */
     public static final long DEFAULT_CLEANUP = ProtocolConstant.SPACE_DEFAULT_CLEANUP.getDefault();
+
+    /**
+     * The longest slow mode, a day (seconds).
+     */
+    public static final int MAX_SLOW_MODE = 86_400;
 
     /**
      * Creates settings with the default Auto Cleanup.
@@ -128,9 +134,9 @@ public record ChatSettings(String title, String description, SpacePosting postin
      */
     public boolean isValid()
     {
-        return this.title != null && !this.title.isBlank() && this.title.length() <= ProtocolConstant.SPACE_MAX_TITLE.getDefault() &&
+        return Validate.text(this.title, (int) ProtocolConstant.SPACE_MAX_TITLE.getDefault()) &&
                 this.posting != null && this.join != null && (this.description == null ||
-                this.description.length() <= ProtocolConstant.SPACE_MAX_DESCRIPTION.getDefault()) && this.slowMode >= 0 && this.slowMode <= 86_400 &&
+                this.description.length() <= ProtocolConstant.SPACE_MAX_DESCRIPTION.getDefault()) && this.slowMode >= 0 && this.slowMode <= MAX_SLOW_MODE &&
                 this.cleanup >= 0 && (this.picture == null || this.picture.isWellFormed());
     }
 
