@@ -106,7 +106,8 @@ public final class DataTransferClient implements AutoCloseable
      */
     private HttpRequest.Builder request(Transfer transfer, long index)
     {
-        return (this.tunnel != null ? this.tunnel.request(HttpRoute.DATA_PUT.getPath()) : HttpRequest.newBuilder(this.endpoint))
+        return (this.tunnel != null ? this.tunnel.request(HttpRoute.DATA_PUT) :
+                HttpRequest.newBuilder(this.endpoint).header(HttpHeader.MODE.getName(), HttpRoute.DATA_PUT.getMode()))
                 .timeout(CHUNK_TIMEOUT)
                 .header(HttpHeader.TICKET.getName(), Base64Url.encode(transfer.ticket()))
                 .header(HttpHeader.CHUNK.getName(), Long.toString(index));
