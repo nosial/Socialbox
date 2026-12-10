@@ -5,24 +5,14 @@ import net.nosial.socialbox.interfaces.CodedEnumInterface;
 public enum EnvelopeType implements CodedEnumInterface
 {
     /**
-     * A batch of RPC requests from the client, signed by the session identity.
+     * Cap'n Proto RPC messages, in either direction. A client's are signed by the session identity.
      */
-    REQUEST(1),
-
-    /**
-     * A batch of RPC responses from the server.
-     */
-    RESPONSE(2),
-
-    /**
-     * A server pushed event (streaming transports only).
-     */
-    EVENT(3),
+    MESSAGES(1),
 
     /**
      * The client's handshake finish, proving possession of the identity key.
      */
-    FINISH(4);
+    FINISH(2);
 
     private final int code;
 
