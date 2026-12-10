@@ -1,11 +1,11 @@
 package net.nosial.socialbox.objects.portable;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.classes.encoding.Codec;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.files.SocialboxFileFormat;
 import net.nosial.socialbox.objects.inbox.InboxStamp;
@@ -74,7 +74,7 @@ public record MailFileInterface(PeerAddress recipient, String origin, long recei
      */
     public MessageSummary decodeSummary()
     {
-        return Codec.decode(Encoding.MSGPACK, this.summary, MessageSummary.class);
+        return Capnp.decode(this.summary, MessageSummary.class, (int) ServerProperty.MAX_FRAME_SIZE.getMaximum());
     }
 
     /**
@@ -84,7 +84,7 @@ public record MailFileInterface(PeerAddress recipient, String origin, long recei
      */
     public Message decodeMessage()
     {
-        return Codec.decode(Encoding.MSGPACK, this.message, Message.class);
+        return Capnp.decode(this.message, Message.class, (int) ServerProperty.MAX_FRAME_SIZE.getMaximum());
     }
 
     @Override
