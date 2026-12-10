@@ -7,6 +7,9 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
+import java.util.Comparator;
+import java.util.List;
+
 /**
  * A session's proof of life, stored sealed in the collection {@code sb/core.sessions} and signed by the session
  * itself. The server can neither read nor forge one, so it cannot keep a stolen session alive in the eyes of the
@@ -19,11 +22,32 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  * @param lastActive When the session was last used (ms).
  * @param logSeq The seq of the account log head the session last saw.
  * @param logHash The hash of that head.
+ * @param sync The sync collection heads the session last verified (core section 13.2).
  * @param signer The session's signing key.
  * @param signature The signature.
  */
-public record Heartbeat(PeerAddress address, TypedKey signingKey, String label, long lastActive, long logSeq, byte[] logHash, TypedKey signer, byte[] signature) implements SignedInterface
+public record Heartbeat(PeerAddress address, TypedKey signingKey, String label, long lastActive, long logSeq, byte[] logHash, List<CollectionHead> sync,
+                        TypedKey signer, byte[] signature) implements SignedInterface
 {
+    /**
+     * A sync collection's head as the session last verified it (core section 13.2).
+     *
+     * @param collection The collection.
+     * @param head Its head.
+     * @param digest Its digest.
+     */
+    public record CollectionHead(String collection, long head, byte[] digest)
+    {
+    }
+
+    /**
+     * Normalizes the heads, sorted by collection.
+     */
+    public Heartbeat
+    {
+        sync = sync == null ? List.of() : sync.stream().sorted(Comparator.comparing(CollectionHead::collection)).toList();
+    }
+
     /**
      * The maximum length of a session label.
      */
@@ -38,13 +62,13 @@ public record Heartbeat(PeerAddress address, TypedKey signingKey, String label, 
      * @param head The account log head the session sees.
      * @return The heartbeat.
      */
-    public static Heartbeat create(PeerAddress address, SigningKeyPair sessionKeyPair, String label, AccountLogHead head)
+    public static Heartbeat create(PeerAddress address, SigningKeyPair sessionKeyPair, String label, AccountLogHead head, List<CollectionHead> sync)
     {
         String safeLabel = label == null ? "" : label.length() > MAX_LABEL_LENGTH ? label.substring(0, MAX_LABEL_LENGTH) : label;
         long now = System.currentTimeMillis();
-        Heartbeat unsigned = new Heartbeat(address, sessionKeyPair.publicKey(), safeLabel, now, head.seq(), head.hash(),
+        Heartbeat unsigned = new Heartbeat(address, sessionKeyPair.publicKey(), safeLabel, now, head.seq(), head.hash(), sync,
                 sessionKeyPair.publicKey(), new byte[0]);
-        return new Heartbeat(address, sessionKeyPair.publicKey(), safeLabel, now, head.seq(), head.hash(), sessionKeyPair.publicKey(),
+        return new Heartbeat(address, sessionKeyPair.publicKey(), safeLabel, now, head.seq(), head.hash(), sync, sessionKeyPair.publicKey(),
                 sessionKeyPair.sign(unsigned.tbs()));
     }
 
@@ -54,15 +78,16 @@ public record Heartbeat(PeerAddress address, TypedKey signingKey, String label, 
     @Override
     public byte[] tbs()
     {
-        return LpWriter.label(DomainLabel.HEARTBEAT)
-                .str(this.address == null ? null : this.address.toString())
+        LpWriter writer = LpWriter.label(DomainLabel.HEARTBEAT)
+                .str(this.address)
                 .key(this.signingKey)
                 .str(this.label)
                 .integer(this.lastActive)
                 .integer(this.logSeq)
                 .lp(this.logHash)
-                .key(this.signer)
-                .toByteArray();
+                .integer(this.sync.size());
+        this.sync.forEach(head -> writer.str(head.collection()).integer(head.head()).lp(head.digest()));
+        return writer.key(this.signer).toByteArray();
     }
 
     /**
