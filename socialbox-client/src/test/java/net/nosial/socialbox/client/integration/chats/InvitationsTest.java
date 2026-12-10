@@ -1,0 +1,85 @@
+package net.nosial.socialbox.client.integration.chats;
+
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.enums.InvitationStatus;
+import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.TestServers;
+import net.nosial.socialbox.client.integration.support.TestUser;
+import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.boards.BoardSettings;
+import net.nosial.socialbox.objects.chats.ChatSettings;
+import net.nosial.socialbox.objects.chats.DirectChat;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+public class InvitationsTest extends ChatTestSupport
+{
+    @Test
+    public void testPrivateChatAnsweredOnce()
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Secret", null));
+        alice.client().chats().invite(chat, bob.address());
+        OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
+        assertEquals(InvitationStatus.PENDING, bob.client().chats().invitationStatus(invite));
+        bob.client().chats().acceptInvite(invite);
+        assertEquals(InvitationStatus.ACCEPTED, bob.client().chats().invitationStatus(invite));
+
+        assertError(StandardError.CONFLICT, () -> bob.client().chats().declineInvite(invite));
+        assertError(StandardError.CONFLICT, () -> bob.client().chats().acceptInvite(invite));
+        assertEquals(SpaceRole.MEMBER, alice.client().chats().readPrivate(chat).state().roleOf(bob.address()));
+
+        SocialboxClient laptop = this.signIn(bob.identity());
+        laptop.inbox().sync();
+        OpenedMessage onLaptop = laptop.inbox().open(laptop.inbox().listEntries().stream().filter(entry -> entry.item().itemUuid().equals(
+                invite.entry().item().itemUuid())).findFirst().orElseThrow());
+        assertEquals(InvitationStatus.ACCEPTED, laptop.chats().invitationStatus(onLaptop));
+    }
+
+    @Test
+    public void testPrivateBoardDeclinedOnce()
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser john = this.register("john", TestServers.COFFEE);
+        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Club", null));
+        alice.client().boards().invitePrivate(board, john.address());
+        OpenedMessage invite = this.awaitMessage(john, InboxMessageType.BOARD_INVITE);
+        john.client().boards().declineInvite(invite);
+        assertEquals(InvitationStatus.DECLINED, john.client().boards().invitationStatus(invite));
+        assertError(StandardError.CONFLICT, () -> john.client().boards().acceptInvite(invite));
+        assertEquals(SpaceRole.VISITOR, alice.client().boards().readPrivate(board).state().roleOf(john.address()));
+    }
+
+    @Test
+    public void testDirectChatNotClosedByLateDecline()
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        DirectChat chat = alice.client().chats().startDirect(bob.address());
+        OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
+        bob.client().chats().acceptInvite(invite);
+        assertError(StandardError.CONFLICT, () -> bob.client().chats().declineInvite(invite));
+        eventually(() ->
+        {
+            alice.client().chats().syncDirect();
+            return alice.client().chats().direct(chat.chatUuid()).chat().state();
+        }, DirectChat.ACTIVE::equals);
+
+        // A refusal sent after accepting (a misbehaving client) is ignored by the inviter
+        bob.client().inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(alice.address()), null, null, null, null, null,
+                Map.of("chat_uuid", chat.chatUuid()), null, null, null, null, null));
+        alice.client().chats().applyDecline(this.awaitMessage(alice, InboxMessageType.CHAT_DECLINE));
+        assertEquals(DirectChat.ACTIVE, alice.client().chats().direct(chat.chatUuid()).chat().state());
+    }
+}

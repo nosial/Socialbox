@@ -1,0 +1,182 @@
+package net.nosial.socialbox.client.integration.history;
+
+import net.nosial.socialbox.classes.UpdateStreams;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.classes.LocalHistory;
+import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.TestServers;
+import net.nosial.socialbox.client.integration.support.TestUser;
+import net.nosial.socialbox.client.methods.InboxMethods;
+import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.objects.chats.DirectChat;
+import net.nosial.socialbox.objects.inbox.InboxSettings;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class LocalHistoryTest extends ChatTestSupport
+{
+    @Test
+    public void testKeptMail(@TempDir Path directory) throws Exception
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        var settings = bob.client().inbox().getSettings();
+        bob.client().inbox().setSettings(new InboxSettings(settings.message(), settings.share(),
+                settings.invitation(), settings.notification(), 2000, settings.bots()));
+        alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Kept", "Still here later"));
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            MailboxEntry entry = eventually(() ->
+            {
+                bob.client().inbox().sync();
+                return bob.client().inbox().listEntries();
+            }, entries -> !entries.isEmpty()).getFirst();
+            assertEquals(1, history.keepMail(false));
+            assertEquals(0, history.keepMail(false));
+
+            // The server lets it go after the retention, but the device still has it
+            eventually(() ->
+            {
+                bob.client().inbox().sync();
+                return bob.client().inbox().listEntries();
+            }, List::isEmpty);
+            assertEquals(entry.item().deliveryUuid(), bob.client().inbox().listKeptEntries().getFirst().item().deliveryUuid());
+            List<MailboxEntry> kept = bob.client().inbox().listKeptEntries();
+            assertEquals(1, kept.size());
+            assertTrue(InboxMethods.isKept(kept.getFirst()));
+            assertTrue(kept.getFirst().verification().isVerified());
+            assertEquals("Kept", kept.getFirst().summary().subject());
+            OpenedMessage opened = bob.client().inbox().open(kept.getFirst());
+            assertEquals("Still here later", opened.mail().text());
+            assertNotNull(bob.client().inbox().toMailFile(kept.getFirst(), false));
+
+            bob.client().inbox().deleteForGood(kept);
+            assertTrue(bob.client().inbox().listKeptEntries().isEmpty());
+        }
+    }
+
+    @Test
+    public void testKeptObjectsAndState(@TempDir Path directory) throws Exception
+    {
+        TestUser bob = this.register("bob", TestServers.COFFEE);
+        String space = "#lounge@coffee.com";
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            for(int i = 1; i <= 5; i++)
+            {
+                history.keep(space, "m" + i, i * 1000L, Map.of("text", "message " + i));
+            }
+
+            history.keep(space, "m3", 3000L, Map.of("text", "message 3, edited"));
+            history.forget(space, "m2");
+            assertEquals(List.of("message 5", "message 4"), texts(history.before(space, Long.MAX_VALUE, 2, Map.class)));
+            assertEquals(List.of("message 3, edited", "message 1"), texts(history.before(space, 4000L, 10, Map.class)));
+            assertTrue(history.before("#empty@coffee.com", Long.MAX_VALUE, 10, Map.class).isEmpty());
+            history.saveState("direct-chats", Map.of("answer", 42));
+        }
+
+        SocialboxClient laptop = this.signIn(bob.identity());
+        try(LocalHistory history = laptop.openHistory(directory))
+        {
+            assertEquals(42, ((Number) history.loadState("direct-chats", Map.class).get("answer")).intValue());
+            assertEquals("message 3, edited", history.get(space, "m3", Map.class).get("text"));
+        }
+    }
+
+    @Test
+    public void testDamagedCursorsRecover(@TempDir Path directory) throws Exception
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser bob = this.register("bob", TestServers.COFFEE);
+        String space = "#lounge@coffee.com";
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            var stream = history.follow();
+            alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "One", "First"));
+            eventually(() -> history.getCursors().getOrDefault(UpdateStreams.INBOX, 0L), cursor -> cursor > 0);
+            history.keep(space, "m1", 1000L, Map.of("text", "kept"));
+            stream.close();
+        }
+
+        Path cursors = directory.resolve("cursors.sbx");
+        byte[] bytes = Files.readAllBytes(cursors);
+        // Altered inside the sealed part, the header still names the right key but the contents no longer open
+        bytes[bytes.length - 3] ^= 0x5a;
+        Files.write(cursors, bytes);
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            assertTrue(history.isUnlocked());
+            assertEquals(null, history.getSetAside());
+            assertTrue(history.getCursors().isEmpty());
+            assertEquals("kept", history.get(space, "m1", Map.class).get("text"));
+            var stream = history.follow();
+            // Read again from the start, the mail is delivered again and supersedes its own record
+            eventually(() -> history.getCursors().getOrDefault(UpdateStreams.INBOX, 0L), cursor -> cursor > 0);
+            stream.close();
+        }
+
+        try(var files = Files.list(directory))
+        {
+            assertEquals(1, files.filter(path -> path.getFileName().toString().startsWith("cursors.sbx.damaged-")).count());
+        }
+
+        // Cut short, not even its header reads
+        Files.write(cursors, Arrays.copyOf(Files.readAllBytes(cursors), 10));
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            assertTrue(history.isUnlocked());
+            assertEquals("kept", history.get(space, "m1", Map.class).get("text"));
+            assertTrue(history.has(space));
+        }
+
+        // The cursors saved since open normally
+        try(LocalHistory history = bob.client().openHistory(directory))
+        {
+            assertTrue(history.isUnlocked());
+            assertEquals(null, history.getSetAside());
+        }
+    }
+
+    @Test
+    public void testInvitationRules()
+    {
+        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        DirectChat chat = alice.client().chats().startDirect(bob.address());
+        OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
+        assertNotNull(bob.client().chats().readInvite(invite));
+        assertFalse(bob.client().chats().isAnswered(invite));
+        assertFalse(bob.client().chats().answersItself(invite));
+
+        String joined = bob.client().chats().answer(invite, true);
+        assertEquals("direct:" + chat.chatUuid(), joined);
+        assertTrue(bob.client().chats().isAnswered(invite));
+        eventually(() ->
+        {
+            bob.client().chats().syncDirect();
+            return bob.client().chats().listDirectChatsWith(alice.address());
+        }, chats -> chats.stream().anyMatch(candidate -> DirectChat.ACTIVE.equals(candidate.state())));
+        // Once answered, it is never applied again
+        assertFalse(bob.client().chats().answersItself(invite));
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static List<Object> texts(List<Map> objects)
+    {
+        return objects.stream().map(object -> object.get("text")).toList();
+    }
+}
