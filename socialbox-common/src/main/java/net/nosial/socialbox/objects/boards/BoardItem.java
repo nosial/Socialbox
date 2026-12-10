@@ -1,11 +1,10 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.boards.BoardItemType;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
@@ -40,6 +39,17 @@ import java.util.UUID;
 public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, byte[] contentSha256,
                         long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
+    /**
+     * Encodes a post's or comment's content as the bytes its item signs the hash of, the packed Cap'n Proto
+     * {@code BoardContent}.
+     *
+     * @param content The content, may be null.
+     * @return The encoded content, empty for none.
+     */
+    public static byte[] encode(BoardContent content)
+    {
+        return content == null ? new byte[0] : Capnp.encode(content);
+    }
 
     /**
      * Creates a signed item.
@@ -56,7 +66,7 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
     public static BoardItem create(BoardAddress board, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, BoardContent content, SigningKeyPair session)
     {
         UUID itemUuid = Uuids.generate();
-        byte[] hash = Cryptography.hash(content == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, content));
+        byte[] hash = Cryptography.hash(encode(content));
         long time = System.currentTimeMillis();
         BoardItem unsigned = new BoardItem(board, itemUuid, type, parentUuid, rootUuid, author, hash, time, session.publicKey(), new byte[0]);
         return new BoardItem(board, itemUuid, type, parentUuid, rootUuid, author, hash, time, session.publicKey(), session.sign(unsigned.tbs()));
