@@ -9,7 +9,7 @@ import net.nosial.socialbox.objects.files.FileReference;
 import java.util.List;
 
 /**
- * A peer as {@code resolvePeer} and {@code getSelf} return it.
+ * A peer as {@code peersResolve} and {@code accountsGetSelf} return it.
  *
  * @param address The address.
  * @param accountKey The account key.
