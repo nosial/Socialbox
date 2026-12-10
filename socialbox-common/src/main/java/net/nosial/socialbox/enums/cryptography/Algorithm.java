@@ -1,5 +1,6 @@
 package net.nosial.socialbox.enums.cryptography;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 public enum Algorithm implements NamedEnumInterface
@@ -63,6 +64,25 @@ public enum Algorithm implements NamedEnumInterface
     public String getName()
     {
         return this.name;
+    }
+
+    /**
+     * Returns the algorithm, e.g. "ml-dsa-65". Algorithms travel as their names, so a server can name
+     * one this code does not know and be refused instead of misread.
+     *
+     * @param name The algorithm name.
+     * @return The algorithm.
+     * @throws CryptographyException If no algorithm has the name.
+     */
+    public static Algorithm parse(String name)
+    {
+        Algorithm algorithm = NamedEnumInterface.fromName(Algorithm.class, name);
+        if(algorithm == null)
+        {
+            throw new CryptographyException(String.format("Unsupported key algorithm '%s'", name));
+        }
+
+        return algorithm;
     }
 
     /**
