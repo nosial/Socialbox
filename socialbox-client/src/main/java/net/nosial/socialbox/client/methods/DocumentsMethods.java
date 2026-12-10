@@ -28,7 +28,7 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public ServerDocument getTermsOfService()
     {
-        return this.call(StandardMethod.GET_TERMS_OF_SERVICE, null, ServerDocument.class);
+        return this.call(StandardMethod.DOCUMENTS_GET_TERMS_OF_SERVICE, null, ServerDocument.class);
     }
 
     /**
@@ -38,7 +38,7 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public ServerDocument getPrivacyPolicy()
     {
-        return this.call(StandardMethod.GET_PRIVACY_POLICY, null, ServerDocument.class);
+        return this.call(StandardMethod.DOCUMENTS_GET_PRIVACY_POLICY, null, ServerDocument.class);
     }
 
     /**
@@ -48,7 +48,7 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public ServerDocument getCommunityGuidelines()
     {
-        return this.call(StandardMethod.GET_COMMUNITY_GUIDELINES, null, ServerDocument.class);
+        return this.call(StandardMethod.DOCUMENTS_GET_COMMUNITY_GUIDELINES, null, ServerDocument.class);
     }
 
     /**
@@ -58,7 +58,7 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public boolean acceptTermsOfService()
     {
-        return this.callBoolean(StandardMethod.ACCEPT_TERMS_OF_SERVICE, null);
+        return this.callBoolean(StandardMethod.DOCUMENTS_ACCEPT_TERMS_OF_SERVICE, null);
     }
 
     /**
@@ -68,7 +68,7 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public boolean acceptPrivacyPolicy()
     {
-        return this.callBoolean(StandardMethod.ACCEPT_PRIVACY_POLICY, null);
+        return this.callBoolean(StandardMethod.DOCUMENTS_ACCEPT_PRIVACY_POLICY, null);
     }
 
     /**
@@ -78,6 +78,6 @@ public final class DocumentsMethods extends AbstractMethods
      */
     public boolean acceptCommunityGuidelines()
     {
-        return this.callBoolean(StandardMethod.ACCEPT_COMMUNITY_GUIDELINES, null);
+        return this.callBoolean(StandardMethod.DOCUMENTS_ACCEPT_COMMUNITY_GUIDELINES, null);
     }
 }
