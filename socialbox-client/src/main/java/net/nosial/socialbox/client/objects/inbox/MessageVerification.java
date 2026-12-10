@@ -39,6 +39,13 @@ public record MessageVerification(Status status, String reason, TypedKey signer,
         KEY_CHANGED,
 
         /**
+         * The sender's and this account's views disagree, a server showed the two of them different account logs, or a
+         * domain showed them different transparency histories. The message may be genuine, but someone in between is
+         * lying, and clients say so.
+         */
+        FORKED,
+
+        /**
          * The sender's log could not be fetched right now; try again later.
          */
         UNAVAILABLE,
