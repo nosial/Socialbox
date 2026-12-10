@@ -5,64 +5,61 @@ public enum HttpRoute
     /**
      * Checks that the server is reachable; answers {@code OK}.
      */
-    PING("GET", "/ping"),
+    PING("GET", "/ping", null),
 
     /**
      * Returns the signed server information as JSON.
      */
-    INFO("GET", "/info"),
+    INFO("GET", "/info", null),
 
     /**
      * Takes a JSON ClientHello and answers a JSON ServerHello.
      */
-    HANDSHAKE("POST", "/handshake"),
+    HANDSHAKE("POST", "/handshake", null),
 
     /**
-     * Takes a sealed FINISH or REQUEST envelope and answers the sealed RESPONSE envelope, or 204 if every request
-     * was a notification.
+     * Takes a sealed FINISH or MESSAGES envelope and answers a sealed MESSAGES envelope with the returns of its calls
+     * and anything else waiting for the session, or 204 if nothing waits. With {@code Socialbox-Wait} it holds the
+     * request until something waits or the time runs out, which is how HTTP receives pushes.
      */
-    RPC("POST", "/rpc"),
+    RPC("POST", "/", "rpc"),
 
     /**
      * Downloads one chunk of a transfer named by the {@code Socialbox-Ticket} and {@code Socialbox-Chunk} headers,
      * streamed from storage; honours {@code Range}.
      */
-    DATA_GET("GET", "/data"),
+    DATA_GET("GET", "/", "data"),
 
     /**
      * Uploads one chunk of a transfer named by the {@code Socialbox-Ticket} and {@code Socialbox-Chunk} headers; the
      * {@code Content-Length} must be the chunk's exact sealed size.
      */
-    DATA_PUT("PUT", "/data"),
+    DATA_PUT("PUT", "/", "data"),
 
     /**
-     * Proxies an HTTP GET request through the {@code /proxy} endpoint.
+     * Proxies an HTTP GET request.
      */
-    PROXY_GET("GET", "/proxy"),
+    PROXY_GET("GET", "/", "proxy"),
 
     /**
-     * Proxies an HTTP POST request through the {@code /proxy} endpoint.
+     * Proxies an HTTP POST request.
      */
-    PROXY_POST("POST", "/proxy"),
+    PROXY_POST("POST", "/", "proxy"),
 
     /**
-     * Proxies an HTTP PUT request through the {@code /proxy} endpoint.
+     * Proxies an HTTP PUT request.
      */
-    PROXY_PUT("PUT", "/proxy");
+    PROXY_PUT("PUT", "/", "proxy");
 
     private final String method;
     private final String path;
+    private final String mode;
 
-    /**
-     * Creates an HTTP route for the specified method and path.
-     *
-     * @param method The HTTP method.
-     * @param path The route path.
-     */
-    HttpRoute(String method, String path)
+    HttpRoute(String method, String path, String mode)
     {
         this.method = method;
         this.path = path;
+        this.mode = mode;
     }
 
     /**
@@ -86,17 +83,28 @@ public enum HttpRoute
     }
 
     /**
+     * Returns the {@code Socialbox-Mode} the route is chosen by, or null for routes with a path of their own.
+     *
+     * @return The mode.
+     */
+    public String getMode()
+    {
+        return this.mode;
+    }
+
+    /**
      * Returns the route of a request.
      *
      * @param method The HTTP method.
-     * @param path The request path.
+     * @param path The path, without the query.
+     * @param mode The {@code Socialbox-Mode} header, may be null.
      * @return The route, or null if none matches.
      */
-    public static HttpRoute match(String method, String path)
+    public static HttpRoute match(String method, String path, String mode)
     {
         for(HttpRoute route : values())
         {
-            if(route.method.equalsIgnoreCase(method) && route.path.equals(path))
+            if(route.method.equalsIgnoreCase(method) && route.path.equals(path) && (route.mode == null || route.mode.equals(mode)))
             {
                 return route;
             }
