@@ -19,6 +19,12 @@ public enum ServerProperty implements LimitInterface
     MAX_FILE_SIZE(1024L * 1024, 4L * 1024 * 1024 * 1024 * 1024, 16L * 1024 * 1024 * 1024),
 
     /**
+     * The most data plane requests one account may have running at once, over all its sessions. Clients keep at most
+     * this many chunk requests in flight to the server, however many transfers they run.
+     */
+    MAX_TRANSFERS(1, 1_024, 16),
+
+    /**
      * The largest sealed piece of content (a mail body, a chat message, a board or private-space record, a sync value).
      */
     MAX_CONTENT_SIZE(1024 + Cryptography.SEAL_OVERHEAD, 16L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD, 2L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD),
