@@ -1,7 +1,7 @@
 package net.nosial.socialbox.objects.spaces;
 
 /**
- * A private space access proof, a signature over {@link net.nosial.socialbox.classes.cryptography.BoardCryptography}
+ * A private space access proof, a signature over {@link net.nosial.socialbox.classes.cryptography.SpaceCryptography}
  * by the member access key or the administrator key of the board's current epoch, or by the space's owner key. It
  * proves the caller holds the key without saying who the caller is.
  * <p>
