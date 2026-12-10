@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceMethods;
@@ -23,7 +24,6 @@ import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.boards.BoardType;
 import net.nosial.socialbox.enums.boards.BoardSort;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
@@ -256,7 +256,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
 
         BoardItem source = view.edit() == null ? item : view.edit();
         return (view.edit() == null || (view.edit().verifySignature() && view.edit().author().equals(item.author()) &&
-                this.isGenuine(item.author(), view.edit().signer(), view.edit().time()))) && source.matches(Codec.encode(Encoding.MSGPACK, view.content()));
+                this.isGenuine(item.author(), view.edit().signer(), view.edit().time()))) && source.matches(BoardItem.encode(view.content()));
     }
 
     /**
@@ -625,7 +625,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     private BoardItemView submit(BoardAddress board, BoardItem item, BoardContent content)
     {
         return this.origin(board).call(StandardMethod.BOARDS_SEND, parameters("board", board, "item", item, "content",
-                content == null ? null : Codec.encode(Encoding.MSGPACK, content)), BoardItemView.class);
+                content == null ? null : Capnp.encode(content)), BoardItemView.class);
     }
 
     /**
@@ -639,7 +639,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public void setNotifications(BoardAddress board, UUID postUuid, boolean on)
     {
         UUID threadUuid = NotificationsMethods.threadUuid(board.domain(), board.thread(postUuid));
-        this.client.notifications().setMuted(board.domain(), List.of(threadUuid), !on);
+        this.client.notifications().mute(board.domain(), List.of(threadUuid), !on);
         this.client.inbox().setThreadMuted(threadUuid, PeerAddress.host(board.domain()), !on);
     }
 
