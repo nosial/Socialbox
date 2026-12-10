@@ -1,5 +1,7 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
+import net.nosial.socialbox.interfaces.SpaceSubscriptionInterface;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
@@ -17,7 +19,7 @@ import java.util.List;
  * @param secrets A private chat's secrets, empty otherwise.
  * @param ownerSecret A private chat's owner secret, held only while this account owns it.
  */
-public record ChatSubscription(ChatAddress chat, long added, AccountLogHead logHead, byte[] nonce, List<SpaceSecrets> secrets, byte[] ownerSecret)
+public record ChatSubscription(ChatAddress chat, long added, AccountLogHead logHead, byte[] nonce, List<SpaceSecrets> secrets, byte[] ownerSecret) implements SpaceSubscriptionInterface
 {
     /**
      * Normalizes the secrets.
@@ -25,5 +27,17 @@ public record ChatSubscription(ChatAddress chat, long added, AccountLogHead logH
     public ChatSubscription
     {
         secrets = secrets == null ? List.of() : List.copyOf(secrets);
+    }
+
+    @Override
+    public SpaceAddressInterface space()
+    {
+        return this.chat;
+    }
+
+    @Override
+    public ChatSubscription withKeys(AccountLogHead head, List<SpaceSecrets> secrets, byte[] ownerSecret)
+    {
+        return new ChatSubscription(this.chat, this.added, head, this.nonce, secrets, ownerSecret);
     }
 }
