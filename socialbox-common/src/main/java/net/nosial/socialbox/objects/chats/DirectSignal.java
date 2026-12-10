@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
@@ -19,6 +20,7 @@ public record DirectSignal(PeerAddress sender, PeerAddress recipient, UUID chatU
 {
     public static final int MAX_SEALED = Long.BYTES + 8192 + Cryptography.SEAL_OVERHEAD;
     public static final int MAX_PER_CALL = 256;
+    public static final int MAX_TYPE = 32;
 
     /**
      * Returns whether the signal is well formed.
@@ -28,6 +30,6 @@ public record DirectSignal(PeerAddress sender, PeerAddress recipient, UUID chatU
     public boolean isWellFormed()
     {
         return this.sender != null && this.recipient != null && this.chatUuid != null && this.sealed != null && this.sealed.length > 0 &&
-                this.sealed.length <= MAX_SEALED && (this.type == null || this.type.length() <= 32);
+                this.sealed.length <= MAX_SEALED && Validate.optionalText(this.type, MAX_TYPE);
     }
 }
