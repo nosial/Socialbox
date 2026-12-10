@@ -26,7 +26,7 @@ import java.util.TreeSet;
  * @param crypto The required algorithms.
  * @param keys The published host keys.
  * @param transports The offered transports.
- * @param capabilities The capability flags, sorted.
+ * @param capabilities The capabilities, the names of the function sets offered, sorted.
  * @param properties The properties by name, sorted: a {@code Long} or a {@code Boolean} each.
  * @param picture The server's display picture, hosted on its own domain; null if none.
  * @param issued When the information was signed, in milliseconds.
@@ -72,7 +72,7 @@ public record ServerInfo(String domain, String protocol, CryptographyParameters 
         {
             if(set != FunctionSet.CORE && set != FunctionSet.UNKNOWN)
             {
-                flags.add(set.getFlag());
+                flags.add(set.getName());
             }
         }
 
@@ -185,12 +185,9 @@ public record ServerInfo(String domain, String protocol, CryptographyParameters 
      */
     public boolean supports(FunctionSet set)
     {
-        return set == FunctionSet.CORE || this.capabilities.contains(set.getFlag());
+        return set == FunctionSet.CORE || this.capabilities.contains(set.getName());
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public TypedKey signer()
     {
