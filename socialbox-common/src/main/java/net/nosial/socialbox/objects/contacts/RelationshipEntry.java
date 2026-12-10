@@ -29,8 +29,7 @@ import java.util.UUID;
  * @param signer The signing key of the session that signed it.
  * @param signature The signature.
  */
-public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, RelationshipEntryType type, byte[] tag, UUID grantUuid, long time,
-                                TypedKey signer, byte[] signature) implements SignedInterface
+public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, RelationshipEntryType type, byte[] tag, UUID grantUuid, long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
     public static final int TAG_LENGTH = Cryptography.HASH_LENGTH;
 
@@ -45,8 +44,7 @@ public record RelationshipEntry(PeerAddress address, long seq, byte[] prev, Rela
      * @param sessionKeyPair The signing session's key pair.
      * @return The entry.
      */
-    public static RelationshipEntry create(PeerAddress address, RelationshipHead head, RelationshipEntryType type, byte[] tag, UUID grantUuid,
-                                           SigningKeyPair sessionKeyPair)
+    public static RelationshipEntry create(PeerAddress address, RelationshipHead head, RelationshipEntryType type, byte[] tag, UUID grantUuid, SigningKeyPair sessionKeyPair)
     {
         long seq = head == null ? 0 : head.seq() + 1;
         byte[] prev = head == null ? new byte[0] : head.hash();
