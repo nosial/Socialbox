@@ -8,8 +8,6 @@ import net.nosial.socialbox.objects.protocol.SealedEnvelope;
 import net.nosial.socialbox.objects.server.ServerHello;
 import net.nosial.socialbox.objects.server.ServerInfo;
 
-import java.util.function.Consumer;
-
 public interface TransportInterface extends AutoCloseable
 {
     /**
@@ -37,22 +35,44 @@ public interface TransportInterface extends AutoCloseable
     ServerHello hello(ClientHello hello);
 
     /**
-     * Sends an envelope and waits for the envelope answering it.
+     * Sends an envelope. What the server sends back, on this request (HTTP) or whenever (TCP, WebSocket), goes to the
+     * listener. On HTTP the listener has had the answer when this returns.
      *
-     * @param request The FINISH or REQUEST envelope.
-     * @param timeoutMillis How long to wait at least, in milliseconds.
-     * @return The answering envelope, or null if the server answers nothing (a batch of notifications).
-     * @throws SocialboxException If the server answers with a transport error.
-     * @throws TransportException If the server cannot be reached or does not answer in time.
+     * @param envelope The FINISH or MESSAGES envelope.
+     * @param waitMillis How long an HTTP request may wait for pushes when nothing waits yet, 0 for none; ignored by
+     *                   streaming transports, which receive pushes as they come.
+     * @throws SocialboxException If the server answers with a transport error (HTTP).
+     * @throws TransportException If the server cannot be reached.
      */
-    SealedEnvelope exchange(SealedEnvelope request, long timeoutMillis);
+    void send(SealedEnvelope envelope, long waitMillis);
 
     /**
-     * Sets the listener of envelopes the server pushes (events). Transports that cannot push ignore it.
+     * Sets the listener of everything the server sends.
      *
      * @param listener The listener, called on one thread in arrival order.
      */
-    void setPushListener(Consumer<SealedEnvelope> listener);
+    void setListener(Listener listener);
+
+    /**
+     * Receives what the server sends on a transport.
+     */
+    interface Listener
+    {
+        /**
+         * Receives an envelope.
+         *
+         * @param envelope The envelope.
+         */
+        void onEnvelope(SealedEnvelope envelope);
+
+        /**
+         * Receives a transport error about an envelope that was sent, or that ended the connection.
+         *
+         * @param ref The sequence number of the envelope it refers to, 0 for the connection.
+         * @param error The error.
+         */
+        void onError(long ref, SocialboxException error);
+    }
 
     /**
      * Returns whether the transport is open.
@@ -69,9 +89,6 @@ public interface TransportInterface extends AutoCloseable
      */
     boolean ping();
 
-    /**
-     * Closes the transport; pending exchanges fail.
-     */
     @Override
     void close();
 }
