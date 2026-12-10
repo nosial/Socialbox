@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.portable;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.boards.BoardItemType;
@@ -50,9 +51,6 @@ public record PostFileInterface(BoardAddress board, boolean secret, List<Signed>
         files = files == null ? List.of() : List.copyOf(files);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public String mime()
     {
@@ -68,12 +66,9 @@ public record PostFileInterface(BoardAddress board, boolean secret, List<Signed>
     public static BoardContent contentOf(Signed signed)
     {
         byte[] bytes = signed.editContent() != null ? signed.editContent() : signed.content();
-        return bytes == null || bytes.length == 0 ? null : Codec.decode(Encoding.MSGPACK, bytes, BoardContent.class);
+        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, BoardContent.class, (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum());
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean check()
     {
@@ -115,9 +110,6 @@ public record PostFileInterface(BoardAddress board, boolean secret, List<Signed>
         return this.files.stream().allMatch(EmbeddedFile::isWellFormed);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public PostFileInterface withFiles(List<EmbeddedFile> files)
     {
