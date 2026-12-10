@@ -82,19 +82,19 @@ public enum SessionFlag implements NamedEnumInterface
     /**
      * Accept the privacy policy (readable through getPrivacyPolicy).
      */
-    VER_PRIVACY_POLICY(Category.REGISTRATION, StandardMethod.ACCEPT_PRIVACY_POLICY, null, InputType.NONE, null,
+    VER_PRIVACY_POLICY(Category.REGISTRATION, StandardMethod.DOCUMENTS_ACCEPT_PRIVACY_POLICY, null, InputType.NONE, null,
             "Privacy Policy", "Read and accept the privacy policy"),
 
     /**
      * Accept the terms of service (readable through getTermsOfService).
      */
-    VER_TERMS_OF_SERVICE(Category.REGISTRATION, StandardMethod.ACCEPT_TERMS_OF_SERVICE, null, InputType.NONE, null,
+    VER_TERMS_OF_SERVICE(Category.REGISTRATION, StandardMethod.DOCUMENTS_ACCEPT_TERMS_OF_SERVICE, null, InputType.NONE, null,
             "Terms of Service", "Read and accept the terms of service"),
 
     /**
      * Accept the community guidelines (readable through getCommunityGuidelines).
      */
-    VER_COMMUNITY_GUIDELINES(Category.REGISTRATION, StandardMethod.ACCEPT_COMMUNITY_GUIDELINES, null, InputType.NONE, null,
+    VER_COMMUNITY_GUIDELINES(Category.REGISTRATION, StandardMethod.DOCUMENTS_ACCEPT_COMMUNITY_GUIDELINES, null, InputType.NONE, null,
             "Community Guidelines", "Read and accept the community guidelines"),
 
     /**
@@ -118,42 +118,39 @@ public enum SessionFlag implements NamedEnumInterface
     /**
      * Solve an image captcha (reserved). A provider supplies an {@code image/png} URL to display next to the input.
      */
-    VER_IMAGE_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer", "Captcha",
-            "Enter the text shown in the image"),
+    VER_IMAGE_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer", "Captcha", "Enter the text shown in the image"),
 
     /**
      * Solve a text captcha (reserved).
      */
-    VER_TEXT_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer", "Captcha",
-            "Answer the question"),
+    VER_TEXT_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer", "Captcha", "Answer the question"),
 
     /**
      * Complete a verification on an external web page (reserved). A provider supplies a {@code text/html} URL that
      * the client opens in a browser.
      */
-    VER_EXTERNAL_URL(Category.REGISTRATION, null, null, InputType.NONE, null, "External verification",
-            "Complete the verification in your browser"),
+    VER_EXTERNAL_URL(Category.REGISTRATION, null, null, InputType.NONE, null, "External verification", "Complete the verification in your browser"),
 
     /**
      * Enter the account password (second factor).
      */
-    VER_PASSWORD(Category.AUTHENTICATION, StandardMethod.VERIFICATION_PASSWORD_AUTHENTICATION, null, InputType.PASSWORD,
+    VER_PASSWORD(Category.AUTHENTICATION, StandardMethod.VERIFICATION_AUTHENTICATE_PASSWORD, null, InputType.PASSWORD,
             "password", "Password", "Enter your account password"),
 
     /**
      * Enter a one-time password from the authenticator app (second factor).
      */
-    VER_OTP(Category.AUTHENTICATION, StandardMethod.VERIFICATION_OTP_AUTHENTICATION, null, InputType.OTP, "code",
+    VER_OTP(Category.AUTHENTICATION, StandardMethod.VERIFICATION_AUTHENTICATE_OTP, null, InputType.OTP, "code",
             "One-time password", "Enter the code from your authenticator app"),
 
     /**
      * The device works briefly (a proof of work the server checks in microseconds), which servers under pressure ask of
      * new accounts so they cannot be made in bulk. Clients answer it without asking the user.
      */
-    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethod.VERIFICATION_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
+    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethod.VERIFICATION_SOLVE_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
             "Your device works for a moment to show it is not making accounts in bulk"),
 
-    LOG_SESSION(Category.AUTHENTICATION, StandardMethod.APPEND_ACCOUNT_LOG, null, InputType.NONE, "entries", "Add this session",
+    LOG_SESSION(Category.AUTHENTICATION, StandardMethod.ACCOUNTS_APPEND_LOG, null, InputType.NONE, "entries", "Add this session",
             "Sign this session into your account with your identity");
 
     private final Category category;
@@ -164,6 +161,17 @@ public enum SessionFlag implements NamedEnumInterface
     private final String label;
     private final String description;
 
+    /**
+     * Constructs a new instance of SessionFlag with the specified properties.
+     *
+     * @param category The category that the session flag belongs to, which represents the scope of its function.
+     * @param method The standard method associated with this session flag, indicating how the step is completed.
+     * @param field The information field that this flag sets, if applicable.
+     * @param inputType The type of input expected from the user to handle the step associated with this flag.
+     * @param parameter The method parameter that will receive the user's input, if applicable.
+     * @param label A short human-readable label for the session flag.
+     * @param description A detailed human-readable description of the session flag's purpose.
+     */
     SessionFlag(Category category, StandardMethod method, InformationFieldName field, InputType inputType, String parameter, String label, String description)
     {
         this.category = category;
