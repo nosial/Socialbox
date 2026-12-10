@@ -15,7 +15,7 @@ public final class ChatTypists
 
     /**
      * Immutable timing state for a typing signal in a chat.
-     *
+     * <p>
      * Captures when the signal began and when it should be considered expired, allowing
      * typing indicators to be ordered, removed, and refreshed at the appropriate time.
      */
@@ -86,17 +86,5 @@ public final class ChatTypists
         List<Map.Entry<PeerAddress, Typing>> entries = new ArrayList<>(typists.entrySet());
         entries.sort(Comparator.comparingLong(entry -> entry.getValue().since()));
         return entries.stream().map(Map.Entry::getKey).toList();
-    }
-
-    /**
-     * Returns when the next typist of a chat expires, so a display can refresh then.
-     *
-     * @param chat The chat.
-     * @return The time (ms), 0 if nobody types.
-     */
-    public long nextExpiry(String chat)
-    {
-        Map<PeerAddress, Typing> typists = this.chats.get(chat);
-        return typists == null ? 0 : typists.values().stream().mapToLong(Typing::expires).min().orElse(0);
     }
 }
