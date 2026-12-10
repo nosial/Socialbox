@@ -9,7 +9,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.Algorithm;
-import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -64,7 +63,7 @@ public record TypedKey(Algorithm algorithm, byte[] raw)
 
         try
         {
-            return new TypedKey(algorithmOf(value.substring(0, separator)), Base64Url.decode(value.substring(separator + 1)));
+            return new TypedKey(Algorithm.parse(value.substring(0, separator)), Base64Url.decode(value.substring(separator + 1)));
         }
         catch(IllegalArgumentException e)
         {
@@ -88,7 +87,7 @@ public record TypedKey(Algorithm algorithm, byte[] raw)
             throw new CryptographyException("Private key is missing its algorithm prefix");
         }
 
-        Algorithm algorithm = algorithmOf(value.substring(0, separator));
+        Algorithm algorithm = Algorithm.parse(value.substring(0, separator));
         byte[] seed;
         try
         {
@@ -117,24 +116,6 @@ public record TypedKey(Algorithm algorithm, byte[] raw)
     public static String formatPrivate(Algorithm algorithm, byte[] seed)
     {
         return algorithm.getName() + ":" + Base64Url.encode(seed);
-    }
-
-    /**
-     * Returns the algorithm of a wire name, e.g. "ml-dsa-65".
-     *
-     * @param name The algorithm name.
-     * @return The algorithm.
-     * @throws SocialboxException If no algorithm has the name.
-     */
-    private static Algorithm algorithmOf(String name)
-    {
-        Algorithm algorithm = NamedEnumInterface.fromName(Algorithm.class, name);
-        if(algorithm != null)
-        {
-            return algorithm;
-        }
-
-        throw new CryptographyException(String.format("Unsupported key algorithm '%s'", name));
     }
 
     /**
