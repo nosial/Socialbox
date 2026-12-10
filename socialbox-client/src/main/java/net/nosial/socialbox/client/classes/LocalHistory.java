@@ -11,7 +11,6 @@ import net.nosial.socialbox.files.Blobs;
 import net.nosial.socialbox.files.FileFormat;
 import net.nosial.socialbox.interfaces.FileKey;
 import net.nosial.socialbox.files.SocialboxFileFormat;
-import net.nosial.socialbox.files.archive.ArchiveFile;
 import net.nosial.socialbox.files.archive.ArchiveOptions;
 import net.nosial.socialbox.files.archive.ArchiveRecord;
 import net.nosial.socialbox.files.archive.ArchiveSet;
@@ -23,7 +22,6 @@ import net.nosial.socialbox.objects.updates.UpdatePage;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -120,16 +118,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
 
         this.saveCursors();
         this.dirty = false;
-    }
-
-    /**
-     * Returns the directory the archives live in.
-     *
-     * @return The directory.
-     */
-    public Path getDirectory()
-    {
-        return this.directory;
     }
 
     /**
@@ -428,33 +416,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         }
 
         return files;
-    }
-
-    /**
-     * Opens an attachment kept with a message (by {@code keepMail(true)}), as a stream checked while it is read.
-     *
-     * @param deliveryUuid The message's delivery.
-     * @param fileUuid The attachment's file.
-     * @return The stream, or null if it was not kept.
-     */
-    public InputStream mailAttachment(UUID deliveryUuid, UUID fileUuid)
-    {
-        ArchiveSet archive = this.archive(MAIL);
-        ArchiveRecord record = archive.get(deliveryUuid.toString());
-        if(record == null || record.deleted())
-        {
-            return null;
-        }
-
-        for(var blob : record.blobs())
-        {
-            if(blob.name().equals(fileUuid.toString()))
-            {
-                return archive.openBlob(blob);
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -1209,23 +1170,5 @@ public final class LocalHistory implements EventListenerInterface, Closeable
 
         String name = bytes.toString(StandardCharsets.UTF_8);
         return fileName(name).equals(file) ? name : null;
-    }
-
-    /**
-     * Returns whether a directory holds archives of this type.
-     *
-     * @param directory The directory.
-     * @return True if it has any archive.
-     */
-    public static boolean hasHistory(Path directory)
-    {
-        try(var files = Files.list(directory))
-        {
-            return files.anyMatch(ArchiveFile::isArchive);
-        }
-        catch(IOException e)
-        {
-            return false;
-        }
     }
 }
