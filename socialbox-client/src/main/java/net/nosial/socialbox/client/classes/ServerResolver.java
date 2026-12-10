@@ -181,14 +181,6 @@ public final class ServerResolver
     }
 
     /**
-     * Clears the cached records.
-     */
-    public void clearCache()
-    {
-        this.cache.clear();
-    }
-
-    /**
      * Forgets the cached record of a domain, for example after a handshake was signed by an unknown key.
      *
      * @param domain The domain.
