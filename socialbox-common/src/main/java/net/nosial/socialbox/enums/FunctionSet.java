@@ -17,62 +17,71 @@ public enum FunctionSet implements NamedEnumInterface
      * A function set this implementation does not know.
      */
     @JsonEnumDefaultValue
-    UNKNOWN("unknown", "UNKNOWN", -1),
+    UNKNOWN("unknown", -1),
 
     /**
      * The core: discovery, identity, sessions, RPC, federation, the sync store, contacts, events and the data plane.
      */
-    CORE("core", "CORE", 0),
+    CORE("core", 0),
 
     /**
      * Files: end-to-end encrypted uploads hosted on a server, shared per peer, and referenced by the other
      * function sets.
      */
-    FILES("files", "FILES", 1),
+    FILES("files", 1),
 
     /**
      * The inbox: end-to-end encrypted mail between accounts and the typed messages (notifications,
      * invitations, shared files) every function set sends.
      */
-    INBOX("inbox", "INBOX", 2),
+    INBOX("inbox", 2),
 
     /**
      * Boards: community, personal and private (end-to-end encrypted) boards of signed posts, comments and votes.
      */
-    BOARDS("boards", "BOARDS", 3),
+    BOARDS("boards", 3),
 
     /**
      * Chats: end-to-end encrypted direct chats between two accounts, public group chats and private (end-to-end
      * encrypted) group chats of signed messages.
      */
-    CHATS("chats", "CHATS", 4),
+    CHATS("chats", 4),
 
     /**
      * The proxy: the home server tunnels its accounts' own end-to-end sessions to other Socialbox servers, so those
      * servers see the home server's network address instead of the client's. It forwards opaque sealed traffic and
      * nothing else.
      */
-    PROXY("proxy", "PROXY", 5),
+    PROXY("proxy", 5),
 
     /**
      * Bots: accounts whose username ends in {@code bot}, made and configured by their owners, whose keys their server
      * holds; they bridge other networks and take part in public spaces.
      */
-    BOTS("bots", "BOTS", 6);
+    BOTS("bots", 6);
 
     private final String name;
-    private final String flag;
     private final int index;
 
-    FunctionSet(String name, String flag, int index)
+    FunctionSet(String name, int index)
     {
         this.name = name;
-        this.flag = flag;
         this.index = index;
     }
 
     /**
-     * Returns the function set's name, e.g. {@code inbox}.
+     * Returns the function set's index, its method ordinal in the bootstrap Session interface.
+     *
+     * @return The index, -1 for unknown.
+     */
+    public int getIndex()
+    {
+        return this.index;
+    }
+
+    /**
+     * Returns the function set's name, e.g. {@code inbox}, which is also the capability servers advertise for it
+     * (section 4.2).
      *
      * @return The name.
      */
@@ -80,16 +89,6 @@ public enum FunctionSet implements NamedEnumInterface
     public String getName()
     {
         return this.name;
-    }
-
-    /**
-     * Returns the capability flag servers advertise for the function set (section 4.2), such as {@code BOARDS}.
-     *
-     * @return The flag.
-     */
-    public String getFlag()
-    {
-        return this.flag;
     }
 
     /**
