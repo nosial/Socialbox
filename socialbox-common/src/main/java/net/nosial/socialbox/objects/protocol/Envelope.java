@@ -6,7 +6,7 @@ import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
-import java.util.Arrays;
+import java.nio.ByteBuffer;
 
 public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, byte[] signature)
 {
@@ -21,9 +21,13 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
      */
     public static SealedEnvelope seal(EnvelopeHeader header, byte[] key, byte[] body, byte[] signature)
     {
-        byte[] plaintext = new LpWriter().lp(body).lp(signature == null ? new byte[0] : signature).toByteArray();
-        byte[] nonce = Cryptography.randomBytes(Cryptography.NONCE_LENGTH);
-        return new SealedEnvelope(header, Cryptography.concat(nonce, Cryptography.encrypt(SessionKeys.epochKey(key, header.seq()), nonce, plaintext, header.encode())));
+        // lp(body) || lp(signature) is written straight into the payload and encrypted there, so the body is copied once
+        byte[] content = body == null ? new byte[0] : body;
+        byte[] signed = signature == null ? new byte[0] : signature;
+        byte[] payload = new byte[8 + content.length + signed.length + Cryptography.SEAL_OVERHEAD];
+        ByteBuffer.wrap(payload, Cryptography.NONCE_LENGTH, 8 + content.length + signed.length).putInt(content.length).put(content)
+                .putInt(signed.length).put(signed);
+        return new SealedEnvelope(header, Cryptography.sealInPlace(SessionKeys.epochKey(key, header.seq()), payload, header.encode()));
     }
 
     /**
@@ -40,9 +44,7 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
     {
         byte[] headerBytes = envelope.header().encode();
         byte[] payload = envelope.payload();
-        byte[] nonce = Arrays.copyOfRange(payload, 0, Cryptography.NONCE_LENGTH);
-        byte[] ciphertext = Arrays.copyOfRange(payload, Cryptography.NONCE_LENGTH, payload.length);
-        byte[] plaintext = Cryptography.decrypt(SessionKeys.epochKey(key, envelope.header().seq()), nonce, ciphertext, headerBytes);
+        byte[] plaintext = Cryptography.unseal(SessionKeys.epochKey(key, envelope.header().seq()), payload, headerBytes);
 
         try
         {
@@ -58,7 +60,7 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
     }
 
     /**
-     * Returns the input a REQUEST envelope's signature covers.
+     * Returns the input the signature of a client envelope covers.
      *
      * @param headerBytes The raw header bytes.
      * @param body The body.
