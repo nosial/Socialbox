@@ -22,13 +22,13 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public final class Session
 {
-    private static final int EVENT_WINDOW = 1 << 16;
+    private static final int SERVER_WINDOW = 1 << 16;
 
     private final UUID sessionUuid;
     private final SessionKeys keys;
     private final SigningKeyPair identityKeyPair;
     private final AtomicLong seq;
-    private final ReplayWindow eventWindow;
+    private final ReplayWindow serverWindow;
     private final long maxClockSkew;
 
     /**
@@ -48,9 +48,9 @@ public final class Session
         this.identityKeyPair = identityKeyPair;
         this.seq = new AtomicLong(lastSeq);
         this.maxClockSkew = maxClockSkew;
-        // Events share the server's sequence counter with answers, so under heavy traffic an event can arrive far
-        // behind newer answers; the receiving side chooses how far back it accepts, and losing an event costs a resync
-        this.eventWindow = new ReplayWindow(0, Math.max(replayWindow, EVENT_WINDOW));
+        // Server envelopes can arrive out of order (pushes and answers are sealed on different threads); the receiving
+        // side chooses how far back it accepts, and a lost push costs a catch-up
+        this.serverWindow = new ReplayWindow(0, Math.max(replayWindow, SERVER_WINDOW));
     }
 
     /**
@@ -99,43 +99,38 @@ public final class Session
     public SealedEnvelope sealFinish(byte[] transcript)
     {
         byte[] signature = this.identityKeyPair == null ? new byte[0] : this.identityKeyPair.sign(Transcript.finishSignatureInput(transcript));
-        return Envelope.seal(EnvelopeHeader.now(EnvelopeType.FINISH, this.sessionUuid, this.nextSeq(), 0), this.keys.clientToServer(), new byte[0], signature);
+        return Envelope.seal(EnvelopeHeader.now(EnvelopeType.FINISH, this.sessionUuid, this.nextSeq()), this.keys.clientToServer(), new byte[0], signature);
     }
 
     /**
-     * Seals a REQUEST envelope, signed by the identity key over the header and the body.
+     * Seals a MESSAGES envelope, signed by the identity key over the header and the body.
      *
-     * @param body The encoded RPC batch.
+     * @param body The packed RPC messages.
      * @return The envelope.
      */
-    public SealedEnvelope sealRequest(byte[] body)
+    public SealedEnvelope sealMessages(byte[] body)
     {
-        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.REQUEST, this.sessionUuid, this.nextSeq(), 0);
+        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, this.nextSeq());
         byte[] signature = this.identityKeyPair == null ? new byte[0] : this.identityKeyPair.sign(Envelope.requestSignatureInput(header.encode(), body));
         return Envelope.seal(header, this.keys.clientToServer(), body, signature);
     }
 
     /**
-     * Opens the envelope answering a request.
+     * Opens an envelope of the server. Every server envelope is MESSAGES, and its sequence number is checked against a
+     * replay window, since none is bound to a request of the client.
      *
-     * @param response The envelope the server answered with.
-     * @param request The request it must answer.
+     * @param sealed The envelope.
      * @return The opened envelope.
      * @throws SocialboxException If it does not authenticate.
-     * @throws SocialboxException If it is not this session's RESPONSE to the request, or outside the clock skew.
+     * @throws IllegalArgumentException If it is not a fresh envelope of this session, or was seen before.
      */
-    public Envelope openResponse(SealedEnvelope response, SealedEnvelope request)
+    public Envelope open(SealedEnvelope sealed)
     {
-        if(response == null)
-        {
-            throw new IllegalArgumentException("The server did not answer the request");
-        }
-
-        Envelope envelope = Envelope.open(response, this.keys.serverToClient());
+        Envelope envelope = Envelope.open(sealed, this.keys.serverToClient());
         EnvelopeHeader header = envelope.header();
-        if(header.type() != EnvelopeType.RESPONSE || header.ref() != request.header().seq() || !this.sessionUuid.equals(header.sessionUuid()))
+        if(header.type() != EnvelopeType.MESSAGES || !this.sessionUuid.equals(header.sessionUuid()))
         {
-            throw new IllegalArgumentException("The server answered with an unexpected envelope");
+            throw new IllegalArgumentException("The server sent an unexpected envelope");
         }
 
         if(!isFresh(header))
@@ -143,27 +138,12 @@ public final class Session
             throw new IllegalArgumentException("The server's envelope time is outside the allowed clock skew");
         }
 
-        return envelope;
-    }
-
-    /**
-     * Opens a pushed EVENT envelope.
-     *
-     * @param event The envelope.
-     * @return The opened envelope, or null if it is not a fresh event of this session or was seen before.
-     * @throws SocialboxException If it does not authenticate.
-     */
-    public Envelope openEvent(SealedEnvelope event)
-    {
-        Envelope envelope = Envelope.open(event, this.keys.serverToClient());
-        EnvelopeHeader header = envelope.header();
-        if(header.type() != EnvelopeType.EVENT || !this.sessionUuid.equals(header.sessionUuid()) || !isFresh(header))
+        if(!this.serverWindow.accept(header.seq()))
         {
-            return null;
+            throw new IllegalArgumentException("The server's envelope was received before");
         }
 
-        // Responses are bound to their request by ref; events have none, so their sequence numbers drop replays
-        return this.eventWindow.accept(header.seq()) ? envelope : null;
+        return envelope;
     }
 
     /**
