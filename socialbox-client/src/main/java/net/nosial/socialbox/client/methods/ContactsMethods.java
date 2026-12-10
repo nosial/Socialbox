@@ -508,7 +508,7 @@ public final class ContactsMethods extends AbstractMethods
      * @param grant The grant.
      * @return The server's answer.
      */
-    public GrantCheck checkGrant(TrustGrant grant)
+    public GrantCheck checkRelationship(TrustGrant grant)
     {
         return this.client.forDomain(grant.grantor().domain()).call(StandardMethod.RELATIONSHIPS_CHECK, parameters("grant", grant), GrantCheck.class);
     }
@@ -869,7 +869,7 @@ public final class ContactsMethods extends AbstractMethods
 
         AccountState state = this.resolve(peer, true);
         GrantStatus local = grant.check(state, System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue());
-        GrantCheck result = local != GrantStatus.VALID ? new GrantCheck(local, null) : this.checkGrant(grant);
+        GrantCheck result = local != GrantStatus.VALID ? new GrantCheck(local, null) : this.checkRelationship(grant);
         if(result.status() == GrantStatus.REVOKED)
         {
             RelationshipEntry revocation = result.revocation();
