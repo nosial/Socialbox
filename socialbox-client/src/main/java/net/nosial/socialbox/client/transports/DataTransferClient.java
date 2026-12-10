@@ -13,7 +13,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
+import java.util.concurrent.Semaphore;
+import java.util.function.LongConsumer;
 
 public final class DataTransferClient implements AutoCloseable
 {
@@ -23,29 +31,40 @@ public final class DataTransferClient implements AutoCloseable
     private final HttpClient client;
     private final URI endpoint;
     private final ProxyTunnel tunnel;
-
-    /**
-     * Creates a data plane client.
-     *
-     * @param httpEndpoint The server's HTTP endpoint, e.g. {@code https://socialbox.example.com:443}.
-     */
-    public DataTransferClient(String httpEndpoint)
-    {
-        this(httpEndpoint, null);
-    }
+    private final Semaphore slots;
 
     /**
      * Creates a data plane client, optionally through the account's home server (proxy).
      *
      * @param httpEndpoint The target's HTTP endpoint.
      * @param tunnel The tunnel, null to connect directly.
+     * @param maxTransfers The most data requests to run at once, the server's {@code max_transfers}.
      */
-    public DataTransferClient(String httpEndpoint, ProxyTunnel tunnel)
+    public DataTransferClient(String httpEndpoint, ProxyTunnel tunnel, int maxTransfers)
     {
         this.tunnel = tunnel;
+        this.slots = new Semaphore(maxTransfers, true);
         String base = httpEndpoint.endsWith("/") ? httpEndpoint.substring(0, httpEndpoint.length() - 1) : httpEndpoint;
         this.client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
         this.endpoint = URI.create(base + HttpRoute.DATA_PUT.getPath());
+    }
+
+    /**
+     * Takes one of the slots that keep this client within the server's {@code max_transfers}, waiting for one to free.
+     * Take it before reading or sealing a chunk, so waiting transfers hold no chunk in memory, and give it back with
+     * {@link #release()}.
+     */
+    public void acquire()
+    {
+        this.slots.acquireUninterruptibly();
+    }
+
+    /**
+     * Gives back a slot taken with {@link #acquire()}.
+     */
+    public void release()
+    {
+        this.slots.release();
     }
 
     /**
@@ -54,13 +73,14 @@ public final class DataTransferClient implements AutoCloseable
      * @param transfer The upload transfer.
      * @param index The chunk index.
      * @param sealed The sealed chunk, of exactly the size its position requires.
+     * @param sent Told how many bytes of the body went out, piece by piece, on an HTTP client thread.
      * @return True if the chunk was stored now, false if an identical upload had already stored it.
      * @throws SocialboxException The server's error (TRANSFER_INVALID once the ticket expired or access ended).
      */
-    public boolean put(Transfer transfer, long index, byte[] sealed)
+    public boolean put(Transfer transfer, long index, byte[] sealed, LongConsumer sent)
     {
-        HttpRequest request = this.request(transfer, index).PUT(HttpRequest.BodyPublishers.ofByteArray(sealed)).build();
-        HttpResponse<byte[]> response = this.send(request);
+        HttpRequest request = this.request(transfer, index).PUT(counted(sealed, sent)).build();
+        HttpResponse<byte[]> response = this.send(request, HttpResponse.BodyHandlers.ofByteArray());
         if(response.statusCode() == 201 || response.statusCode() == 200)
         {
             return response.statusCode() == 201;
@@ -75,21 +95,17 @@ public final class DataTransferClient implements AutoCloseable
      *
      * @param transfer The download transfer.
      * @param index The chunk index.
-     * @param maxSize The largest size the chunk may have; a larger answer is refused before it is kept.
+     * @param maxSize The largest size the chunk may have; the download stops as soon as the body grows past it.
+     * @param received Told how many bytes of the body arrived, piece by piece, on an HTTP client thread.
      * @return The sealed chunk.
      * @throws SocialboxException The server's error (TRANSFER_INVALID once the file is gone or access ended).
      */
-    public byte[] get(Transfer transfer, long index, long maxSize)
+    public byte[] get(Transfer transfer, long index, int maxSize, LongConsumer received)
     {
         HttpRequest request = this.request(transfer, index).GET().build();
-        HttpResponse<byte[]> response = this.send(request);
+        HttpResponse<byte[]> response = this.send(request, info -> info.statusCode() == 200 ? new CappedBody(maxSize, received) : HttpResponse.BodySubscribers.ofByteArray());
         if(response.statusCode() == 200)
         {
-            if(response.body().length > maxSize)
-            {
-                throw new TransportException("The server sent a chunk larger than the file's shape allows");
-            }
-
             return response.body();
         }
 
@@ -114,17 +130,18 @@ public final class DataTransferClient implements AutoCloseable
     }
 
     /**
-     * Sends an HTTP request and returns the response body as a byte array.
+     * Sends an HTTP request.
      *
      * @param request The request to send.
-     * @return The HTTP response containing the response body bytes.
+     * @param handler How the response body is read.
+     * @return The HTTP response.
      * @throws TransportException If the request fails or the current thread is interrupted while waiting for the response.
      */
-    private HttpResponse<byte[]> send(HttpRequest request)
+    private HttpResponse<byte[]> send(HttpRequest request, HttpResponse.BodyHandler<byte[]> handler)
     {
         try
         {
-            return this.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            return this.client.send(request, handler);
         }
         catch(IOException e)
         {
@@ -138,8 +155,133 @@ public final class DataTransferClient implements AutoCloseable
     }
 
     /**
-     * {@inheritDoc}
+     * Returns a body publisher for a chunk that reports each piece as the HTTP client takes it to send, keeping the
+     * exact Content-Length the server requires.
+     *
+     * @param body The chunk.
+     * @param sent Told each piece's size.
+     * @return The publisher.
      */
+    private static HttpRequest.BodyPublisher counted(byte[] body, LongConsumer sent)
+    {
+        HttpRequest.BodyPublisher inner = HttpRequest.BodyPublishers.ofByteArray(body);
+        return new HttpRequest.BodyPublisher()
+        {
+            @Override
+            public long contentLength()
+            {
+                return body.length;
+            }
+
+            @Override
+            public void subscribe(Flow.Subscriber<? super ByteBuffer> subscriber)
+            {
+                inner.subscribe(new Flow.Subscriber<>()
+                {
+                    @Override
+                    public void onSubscribe(Flow.Subscription subscription)
+                    {
+                        subscriber.onSubscribe(subscription);
+                    }
+
+                    @Override
+                    public void onNext(ByteBuffer item)
+                    {
+                        int size = item.remaining();
+                        subscriber.onNext(item);
+                        sent.accept(size);
+                    }
+
+                    @Override
+                    public void onError(Throwable throwable)
+                    {
+                        subscriber.onError(throwable);
+                    }
+
+                    @Override
+                    public void onComplete()
+                    {
+                        subscriber.onComplete();
+                    }
+                });
+            }
+        };
+    }
+
+    /**
+     * Reads a chunk's body into a buffer of the largest size it may have, cancelling the response as soon as more
+     * arrives, so a server cannot make the client hold more than one chunk.
+     */
+    private static final class CappedBody implements HttpResponse.BodySubscriber<byte[]>
+    {
+        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
+        private final byte[] buffer;
+        private final LongConsumer received;
+        private Flow.Subscription subscription;
+        private int size;
+
+        /**
+         * Creates the reader.
+         *
+         * @param maxSize The largest size the body may have.
+         * @param received Told each piece's size.
+         */
+        private CappedBody(int maxSize, LongConsumer received)
+        {
+            this.buffer = new byte[maxSize];
+            this.received = received;
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody()
+        {
+            return this.body;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription)
+        {
+            this.subscription = subscription;
+            subscription.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items)
+        {
+            for(ByteBuffer item : items)
+            {
+                if(this.body.isDone())
+                {
+                    return;
+                }
+
+                int length = item.remaining();
+                if(length > this.buffer.length - this.size)
+                {
+                    this.subscription.cancel();
+                    this.body.completeExceptionally(new IOException("The server sent a chunk larger than the file's shape allows"));
+                    return;
+                }
+
+                item.get(this.buffer, this.size, length);
+                this.size += length;
+                this.received.accept(length);
+            }
+        }
+
+        @Override
+        public void onError(Throwable throwable)
+        {
+            this.body.completeExceptionally(throwable);
+        }
+
+        @Override
+        public void onComplete()
+        {
+            this.body.complete(this.size == this.buffer.length ? this.buffer : Arrays.copyOf(this.buffer, this.size));
+        }
+    }
+
     @Override
     public void close()
     {
