@@ -4,9 +4,6 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.StandardMethod;
 
-/**
- * The sign-in challenges, which are the password and one-time password second factors. A wrong answer returns false.
- */
 public final class VerificationMethods extends AbstractMethods
 {
     /**
