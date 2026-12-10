@@ -129,7 +129,7 @@ public final class SettingsMethods extends AbstractMethods
      */
     public boolean informationFieldExists(InformationFieldName field)
     {
-        return this.callBoolean(StandardMethod.SETTINGS_INFORMATION_FIELD_EXISTS, parameters("field", field));
+        return this.callBoolean(StandardMethod.SETTINGS_CHECK_INFORMATION_FIELD, parameters("field", field));
     }
 
     /**
@@ -224,7 +224,15 @@ public final class SettingsMethods extends AbstractMethods
      */
     public AccountLogHead appendAccountLog(List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link)
     {
-        return this.call(StandardMethod.APPEND_ACCOUNT_LOG, parameters("entries", entries, "boxes", boxes.isEmpty() ? null : boxes, "link", link), AccountLogHead.class);
+        try
+        {
+            return this.call(StandardMethod.ACCOUNTS_APPEND_LOG, parameters("entries", entries, "boxes", boxes.isEmpty() ? null : boxes, "link", link), AccountLogHead.class);
+        }
+        finally
+        {
+            // Appended or refused (the log moved), the cached own state is behind either way
+            this.client.invalidateOwnState();
+        }
     }
 
     /**
