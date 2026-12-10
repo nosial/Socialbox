@@ -41,13 +41,34 @@
     <build>
         <plugins>
             <plugin>
+                <!-- Compiles the hand-written Cap'n Proto schemas with the machine's capnp. The compiler's request, which
+                     holds every struct's layout, is packaged as a resource that CapnpSchema reads at runtime; no Java is
+                     generated. -->
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
+                <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
                     <execution>
+                        <id>compile-capnp-schemas</id>
+                        <phase>generate-resources</phase>
                         <goals>
-                            <goal>test-jar</goal>
+                            <goal>run</goal>
                         </goals>
+                        <configuration>
+                            <target>
+                                <property name="capnp.schemas" location="${project.basedir}/src/main/capnp"/>
+                                <property name="capnp.output" location="${project.build.outputDirectory}/net/nosial/socialbox/schemas.bin"/>
+                                <dirname property="capnp.output.dir" file="${capnp.output}"/>
+                                <mkdir dir="${capnp.output.dir}"/>
+                                <apply executable="${capnp.command}" dir="${capnp.schemas}" parallel="true" relative="true"
+                                       failonerror="true" output="${capnp.output}" logError="true" addsourcefile="true">
+                                    <arg value="compile"/>
+                                    <arg value="-o-"/>
+                                    <arg value="-I"/>
+                                    <arg value="."/>
+                                    <fileset dir="${capnp.schemas}" includes="**/*.capnp"/>
+                                </apply>
+                            </target>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
