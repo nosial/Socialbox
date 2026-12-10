@@ -1,11 +1,10 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.Uuids;
-import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.chats.ChatEnvelope;
 import net.nosial.socialbox.objects.chats.ChatTyping;
@@ -17,6 +16,8 @@ import java.util.UUID;
 
 public final class ChatCryptography
 {
+    private static final int MAX_PLAINTEXT = (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum();
+
     /**
      * Generates a direct chat key.
      *
@@ -39,7 +40,7 @@ public final class ChatCryptography
     public static ChatEnvelope seal(byte[] chatKey, UUID chatUuid, long epoch, DirectEvent event)
     {
         UUID eventUuid = Uuids.generate();
-        byte[] sealed = Cryptography.seal(chatKey, SyncCryptography.pad(Codec.encode(Encoding.MSGPACK, event)), aad(chatUuid, eventUuid, epoch));
+        byte[] sealed = Cryptography.seal(chatKey, SyncCryptography.pad(Capnp.encode(event)), aad(chatUuid, eventUuid, epoch));
         return new ChatEnvelope(chatUuid, eventUuid, epoch, sealed, 0);
     }
 
@@ -56,7 +57,7 @@ public final class ChatCryptography
         byte[] plaintext = SyncCryptography.unpad(Cryptography.unseal(chatKey, envelope.sealed(), aad(envelope.chatUuid(), envelope.eventUuid(), envelope.epoch())));
         try
         {
-            return Codec.decode(Encoding.MSGPACK, plaintext, DirectEvent.class);
+            return Capnp.decode(plaintext, DirectEvent.class, MAX_PLAINTEXT);
         }
         catch(IllegalArgumentException e)
         {
@@ -79,7 +80,7 @@ public final class ChatCryptography
      */
     public static byte[] sealSignal(byte[] key, String chat, long epoch, ChatTyping signal)
     {
-        byte[] sealed = Cryptography.seal(key, SyncCryptography.pad(Codec.encode(Encoding.MSGPACK, signal)), signalAad(chat, epoch));
+        byte[] sealed = Cryptography.seal(key, SyncCryptography.pad(Capnp.encode(signal)), signalAad(chat, epoch));
         return ByteBuffer.allocate(Long.BYTES + sealed.length).putLong(epoch).put(sealed).array();
     }
 
@@ -116,7 +117,7 @@ public final class ChatCryptography
         byte[] plaintext = SyncCryptography.unpad(Cryptography.unseal(key, body, signalAad(chat, epoch)));
         try
         {
-            ChatTyping signal = Codec.decode(Encoding.MSGPACK, plaintext, ChatTyping.class);
+            ChatTyping signal = Capnp.decode(plaintext, ChatTyping.class, MAX_PLAINTEXT);
             if(signal == null || signal.from() == null)
             {
                 throw new CryptographyException("Malformed chat signal");
