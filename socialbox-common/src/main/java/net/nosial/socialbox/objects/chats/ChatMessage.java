@@ -1,12 +1,11 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -109,14 +108,15 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
     }
 
     /**
-     * Encodes content exactly as the hash covers it.
+     * Encodes content exactly as the hash covers it, which is its canonical packed Cap'n Proto encoding. A receiver
+     * encodes the content it decoded again and compares, so content sent in any other encoding fails the check.
      *
      * @param content The content, may be null.
      * @return The bytes, empty for none.
      */
     public static byte[] encode(ChatContent content)
     {
-        return content == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, content);
+        return content == null ? new byte[0] : Capnp.encode(content);
     }
 
     @Override
