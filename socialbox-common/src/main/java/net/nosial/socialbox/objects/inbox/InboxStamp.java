@@ -6,6 +6,7 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
+import net.nosial.socialbox.objects.accounts.Witness;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -34,11 +35,12 @@ import java.util.UUID;
  * @param summarySha256 The hash of the encoded summary.
  * @param bodySha256 The hash of the encoded message.
  * @param time When it was sent (ms), chosen by the sender.
+ * @param witness What the sender saw when it signed (core section 5.8), null for a host's notification.
  * @param signer The sender session's signing key, or the sending host's key.
  * @param signature The signature.
  */
 public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliveryUuid, UUID messageUuid, InboxCategory category, byte[] summarySha256,
-                         byte[] bodySha256, long time, TypedKey signer, byte[] signature) implements SignedInterface
+                         byte[] bodySha256, long time, Witness witness, TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
      * Creates a signed stamp.
@@ -55,10 +57,11 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
      * @return The stamp.
      */
     public static InboxStamp create(PeerAddress sender, PeerAddress recipient, UUID deliveryUuid, UUID messageUuid, InboxCategory category, byte[] summarySha256,
-                                    byte[] bodySha256, long time, SigningKeyPair keyPair)
+                                    byte[] bodySha256, long time, Witness witness, SigningKeyPair keyPair)
     {
-        return new InboxStamp(sender, recipient, deliveryUuid, messageUuid, category, summarySha256, bodySha256, time, keyPair.publicKey(),
-                keyPair.sign(new InboxStamp(sender, recipient, deliveryUuid, messageUuid, category, summarySha256, bodySha256, time, keyPair.publicKey(), new byte[0]).tbs())
+        return new InboxStamp(sender, recipient, deliveryUuid, messageUuid, category, summarySha256, bodySha256, time, witness, keyPair.publicKey(),
+                keyPair.sign(new InboxStamp(sender, recipient, deliveryUuid, messageUuid, category, summarySha256, bodySha256, time, witness,
+                        keyPair.publicKey(), new byte[0]).tbs())
         );
     }
 
@@ -68,7 +71,7 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
     @Override
     public byte[] tbs()
     {
-        return LpWriter.label(DomainLabel.INBOX_STAMP)
+        LpWriter writer = LpWriter.label(DomainLabel.INBOX_STAMP)
                 .str(this.sender)
                 .str(this.recipient)
                 .uuid(this.deliveryUuid)
@@ -76,9 +79,8 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
                 .str(this.category)
                 .lp(this.summarySha256)
                 .lp(this.bodySha256)
-                .integer(this.time)
-                .key(this.signer)
-                .toByteArray();
+                .integer(this.time);
+        return Witness.writeTo(writer, this.witness).key(this.signer).toByteArray();
     }
 
     /**
@@ -99,6 +101,7 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
     {
         return this.sender != null && (!this.sender.isHost() || this.category == InboxCategory.NOTIFICATION) && this.recipient != null &&
                 !this.recipient.isHost() && Uuids.isValid(this.deliveryUuid) && Uuids.isValid(this.messageUuid) && this.category != null && this.category != InboxCategory.UNKNOWN && this.summarySha256 != null &&
-                this.summarySha256.length == Cryptography.HASH_LENGTH && this.bodySha256 != null && this.bodySha256.length == Cryptography.HASH_LENGTH;
+                this.summarySha256.length == Cryptography.HASH_LENGTH && this.bodySha256 != null && this.bodySha256.length == Cryptography.HASH_LENGTH && (this.witness == null || this.witness.isWellFormed()) &&
+                (this.witness != null || this.isFromHost());
     }
 }
