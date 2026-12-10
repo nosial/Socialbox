@@ -24,7 +24,7 @@
         <jackson.version>2.23.0</jackson.version>
         <msgpack.version>0.9.12</msgpack.version>
         <capnproto.version>0.1.16</capnproto.version>
-        <netty.version>4.2.20.Final</netty.version>
+        <netty.version>4.2.21.Final</netty.version>
         <mariadb.version>4.0.0</mariadb.version>
         <hikari.version>7.1.0</hikari.version>
         <caffeine.version>3.3.1</caffeine.version>
@@ -36,8 +36,10 @@
         <surefire.plugin.version>3.6.1</surefire.plugin.version>
         <shade.plugin.version>3.6.2</shade.plugin.version>
         <jar.plugin.version>3.5.1</jar.plugin.version>
+        <antrun.plugin.version>3.1.0</antrun.plugin.version>
+        <capnp.command>capnp</capnp.command>
         <socialbox.test.groups></socialbox.test.groups>
-        <socialbox.test.excluded>integration,scale</socialbox.test.excluded>
+        <socialbox.test.excluded>integration</socialbox.test.excluded>
     </properties>
 
     <dependencyManagement>
@@ -61,20 +63,6 @@
                 <groupId>net.nosial</groupId>
                 <artifactId>socialbox-client</artifactId>
                 <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>net.nosial</groupId>
-                <artifactId>socialbox-common</artifactId>
-                <version>${project.version}</version>
-                <type>test-jar</type>
-                <scope>test</scope>
-            </dependency>
-            <dependency>
-                <groupId>net.nosial</groupId>
-                <artifactId>socialbox-client</artifactId>
-                <version>${project.version}</version>
-                <type>test-jar</type>
-                <scope>test</scope>
             </dependency>
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
@@ -167,6 +155,11 @@
                     <artifactId>maven-jar-plugin</artifactId>
                     <version>${jar.plugin.version}</version>
                 </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-antrun-plugin</artifactId>
+                    <version>${antrun.plugin.version}</version>
+                </plugin>
             </plugins>
         </pluginManagement>
     </build>
@@ -176,7 +169,7 @@
             <id>integration</id>
             <properties>
                 <socialbox.test.groups>integration</socialbox.test.groups>
-                <socialbox.test.excluded>scale</socialbox.test.excluded>
+                <socialbox.test.excluded></socialbox.test.excluded>
             </properties>
         </profile>
     </profiles>
