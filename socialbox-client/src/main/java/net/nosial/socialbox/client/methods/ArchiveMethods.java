@@ -16,6 +16,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.boards.BoardItem;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
@@ -97,12 +98,11 @@ public final class ArchiveMethods extends AbstractMethods
         List<PostFileInterface.Signed> items = new ArrayList<>();
         Set<PeerAddress> authors = new LinkedHashSet<>();
         Map<UUID, FileReference> media = new LinkedHashMap<>();
-        // The post first
         List<BoardItemView> ordered = new ArrayList<>(chosen.stream().filter(view -> postUuid.equals(view.item().itemUuid())).toList());
         ordered.addAll(chosen.stream().filter(view -> !postUuid.equals(view.item().itemUuid())).toList());
         for(BoardItemView view : ordered)
         {
-            byte[] content = view.content() == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, view.content());
+            byte[] content = BoardItem.encode(view.content());
             items.add(view.edit() == null ? new PostFileInterface.Signed(encode(view.item()), content, null, null) :
                     new PostFileInterface.Signed(encode(view.item()), null, encode(view.edit()), content));
             authors.add(view.item().author());
