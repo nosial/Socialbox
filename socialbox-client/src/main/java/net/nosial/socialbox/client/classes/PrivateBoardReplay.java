@@ -1,11 +1,9 @@
 package net.nosial.socialbox.client.classes;
 
 import net.nosial.socialbox.classes.BoardRules;
-import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceReplay;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.boards.BoardType;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -225,7 +223,7 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
     {
         BoardItem item = record.item();
         BoardContent content = record.content();
-        if(item.type() != BoardItemType.DELETE && (content == null || !item.matches(Codec.encode(Encoding.MSGPACK, content))))
+        if(item.type() != BoardItemType.DELETE && (content == null || !item.matches(BoardItem.encode(content))))
         {
             return;
         }
