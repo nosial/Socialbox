@@ -71,7 +71,7 @@ public final class BotsMethods extends AbstractMethods
      * @param features The features.
      * @return The bot.
      */
-    public BotInfo setFeatures(PeerAddress bot, List<BotFeature> features)
+    public BotInfo update(PeerAddress bot, List<BotFeature> features)
     {
         return this.call(StandardMethod.BOTS_UPDATE, parameters("bot", bot, "features", features), BotInfo.class);
     }
