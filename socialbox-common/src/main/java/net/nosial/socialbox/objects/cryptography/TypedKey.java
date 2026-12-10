@@ -1,7 +1,6 @@
 package net.nosial.socialbox.objects.cryptography;
 
 import net.nosial.socialbox.exceptions.CryptographyException;
-
 import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
