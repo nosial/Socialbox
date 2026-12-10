@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.portable;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.chats.ChatType;
@@ -69,7 +70,7 @@ public record ChatFileInterface(String chat, ChatType type, List<Signed> message
     public static ChatContent contentOf(Signed signed)
     {
         byte[] bytes = signed.editContent() != null ? signed.editContent() : signed.content();
-        return bytes == null || bytes.length == 0 ? null : Codec.decode(Encoding.MSGPACK, bytes, ChatContent.class);
+        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, ChatContent.class, (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum());
     }
 
     /**
