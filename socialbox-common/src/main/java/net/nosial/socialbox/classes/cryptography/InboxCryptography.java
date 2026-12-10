@@ -1,12 +1,11 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.Uuids;
-import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.LpReader;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.accounts.Witness;
@@ -24,6 +23,8 @@ import java.util.UUID;
 
 public final class InboxCryptography
 {
+    private static final int MAX_PLAINTEXT = (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum();
+
     /**
      * Seals a message for one recipient. The delivery's category is the category of the summary's type, signed in the stamp.
      *
@@ -41,12 +42,12 @@ public final class InboxCryptography
     {
         UUID deliveryUuid = Uuids.generate();
         byte[] messageKey = Cryptography.randomBytes(Cryptography.KEY_LENGTH);
-        byte[] summaryBytes = Codec.encode(Encoding.MSGPACK, summary);
-        byte[] bodyBytes = Codec.encode(Encoding.MSGPACK, message);
+        byte[] summaryBytes = Capnp.encode(summary);
+        byte[] bodyBytes = Capnp.encode(message);
         InboxCategory category = summary.type() == null ? InboxCategory.UNKNOWN : summary.type().getCategory();
         InboxStamp stamp = InboxStamp.create(sender, recipient, deliveryUuid, message.messageUuid(), category, Cryptography.hash(summaryBytes), Cryptography.hash(bodyBytes), message.time(), witness, senderSession);
         SealedKey key = SealCryptography.seal(DomainLabel.INBOX_KEY, keyContext(recipient, deliveryUuid, generation), recipient, encryptionKey, messageKey);
-        byte[] sealedSummary = Cryptography.seal(messageKey, SyncCryptography.pad(new LpWriter().lp(summaryBytes).lp(Codec.encode(Encoding.MSGPACK, stamp))
+        byte[] sealedSummary = Cryptography.seal(messageKey, SyncCryptography.pad(new LpWriter().lp(summaryBytes).lp(Capnp.encode(stamp))
                 .toByteArray()), LpWriter.label(DomainLabel.INBOX_SUMMARY).uuid(deliveryUuid).toByteArray());
         byte[] sealedBody = Cryptography.seal(messageKey, SyncCryptography.pad(bodyBytes), LpWriter.label(DomainLabel.INBOX_BODY).uuid(deliveryUuid).toByteArray());
         return new Delivery(deliveryUuid, recipient, generation, key, sealedSummary, sealedBody, category, sender.isBot());
@@ -103,8 +104,8 @@ public final class InboxCryptography
             }
 
             return new OpenedSummary(summaryBytes,
-                    Codec.decode(Encoding.MSGPACK, summaryBytes, MessageSummary.class),
-                    Codec.decode(Encoding.MSGPACK, stampBytes, InboxStamp.class)
+                    Capnp.decode(summaryBytes, MessageSummary.class, MAX_PLAINTEXT),
+                    Capnp.decode(stampBytes, InboxStamp.class, MAX_PLAINTEXT)
             );
         }
         catch(IllegalArgumentException | SocialboxException e)
@@ -128,7 +129,7 @@ public final class InboxCryptography
 
         try
         {
-            return new OpenedBody(bodyBytes, Codec.decode(Encoding.MSGPACK, bodyBytes, Message.class));
+            return new OpenedBody(bodyBytes, Capnp.decode(bodyBytes, Message.class, MAX_PLAINTEXT));
         }
         catch(IllegalArgumentException e)
         {
