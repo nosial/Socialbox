@@ -107,7 +107,7 @@ public final class InboxMethods extends AbstractMethods
      * @param deliveries The deliveries.
      * @return Their outcomes.
      */
-    public List<DeliveryResult> sendDeliveries(List<Delivery> deliveries)
+    public List<DeliveryResult> send(List<Delivery> deliveries)
     {
         return List.of(this.call(StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class));
     }
@@ -253,7 +253,7 @@ public final class InboxMethods extends AbstractMethods
         }
 
         List<Delivery> sealed = List.copyOf(deliveries);
-        List<DeliveryResult> results = Retries.idempotent(() -> this.sendDeliveries(sealed));
+        List<DeliveryResult> results = Retries.idempotent(() -> this.send(sealed));
         UUID ownUuid = own.deliveryUuid();
         List<DeliveryResult> toOthers = results.stream().filter(result -> result.deliveryUuid() == null || !result.deliveryUuid().equals(ownUuid)).toList();
         try
@@ -376,7 +376,8 @@ public final class InboxMethods extends AbstractMethods
             throw new SocialboxException(StandardError.RECIPIENT_NOT_FOUND, recipient + " cannot receive mail yet");
         }
 
-        return InboxCryptography.seal(self, this.client.getIdentityKeyPair(), recipient, generation.encryptionKey(), generation.number(), summary, message);
+        return InboxCryptography.seal(self, this.client.getIdentityKeyPair(), recipient, generation.encryptionKey(), generation.number(), summary, message,
+                this.client.transparency().witness(recipient, state));
     }
 
     /**
@@ -1107,6 +1108,21 @@ public final class InboxMethods extends AbstractMethods
         if(session.revoked() > 0 && session.revoked() <= item.received())
         {
             return invalid("Signed by a session revoked before the message arrived", stamp.signer());
+        }
+
+        String disagreement;
+        try
+        {
+            disagreement = this.client.transparency().disagreement(stamp.sender(), stamp.witness(), state);
+        }
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            return new MessageVerification(MessageVerification.Status.UNAVAILABLE, e.getMessage(), stamp.signer(), state.getSeq());
+        }
+
+        if(disagreement != null)
+        {
+            return new MessageVerification(MessageVerification.Status.FORKED, disagreement, stamp.signer(), state.getSeq());
         }
 
         if(!stamp.sender().equals(self) && this.client.contacts().isKeyChanged(stamp.sender()))
