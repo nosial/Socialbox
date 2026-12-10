@@ -25,9 +25,19 @@ public enum HttpHeader implements NamedEnumInterface
     SEQUENCE("Socialbox-Sequence"),
 
     /**
-     * The sequence number the envelope answers, 0 if none.
+     * The mode of a request to {@code /}: {@code rpc}, {@code data} or {@code proxy}.
      */
-    REFERENCE("Socialbox-Reference"),
+    MODE("Socialbox-Mode"),
+
+    /**
+     * How long, in milliseconds, an RPC request may wait for the session's pushes when nothing waits yet.
+     */
+    WAIT("Socialbox-Wait"),
+
+    /**
+     * The mode a proxied request to {@code /} has at the target, as {@code Socialbox-Mode} names the proxy itself.
+     */
+    PROXY_MODE("Socialbox-Proxy-Mode"),
 
     /**
      * When the envelope was sealed, in milliseconds.
