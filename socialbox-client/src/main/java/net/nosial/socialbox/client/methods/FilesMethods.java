@@ -10,9 +10,11 @@ import net.nosial.socialbox.classes.cryptography.FileCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.client.interfaces.TransferListenerInterface;
 import net.nosial.socialbox.client.transports.DataTransferClient;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -50,9 +52,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
 public final class FilesMethods extends AbstractMethods
@@ -73,8 +77,6 @@ public final class FilesMethods extends AbstractMethods
     {
         super(client);
     }
-
-    // Raw methods
 
     /**
      * Starts an upload.
@@ -236,8 +238,6 @@ public final class FilesMethods extends AbstractMethods
         return List.of(this.call(StandardMethod.FILES_LIST_GRANTS, parameters("file_uuid", fileUuid), FileGrant[].class));
     }
 
-    // Uploading
-
     /**
      * Encrypts and uploads a file into the account's own files, then files it under a folder. The entry (with the key)
      * is written before the first chunk, so an interrupted upload can be finished later from any session with
@@ -250,6 +250,22 @@ public final class FilesMethods extends AbstractMethods
      * @return The entry of the uploaded file.
      */
     public FileEntry upload(Path source, String name, String contentType, UUID folderUuid)
+    {
+        return this.upload(source, name, contentType, folderUuid, null);
+    }
+
+    /**
+     * Encrypts and uploads a file into the account's own files like {@link #upload(Path, String, String, UUID)},
+     * reporting its progress.
+     *
+     * @param source The file to upload.
+     * @param name The name to file it under.
+     * @param contentType The media type.
+     * @param folderUuid The folder, null for the root.
+     * @param listener Told the progress, null for none.
+     * @return The entry of the uploaded file.
+     */
+    public FileEntry upload(Path source, String name, String contentType, UUID folderUuid, TransferListenerInterface listener)
     {
         long size;
         try
@@ -267,7 +283,7 @@ public final class FilesMethods extends AbstractMethods
         long now = System.currentTimeMillis();
         FileEntry entry = FileEntry.of(reference, folderUuid, now);
         this.putEntry(entry);
-        this.transferChunks(reference, source, upload);
+        this.transferChunks(reference, source, upload, listener);
         this.complete(reference.fileUuid());
         return entry;
     }
@@ -287,6 +303,24 @@ public final class FilesMethods extends AbstractMethods
      */
     public FileReference uploadToContainer(Path source, String name, String contentType, String container, Supplier<byte[]> proof)
     {
+        return this.uploadToContainer(source, name, contentType, container, proof, null);
+    }
+
+    /**
+     * Encrypts and uploads a file into a function set's container like
+     * {@link #uploadToContainer(Path, String, String, String, Supplier)}, reporting its progress.
+     *
+     * @param source The file to upload.
+     * @param name The file name.
+     * @param contentType The media type.
+     * @param container The container.
+     * @param proof Makes the container's proof for filesCreate, null for containers that need none.
+     * @param listener Told the progress, null for none.
+     * @return The uploaded file.
+     */
+    public FileReference uploadToContainer(Path source, String name, String contentType, String container, Supplier<byte[]> proof,
+                                           TransferListenerInterface listener)
+    {
         long size;
         try
         {
@@ -301,7 +335,7 @@ public final class FilesMethods extends AbstractMethods
         FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), container, proof == null ? null : proof.get());
         String location = container != null && container.indexOf('@') > 0 ? container : this.client.requireAddress().toString();
         FileReference reference = new FileReference(location, upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
-        this.transferChunks(reference, source, upload);
+        this.transferChunks(reference, source, upload, listener);
         this.complete(reference.fileUuid());
         return reference;
     }
@@ -314,8 +348,21 @@ public final class FilesMethods extends AbstractMethods
      */
     public void resume(FileEntry entry, Path source)
     {
+        this.resume(entry, source, null);
+    }
+
+    /**
+     * Finishes an interrupted upload like {@link #resume(FileEntry, Path)}, reporting its progress from what the
+     * server already stored.
+     *
+     * @param entry The file's entry, written when the upload started.
+     * @param source The same file the upload started with.
+     * @param listener Told the progress, null for none.
+     */
+    public void resume(FileEntry entry, Path source, TransferListenerInterface listener)
+    {
         FileUpload upload = this.getUpload(entry.reference().fileUuid());
-        this.transferChunks(entry.reference(), source, upload);
+        this.transferChunks(entry.reference(), source, upload, listener);
         this.complete(entry.reference().fileUuid());
     }
 
@@ -329,13 +376,22 @@ public final class FilesMethods extends AbstractMethods
      * @param reference the file metadata used to determine chunk size, file size, encryption key, and file identifier
      * @param source the path to the local file whose contents are transferred
      * @param upload the current upload state containing the active transfer and missing chunk list
+     * @param listener told the progress, null for none
      * @throws UncheckedIOException if the source file cannot be opened or read
      */
-    private void transferChunks(FileReference reference, Path source, FileUpload upload)
+    private void transferChunks(FileReference reference, Path source, FileUpload upload, TransferListenerInterface listener)
     {
         DataTransferClient data = this.data();
         AtomicReference<Transfer> transfer = new AtomicReference<>(upload.transfer());
         long chunkCount = FileCryptography.chunkCount(reference.size(), reference.chunkSize());
+        // Chunks past the listed missing ones count as whole chunks, so a huge resumed upload starts near its truth
+        long missingBytes = (upload.missingCount() - upload.missing().size()) * reference.chunkSize();
+        for(long index : upload.missing())
+        {
+            missingBytes += plaintextSize(reference, index, chunkCount);
+        }
+
+        Progress progress = new Progress(listener, reference.size(), reference.size() - missingBytes);
         try(FileChannel channel = FileChannel.open(source, StandardOpenOption.READ);
             ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
         {
@@ -349,16 +405,19 @@ public final class FilesMethods extends AbstractMethods
                     slots.acquireUninterruptibly();
                     futures.add(executor.submit(() ->
                     {
+                        data.acquire();
                         try
                         {
                             boolean last = index == chunkCount - 1;
-                            byte[] plaintext = FileFormat.readFully(channel, index * reference.chunkSize(),
-                                    last ? (int) (reference.size() % reference.chunkSize()) : reference.chunkSize()).array();
+                            int plaintextSize = plaintextSize(reference, index, chunkCount);
+                            byte[] plaintext = FileFormat.readFully(channel, index * reference.chunkSize(), plaintextSize).array();
                             byte[] sealed = FileCryptography.sealChunk(reference.key(), reference.fileUuid(), index, last, reference.chunkSize(), plaintext);
-                            this.withRetries(transfer, () -> this.getUpload(reference.fileUuid()).transfer(), current -> data.put(current, index, sealed));
+                            this.withRetries(transfer, () -> this.getUpload(reference.fileUuid()).transfer(),
+                                    current -> progress.attempt(plaintextSize, sealed.length, sent -> data.put(current, index, sealed, sent)));
                         }
                         finally
                         {
+                            data.release();
                             slots.release();
                         }
 
@@ -371,6 +430,8 @@ public final class FilesMethods extends AbstractMethods
                 transfer.set(refreshed.transfer());
                 missing = refreshed.missing();
             }
+
+            progress.finish();
         }
         catch(IOException e)
         {
@@ -390,7 +451,20 @@ public final class FilesMethods extends AbstractMethods
      */
     public void download(FileReference reference, Path target)
     {
-        this.download(this.client.forDomain(reference.host()).files(), reference, target, () -> null);
+        this.download(reference, target, null);
+    }
+
+    /**
+     * Downloads and decrypts a file wherever it is hosted like {@link #download(FileReference, Path)}, reporting its
+     * progress.
+     *
+     * @param reference The file.
+     * @param target Where to write it.
+     * @param listener Told the progress, null for none.
+     */
+    public void download(FileReference reference, Path target, TransferListenerInterface listener)
+    {
+        this.download(this.client.forDomain(reference.host()).files(), reference, target, () -> null, listener);
     }
 
     /**
@@ -474,7 +548,21 @@ public final class FilesMethods extends AbstractMethods
      */
     public void downloadHere(FileReference reference, Path target, Supplier<byte[]> proof)
     {
-        this.download(this, reference, target, proof);
+        this.downloadHere(reference, target, proof, null);
+    }
+
+    /**
+     * Downloads a file of a container that admits callers by proof like
+     * {@link #downloadHere(FileReference, Path, Supplier)}, reporting its progress.
+     *
+     * @param reference The file.
+     * @param target Where to write it.
+     * @param proof Makes the container's proof for filesOpen.
+     * @param listener Told the progress, null for none.
+     */
+    public void downloadHere(FileReference reference, Path target, Supplier<byte[]> proof, TransferListenerInterface listener)
+    {
+        this.download(this, reference, target, proof, listener);
     }
 
     /**
@@ -489,15 +577,17 @@ public final class FilesMethods extends AbstractMethods
      * @param reference the file reference containing the file identifier, chunk size, and expected metadata
      * @param target the destination path to replace with the completed downloaded file
      * @param proof a supplier that provides proof bytes required to authorize download operations
+     * @param listener told the progress, null for none
      * @throws UncheckedIOException if an I/O error occurs while creating, writing, deleting, or moving files
      * @throws RuntimeException if opening the download, validating the file shape, fetching chunks, or awaiting transfers fails
      */
-    private void download(FilesMethods host, FileReference reference, Path target, Supplier<byte[]> proof)
+    private void download(FilesMethods host, FileReference reference, Path target, Supplier<byte[]> proof, TransferListenerInterface listener)
     {
         FileDownload download = host.open(reference.fileUuid(), proof.get());
         long chunkCount = requireShape(reference, download.file());
         DataTransferClient data = host.data();
         AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
+        Progress progress = new Progress(listener, reference.size(), 0);
         Path temporary = target.resolveSibling(target.getFileName() + ".part-" + Uuids.generate());
         try(FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
@@ -510,13 +600,15 @@ public final class FilesMethods extends AbstractMethods
                 slots.acquireUninterruptibly();
                 futures.add(executor.submit(() ->
                 {
+                    data.acquire();
                     try
                     {
-                        byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof);
+                        byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress);
                         FileFormat.writeFully(channel, index * reference.chunkSize(), plaintext);
                     }
                     finally
                     {
+                        data.release();
                         slots.release();
                     }
 
@@ -526,6 +618,7 @@ public final class FilesMethods extends AbstractMethods
 
             await(futures);
             channel.force(true);
+            progress.finish();
         }
         catch(IOException | RuntimeException e)
         {
@@ -593,10 +686,20 @@ public final class FilesMethods extends AbstractMethods
         FileDownload download = host.open(reference.fileUuid(), proof.get());
         long chunkCount = requireShape(reference, download.file());
         AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
+        DataTransferClient data = host.data();
+        Progress progress = new Progress(null, reference.size(), 0);
         ByteBuffer buffer = ByteBuffer.allocate((int) reference.size());
         for(long index = 0; index < chunkCount; index++)
         {
-            buffer.put(this.fetchChunk(host, reference, download.file(), transfer, host.data(), index, chunkCount, proof));
+            data.acquire();
+            try
+            {
+                buffer.put(this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress));
+            }
+            finally
+            {
+                data.release();
+            }
         }
 
         return buffer.array();
@@ -613,16 +716,17 @@ public final class FilesMethods extends AbstractMethods
      * @param index the zero-based index of the chunk to fetch
      * @param chunkCount the total number of chunks in the file
      * @param proof a supplier that provides the proof required to open the transfer
+     * @param progress counts the chunk's bytes as they arrive
      * @return the decrypted bytes of the requested chunk
      * @throws CryptographyException if the fetched sealed chunk size does not match the expected size
      */
     private byte[] fetchChunk(FilesMethods host, FileReference reference, FileInfo file, AtomicReference<Transfer> transfer,
-                              DataTransferClient data, long index, long chunkCount, Supplier<byte[]> proof)
+                              DataTransferClient data, long index, long chunkCount, Supplier<byte[]> proof, Progress progress)
     {
         boolean last = index == chunkCount - 1;
         long expected = FileCryptography.sealedChunkSize(index, chunkCount, reference.chunkSize(), file.finalSize());
         byte[] sealed = this.withRetries(transfer, () -> host.open(reference.fileUuid(), proof.get()).transfer(),
-                current -> data.get(current, index, expected));
+                current -> progress.attempt(plaintextSize(reference, index, chunkCount), expected, received -> data.get(current, index, (int) expected, received)));
         if(sealed.length != expected)
         {
             throw new CryptographyException("A chunk does not have the size its position requires");
@@ -886,7 +990,8 @@ public final class FilesMethods extends AbstractMethods
                 current = this.data;
                 if(current == null)
                 {
-                    current = new DataTransferClient(this.client.getServer().record().getEndpoint(TransportType.HTTP), this.client.getTunnel());
+                    current = new DataTransferClient(this.client.getServer().record().getEndpoint(TransportType.HTTP), this.client.getTunnel(),
+                            (int) this.client.getServer().information().getProperty(ServerProperty.MAX_TRANSFERS));
                     this.data = current;
                 }
             }
@@ -905,6 +1010,121 @@ public final class FilesMethods extends AbstractMethods
         if(current != null)
         {
             current.close();
+        }
+    }
+
+    /**
+     * Returns the plaintext size of one chunk; the last is the remainder, possibly empty.
+     *
+     * @param reference The file.
+     * @param index The chunk index.
+     * @param chunkCount The file's chunk count.
+     * @return The size.
+     */
+    private static int plaintextSize(FileReference reference, long index, long chunkCount)
+    {
+        return index == chunkCount - 1 ? (int) (reference.size() % reference.chunkSize()) : reference.chunkSize();
+    }
+
+    /**
+     * Counts a transfer's plaintext bytes for its listener. Each chunk attempt scales its wire bytes to the chunk's
+     * plaintext, so seal overhead and the last chunk's padding never show, and takes back what it counted if it fails.
+     */
+    private static final class Progress
+    {
+        private final TransferListenerInterface listener;
+        private final long total;
+        private final AtomicLong done;
+
+        /**
+         * Creates the counter.
+         *
+         * @param listener The listener, null to count nothing.
+         * @param total The file's plaintext size.
+         * @param done What is already transferred.
+         */
+        private Progress(TransferListenerInterface listener, long total, long done)
+        {
+            this.listener = listener;
+            this.total = total;
+            this.done = new AtomicLong(Math.clamp(done, 0, total));
+        }
+
+        /**
+         * Runs one attempt at a chunk, counting what it moves.
+         *
+         * @param plaintext The chunk's plaintext size.
+         * @param sealed The chunk's size on the wire.
+         * @param action The attempt, given where to report the wire bytes it moved.
+         * @return The attempt's result.
+         */
+        private <T> T attempt(long plaintext, long sealed, Function<LongConsumer, T> action)
+        {
+            if(this.listener == null)
+            {
+                return action.apply(bytes -> {});
+            }
+
+            long[] counted = new long[2]; // Wire bytes, and the plaintext bytes reported for them
+            try
+            {
+                return action.apply(bytes ->
+                {
+                    counted[0] += bytes;
+                    long reported = plaintext * Math.min(counted[0], sealed) / sealed;
+                    this.add(reported - counted[1]);
+                    counted[1] = reported;
+                });
+            }
+            catch(RuntimeException e)
+            {
+                this.add(-counted[1]);
+                throw e;
+            }
+        }
+
+        /**
+         * Reports the transfer finished.
+         */
+        private void finish()
+        {
+            this.done.set(this.total);
+            this.report(this.total);
+        }
+
+        /**
+         * Counts bytes and reports the new total.
+         *
+         * @param delta The bytes, negative to take some back.
+         */
+        private void add(long delta)
+        {
+            if(delta != 0)
+            {
+                this.report(Math.clamp(this.done.addAndGet(delta), 0, this.total));
+            }
+        }
+
+        /**
+         * Tells the listener.
+         *
+         * @param value The bytes transferred.
+         */
+        private void report(long value)
+        {
+            if(this.listener == null)
+            {
+                return;
+            }
+
+            try
+            {
+                this.listener.onProgress(value, this.total);
+            }
+            catch(RuntimeException ignored)
+            {
+                // A failing listener must not fail the transfer
+            }
         }
     }
 
