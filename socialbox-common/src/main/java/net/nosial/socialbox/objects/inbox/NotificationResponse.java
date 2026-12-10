@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.Uuids;
 
 import java.util.UUID;
@@ -24,6 +25,6 @@ public record NotificationResponse(UUID messageUuid, UUID threadUuid, String act
      */
     public boolean isWellFormed()
     {
-        return Uuids.isValid(this.messageUuid) && Uuids.isValid(this.threadUuid) && this.action != null && !this.action.isBlank() && this.action.length() <= NotificationAction.MAX_ID;
+        return Uuids.isValid(this.messageUuid) && Uuids.isValid(this.threadUuid) && Validate.text(this.action, NotificationAction.MAX_ID);
     }
 }
