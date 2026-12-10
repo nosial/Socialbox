@@ -8,9 +8,9 @@ import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
-public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid, long seq, long ref, long time)
+public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid, long seq, long time)
 {
-    public static final int SIZE = 43;
+    public static final int SIZE = 35;
     public static final long MAX_SEQ = Long.MAX_VALUE;
 
     /**
@@ -19,12 +19,11 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
      * @param type The envelope type.
      * @param sessionUuid The session identifier.
      * @param seq The sequence number.
-     * @param ref The referenced sequence number.
      * @return The header.
      */
-    public static EnvelopeHeader now(EnvelopeType type, UUID sessionUuid, long seq, long ref)
+    public static EnvelopeHeader now(EnvelopeType type, UUID sessionUuid, long seq)
     {
-        return new EnvelopeHeader(Protocol.VERSION, type, sessionUuid, seq, ref, System.currentTimeMillis());
+        return new EnvelopeHeader(Protocol.VERSION, type, sessionUuid, seq, System.currentTimeMillis());
     }
 
     /**
@@ -43,7 +42,6 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
         buffer.putLong(this.sessionUuid.getMostSignificantBits());
         buffer.putLong(this.sessionUuid.getLeastSignificantBits());
         buffer.putLong(this.seq);
-        buffer.putLong(this.ref);
         buffer.putLong(this.time);
         return buffer.array();
     }
@@ -71,7 +69,7 @@ public record EnvelopeHeader(String version, EnvelopeType type, UUID sessionUuid
         }
 
         UUID sessionUuid = new UUID(buffer.getLong(), buffer.getLong());
-        return new EnvelopeHeader(version, type, sessionUuid, buffer.getLong(), buffer.getLong(), buffer.getLong());
+        return new EnvelopeHeader(version, type, sessionUuid, buffer.getLong(), buffer.getLong());
     }
 
     /**
