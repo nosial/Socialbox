@@ -69,7 +69,7 @@ public final class Retries
 
     /**
      * Returns how long to wait before resending after a failure, or -1 if it is final. The wait is the server's
-     * {@code retry_after}, otherwise 250 ms doubling up to 15 s, with jitter.
+     * {@code retry_after}, otherwise 250 ms doubling up to {@link #MAX_WAIT}, with jitter.
      *
      * @param e The failure.
      * @param attempt The attempts made.
