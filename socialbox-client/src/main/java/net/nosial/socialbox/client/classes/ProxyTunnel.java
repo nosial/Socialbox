@@ -19,17 +19,20 @@ public final class ProxyTunnel
     private final SocialboxClient home;
     private final String domain;
     private volatile ProxyTicket ticket;
+    private final boolean anonymous;
 
     /**
      * Creates a tunnel.
      *
      * @param home The account's connected client of its home server.
      * @param domain The target domain.
+     * @param anonymous Whether the tunneled session is anonymous, so its forwards carry no attestation.
      */
-    public ProxyTunnel(SocialboxClient home, String domain)
+    public ProxyTunnel(SocialboxClient home, String domain, boolean anonymous)
     {
         this.home = home;
         this.domain = domain;
+        this.anonymous = anonymous;
     }
 
     /**
@@ -43,19 +46,26 @@ public final class ProxyTunnel
     }
 
     /**
-     * Starts a request for a target path through the tunnel: to the home server's {@code /proxy}, with the ticket
-     * (renewed when it is about to expire) and the path.
+     * Starts a request for a target route through the tunnel. It goes to the home server's {@code /} in mode
+     * {@code proxy}, with the ticket (renewed when it is about to expire), the target's path and the target's mode.
      *
-     * @param path The target's path, e.g. {@code /rpc}.
+     * @param route The target's route.
      * @return The request builder; the caller sets the method and body.
      */
-    public HttpRequest.Builder request(String path)
+    public HttpRequest.Builder request(HttpRoute route)
     {
         String base = this.home.getServer().record().getEndpoint(TransportType.HTTP);
         base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
-        return HttpRequest.newBuilder(URI.create(base + HttpRoute.PROXY_POST.getPath()))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + HttpRoute.PROXY_POST.getPath()))
+                .header(HttpHeader.MODE.getName(), HttpRoute.PROXY_POST.getMode())
                 .header(HttpHeader.PROXY_TICKET.getName(), Base64Url.encode(this.ticket().ticket()))
-                .header(HttpHeader.PROXY_PATH.getName(), path);
+                .header(HttpHeader.PROXY_PATH.getName(), route.getPath());
+        if(route.getMode() != null)
+        {
+            builder.header(HttpHeader.PROXY_MODE.getName(), route.getMode());
+        }
+
+        return builder;
     }
 
     /**
@@ -74,7 +84,7 @@ public final class ProxyTunnel
                 current = this.ticket;
                 if(current == null || current.expires() - System.currentTimeMillis() < RENEW_BEFORE)
                 {
-                    current = this.home.call(StandardMethod.PROXY_OPEN, Map.of("domain", this.domain), ProxyTicket.class);
+                    current = this.home.call(StandardMethod.PROXY_OPEN, Map.of("domain", this.domain, "anonymous", this.anonymous), ProxyTicket.class);
                     this.ticket = current;
                 }
             }
