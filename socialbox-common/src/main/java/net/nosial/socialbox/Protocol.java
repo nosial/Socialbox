@@ -95,19 +95,47 @@ public final class Protocol
      */
     public static int[] parseVersion(String version)
     {
-        if(version == null || !version.matches("\\d{1,3}\\.\\d{1,3}"))
-        {
-            throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
-        }
-
-        int separator = version.indexOf('.');
-        int major = Integer.parseInt(version.substring(0, separator));
-        int minor = Integer.parseInt(version.substring(separator + 1));
-        if(major > 255 || minor > 255)
+        // Parsed by hand, since it runs on every request: one to three ASCII digits, a dot, one to three ASCII digits
+        int separator = version == null ? -1 : version.indexOf('.');
+        int major = separator < 0 ? -1 : versionPart(version, 0, separator);
+        int minor = separator < 0 ? -1 : versionPart(version, separator + 1, version.length());
+        if(major < 0 || minor < 0)
         {
             throw new IllegalArgumentException(String.format("Invalid protocol version '%s'", version));
         }
 
         return new int[]{major, minor};
+    }
+
+    /**
+     * Extracts and parses a numeric part of a version string between the specified indices.
+     * The method validates that the substring contains only numeric characters, has a length
+     * of 1 to 3 characters, and converts it to an integer, ensuring it fits within the range of 0 to 255.
+     *
+     * @param version The full version string to extract the part from.
+     * @param from The starting index (inclusive) of the substring to parse.
+     * @param to The ending index (exclusive) of the substring to parse.
+     * @return The integer value of the parsed numeric part, or -1 if the substring is invalid or out of range.
+     */
+    private static int versionPart(String version, int from, int to)
+    {
+        if(to - from < 1 || to - from > 3)
+        {
+            return -1;
+        }
+
+        int value = 0;
+        for(int i = from; i < to; i++)
+        {
+            char c = version.charAt(i);
+            if(c < '0' || c > '9')
+            {
+                return -1;
+            }
+
+            value = value * 10 + (c - '0');
+        }
+
+        return value > 255 ? -1 : value;
     }
 }
