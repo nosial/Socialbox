@@ -6,9 +6,9 @@ import net.nosial.socialbox.interfaces.LimitInterface;
 public enum ProtocolConstant implements LimitInterface
 {
     /**
-     * Requests a batch may hold.
+     * RPC messages one envelope may carry.
      */
-    MAX_BATCH_SIZE(64),
+    MAX_MESSAGES(128),
 
     /**
      * Clock skew tolerated between parties.
