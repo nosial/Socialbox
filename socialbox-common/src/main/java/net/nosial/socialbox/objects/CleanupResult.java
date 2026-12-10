@@ -3,10 +3,10 @@ package net.nosial.socialbox.objects;
 import java.util.List;
 
 /**
- * What a {@code requestCleanup} freed, and the account's usage afterwards.
+ * What a {@code accountsRequestCleanup} freed, and the account's usage afterwards.
  *
  * @param freed What each scope cleaned up freed, one entry per scope asked for.
- * @param usage The account's usage after the cleanup, as {@code getUsage} reports it.
+ * @param usage The account's usage after the cleanup, as {@code accountsGetUsage} reports it.
  */
 public record CleanupResult(List<Freed> freed, List<UsageEntry> usage)
 {
@@ -20,5 +20,4 @@ public record CleanupResult(List<Freed> freed, List<UsageEntry> usage)
     public record Freed(String scope, long bytes, long items)
     {
     }
-
 }
