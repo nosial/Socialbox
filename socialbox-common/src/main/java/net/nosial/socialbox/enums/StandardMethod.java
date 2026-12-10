@@ -12,42 +12,42 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Returns the signed server information.
      */
-    GET_SERVER_INFO("getServerInfo"),
+    SERVER_GET_INFO("serverGetInfo"),
 
     /**
      * Lists the methods the session may call on the current transport.
      */
-    GET_ALLOWED_METHODS("getAllowedMethods"),
+    SESSIONS_LIST_METHODS("sessionsListMethods"),
 
     /**
      * Returns the session's own peer with every information field.
      */
-    GET_SELF("getSelf"),
+    ACCOUNTS_GET_SELF("accountsGetSelf"),
 
     /**
      * Returns the session state, flags and pending challenges.
      */
-    GET_SESSION_STATE("getSessionState"),
+    SESSIONS_GET_STATE("sessionsGetState"),
 
     /**
      * Closes the session.
      */
-    CLOSE_SESSION("closeSession"),
+    SESSIONS_CLOSE("sessionsClose"),
 
     /**
      * Resolves a local or remote peer and the information fields visible to the caller.
      */
-    RESOLVE_PEER("resolvePeer"),
+    PEERS_RESOLVE("peersResolve"),
 
     /**
      * Resolves many peers in one call.
      */
-    RESOLVE_PEERS("resolvePeers"),
+    PEERS_RESOLVE_MANY("peersResolveMany"),
 
     /**
      * Returns a peer's account log, asking the peer's home server when remote.
      */
-    GET_ACCOUNT_LOG("getAccountLog"),
+    ACCOUNTS_GET_LOG("accountsGetLog"),
 
     /**
      * Returns where a local account stands in this domain's transparency log, with its proofs.
@@ -62,12 +62,12 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Verifies a content signature made by one of a peer's sessions.
      */
-    VERIFY_SIGNATURE("verifySignature"),
+    SIGNATURES_VERIFY("signaturesVerify"),
 
     /**
      * Returns a standing statement for a local account, signed by the host key.
      */
-    GET_STANDING("getStanding"),
+    ACCOUNTS_GET_STANDING("accountsGetStanding"),
 
     /**
      * Appends a signed entry to the account's blinded block list.
@@ -97,32 +97,32 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Returns the terms of service.
      */
-    GET_TERMS_OF_SERVICE("getTermsOfService"),
+    DOCUMENTS_GET_TERMS_OF_SERVICE("documentsGetTermsOfService"),
 
     /**
      * Returns the privacy policy.
      */
-    GET_PRIVACY_POLICY("getPrivacyPolicy"),
+    DOCUMENTS_GET_PRIVACY_POLICY("documentsGetPrivacyPolicy"),
 
     /**
      * Returns the community guidelines.
      */
-    GET_COMMUNITY_GUIDELINES("getCommunityGuidelines"),
+    DOCUMENTS_GET_COMMUNITY_GUIDELINES("documentsGetCommunityGuidelines"),
 
     /**
      * Accepts the terms of service.
      */
-    ACCEPT_TERMS_OF_SERVICE("acceptTermsOfService"),
+    DOCUMENTS_ACCEPT_TERMS_OF_SERVICE("documentsAcceptTermsOfService"),
 
     /**
      * Accepts the privacy policy.
      */
-    ACCEPT_PRIVACY_POLICY("acceptPrivacyPolicy"),
+    DOCUMENTS_ACCEPT_PRIVACY_POLICY("documentsAcceptPrivacyPolicy"),
 
     /**
      * Accepts the community guidelines.
      */
-    ACCEPT_COMMUNITY_GUIDELINES("acceptCommunityGuidelines"),
+    DOCUMENTS_ACCEPT_COMMUNITY_GUIDELINES("documentsAcceptCommunityGuidelines"),
 
     /**
      * Adds an information field to the profile.
@@ -167,7 +167,7 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Returns whether an information field is set.
      */
-    SETTINGS_INFORMATION_FIELD_EXISTS("settingsInformationFieldExists"),
+    SETTINGS_CHECK_INFORMATION_FIELD("settingsCheckInformationField"),
 
     /**
      * Sets the password second factor.
@@ -198,7 +198,7 @@ public enum StandardMethod implements NamedEnumInterface
      * Appends entries signed by the account key to the account log: adding and revoking sessions, publishing the
      * encryption key, rotating the account key.
      */
-    APPEND_ACCOUNT_LOG("appendAccountLog"),
+    ACCOUNTS_APPEND_LOG("accountsAppendLog"),
 
     /**
      * Lists the account's sessions as its account log describes them.
@@ -208,17 +208,17 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Answers the password challenge.
      */
-    VERIFICATION_PASSWORD_AUTHENTICATION("verificationPasswordAuthentication"),
+    VERIFICATION_AUTHENTICATE_PASSWORD("verificationAuthenticatePassword"),
 
     /**
      * Answers the one-time password challenge.
      */
-    VERIFICATION_OTP_AUTHENTICATION("verificationOtpAuthentication"),
+    VERIFICATION_AUTHENTICATE_OTP("verificationAuthenticateOtp"),
 
     /**
      * Answers the proof-of-work challenge.
      */
-    VERIFICATION_PROOF_OF_WORK("verificationProofOfWork"),
+    VERIFICATION_SOLVE_PROOF_OF_WORK("verificationSolveProofOfWork"),
 
     /**
      * Applies sealed sync record writes atomically.
@@ -298,17 +298,17 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Reports quota usage: the account's stores and files, and the spaces of the server it owns.
      */
-    GET_USAGE("getUsage"),
+    ACCOUNTS_GET_USAGE("accountsGetUsage"),
 
     /**
      * Frees what the account's own server no longer holds for any of its active devices (scopes of
      * {@link CleanupScope}) and reports what was freed with the usage afterwards.
      */
-    REQUEST_CLEANUP("requestCleanup"),
+    ACCOUNTS_REQUEST_CLEANUP("accountsRequestCleanup"),
 
     /**
      * Reads update streams after positions in one call (the account's journal, mailbox, sync store and direct chat
-     * relay, and spaces of the server), waiting for the first change up to a timeout (long-polling, any transport).
+     * relay, and spaces of the server), answering at once.
      */
     UPDATES_POLL("updatesPoll"),
 
@@ -318,13 +318,12 @@ public enum StandardMethod implements NamedEnumInterface
     UPDATES_SET("updatesSet"),
 
     /**
-     * Pushes update streams to the connection, replaying what came after given positions first (streaming
-     * transports only).
+     * Pushes update streams to the session's update listener, replaying what came after given positions first.
      */
     UPDATES_SUBSCRIBE("updatesSubscribe"),
 
     /**
-     * Stops pushing update streams to the connection (streaming transports only).
+     * Stops pushing update streams to the session.
      */
     UPDATES_UNSUBSCRIBE("updatesUnsubscribe"),
 
