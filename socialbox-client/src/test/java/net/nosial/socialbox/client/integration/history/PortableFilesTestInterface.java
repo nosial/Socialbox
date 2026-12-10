@@ -21,15 +21,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-/**
- * What devices keep: portable files as the device's own copy, and sync records written again after a delete.
- */
 public class PortableFilesTestInterface extends SocialboxTestCase
 {
-
-    /**
-     * Posts and chat messages saved as portable files read back offline.
-     */
     @Test
     public void testPortableFiles()
     {
@@ -43,16 +36,13 @@ public class PortableFilesTestInterface extends SocialboxTestCase
         assertEquals(2, readPost.items().size());
         assertEquals(2, readPost.authors().size());
 
-        ChatAddress chat = alice.client().chats().createGroup("files" + System.nanoTime() % 100000, ChatSettings.group("Files", null)).chat();
+        ChatAddress chat = alice.client().chats().create("files" + System.nanoTime() % 100000, ChatSettings.group("Files", null)).chat();
         ChatMessage message = alice.client().chats().send(chat, ChatContent.text("Keep this line"), null);
         ChatFileInterface chatFile = alice.client().archive().chat(chat, List.of(message.messageUuid()), false);
         ChatFileInterface readChat = assertInstanceOf(ChatFileInterface.class, PortableFileInterface.read(chatFile.toBytes(null), null));
         assertEquals("Keep this line", ChatFileInterface.contentOf(readChat.messages().getFirst()).text());
     }
 
-    /**
-     * A sync record deleted and written again under the same name does not conflict forever.
-     */
     @Test
     public void testRewriteAfterDelete()
     {

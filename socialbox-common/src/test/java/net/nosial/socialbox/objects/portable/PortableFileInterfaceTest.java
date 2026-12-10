@@ -29,18 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Portable files check offline: exact signed bytes, edits by the same author, and signers vouched for by the authors'
- * account logs.
- */
 public class PortableFileInterfaceTest
 {
     private static final PeerAddress ALICE = PeerAddress.parse("alice@coffee.com");
     private static final BoardAddress BOARD = BoardAddress.parse("!lounge@coffee.com");
 
-    /**
-     * An author and the log that lists its session.
-     */
     private record Author(SigningKeyPair account, SigningKeyPair session, List<AccountLogEntry> log)
     {
         static Author create()
@@ -62,9 +55,6 @@ public class PortableFileInterfaceTest
         }
     }
 
-    /**
-     * A post with its edit, saved and read back with a passphrase; any change to its bytes is caught.
-     */
     @Test
     public void testPost()
     {
@@ -73,7 +63,7 @@ public class PortableFileInterfaceTest
         BoardContent edited = BoardContent.of("Hello", "First, edited", null, List.of());
         BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, ALICE, original, alice.session());
         BoardItem edit = BoardItem.create(BOARD, BoardItemType.EDIT, post.itemUuid(), post.itemUuid(), ALICE, edited, alice.session());
-        PostFileInterface file = new PostFileInterface(BOARD, false, List.of(new PostFileInterface.Signed(encode(post), null, encode(edit), encode(edited))),
+        PostFileInterface file = new PostFileInterface(BOARD, false, List.of(new PostFileInterface.Signed(encode(post), null, encode(edit), BoardItem.encode(edited))),
                 List.of(alice.proof()), List.of(), System.currentTimeMillis());
         assertTrue(file.check());
 
@@ -88,9 +78,6 @@ public class PortableFileInterfaceTest
         assertFalse(new PostFileInterface(BOARD, false, file.items(), List.of(), List.of(), 0).check());
     }
 
-    /**
-     * Chat messages check offline; a signer the log does not list is refused.
-     */
     @Test
     public void testChat()
     {
@@ -109,9 +96,6 @@ public class PortableFileInterfaceTest
         assertFalse(new ChatFileInterface("direct:other", ChatType.DIRECT, file.messages(), file.authors(), List.of(), 0).check());
     }
 
-    /**
-     * Encodes a value as it travels.
-     */
     private static byte[] encode(Object value)
     {
         return Codec.encode(Encoding.MSGPACK, value);
