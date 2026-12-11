@@ -234,7 +234,7 @@ public record ChatServiceMessage(String chat, ChatServiceType type, PeerAddress 
     private static boolean sameOtherwise(ChatSettings a, ChatSettings b)
     {
         return b == null || new ChatSettings(null, null, a.posting(), a.join(), a.files(), a.reactions(), a.slowMode(), a.history(), a.listed(),
-                a.remote(), a.cleanup(), null).equals(new ChatSettings(null, null, b.posting(), b.join(), b.files(), b.reactions(), b.slowMode(),
-                b.history(), b.listed(), b.remote(), b.cleanup(), null));
+                a.remote(), a.cleanup(), null, a.newcomerWait()).equals(new ChatSettings(null, null, b.posting(), b.join(), b.files(), b.reactions(), b.slowMode(),
+                b.history(), b.listed(), b.remote(), b.cleanup(), null, b.newcomerWait()));
     }
 }
