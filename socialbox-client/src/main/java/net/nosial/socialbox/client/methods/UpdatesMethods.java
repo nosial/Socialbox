@@ -48,6 +48,17 @@ public final class UpdatesMethods extends AbstractMethods
     }
 
     /**
+     * Sets the push endpoint (a Web Push or UnifiedPush URL) that wakes this session while it does not listen. A wake
+     * carries nothing; the device then polls its streams.
+     *
+     * @param endpoint The https endpoint, null to stop wake-ups.
+     */
+    public void setPush(String endpoint)
+    {
+        this.call(StandardMethod.SESSIONS_SET_PUSH, parameters("endpoint", endpoint), Boolean.class);
+    }
+
+    /**
      * Has streams pushed to this client's update listener, on any transport. HTTP receives the pushes by waiting
      * ({@link SocialboxClient#awaitPushes}), which {@link net.nosial.socialbox.client.classes.UpdateStream} does.
      *
