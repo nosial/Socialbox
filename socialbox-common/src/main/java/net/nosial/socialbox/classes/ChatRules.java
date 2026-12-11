@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
@@ -389,7 +390,8 @@ public final class ChatRules
             case DELETE -> target == null || !author.equals(target.author()) ? "Only authors delete their own messages" : null;
             case REACTION -> target == null || content == null || content.reaction() == null ? "A reaction names an emoji and a message" : null;
             case READ, JOIN -> null;
-            case REKEY -> content == null || content.key() == null ? "A rekey carries the next key" : null;
+            case REKEY -> content == null || content.key() == null || content.key().length != Cryptography.KEY_LENGTH || content.epoch() < 2 ?
+                    "A rekey carries the next epoch and its 32 byte key" : null;
             default -> "Unknown message type";
         };
     }
