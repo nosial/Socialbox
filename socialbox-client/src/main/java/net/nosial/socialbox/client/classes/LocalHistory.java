@@ -19,6 +19,9 @@ import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.portable.MailFileInterface;
 import net.nosial.socialbox.objects.updates.UpdatePage;
 
+import java.util.Arrays;
+import java.util.stream.Collectors;
+import java.util.Set;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -524,7 +527,24 @@ public final class LocalHistory implements EventListenerInterface, Closeable
                 Map<String, Object> answer = new LinkedHashMap<>();
                 request.forEach((key, value) -> answer.put(String.valueOf(key), value));
                 answer.put("file", Codec.toMap(file.reference()));
-                this.client.sync().put(HANDOFF, record.getKey(), Codec.encode(Encoding.MSGPACK, answer));
+                // Answered only while the request stands unanswered, so a second answer or a withdrawn request leaves no file behind
+                byte[] written = this.client.sync().update(HANDOFF, record.getKey(), current ->
+                {
+                    Map<?, ?> standing = current == null ? null : Codec.decode(Encoding.MSGPACK, current, Map.class);
+                    return standing == null || standing.get("file") != null ? current : Codec.encode(Encoding.MSGPACK, answer);
+                });
+                if(written == null || !Arrays.equals(written, Codec.encode(Encoding.MSGPACK, answer)))
+                {
+                    var entry = this.client.files().getEntry(file.reference().host(), file.reference().fileUuid());
+                    this.client.files().delete(List.of(file.reference().fileUuid()));
+                    if(entry != null)
+                    {
+                        this.client.files().deleteEntry(entry);
+                    }
+
+                    continue;
+                }
+
                 answered++;
             }
             catch(IOException e)
@@ -564,11 +584,18 @@ public final class LocalHistory implements EventListenerInterface, Closeable
                 temporary = Files.createTempDirectory("socialbox-handoff");
                 this.client.files().download(reference, ArchiveSet.partPath(temporary, "handoff", 1));
                 ArchiveSet target = this.archive(String.valueOf(request.get("archive")));
+                Set<String> asked = request.get("keys") instanceof List<?> keys ? keys.stream().map(String::valueOf).collect(Collectors.toSet()) : Set.of();
                 try(ArchiveSet handoff = ArchiveSet.read(temporary, "handoff", header ->
                         this.client.archiveKeyFor(FileFormat.secretIds(header))))
                 {
                     for(ArchiveRecord kept : handoff.latest())
                     {
+                        // Only what this device asked for and still lacks, so a handoff never replaces what it kept
+                        if(!asked.contains(kept.key()) || target.get(kept.key()) != null)
+                        {
+                            continue;
+                        }
+
                         List<Blobs.Source> blobs = new ArrayList<>();
                         for(var blob : kept.blobs())
                         {
