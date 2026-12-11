@@ -30,13 +30,15 @@ import java.util.List;
  * @param blocksHead The account's block list head when a {@code session_revoke} was signed, null for an empty list and
  *                   for every other type: entries the revoked session signed are valid only up to it (section 14).
  * @param revocationsHead The grant revocation list head likewise.
+ * @param chainFrom The generation whose root secret a {@code generation}'s link seals, 0 for the one before it. Only the account
+ *                  key names an older one, to step over generations that do not open. 0 for every other type.
  * @param time When the entry was signed (ms); never goes backwards.
  * @param signer The key that signed the entry.
  * @param signature The signature.
  */
 public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
-                              List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long time,
-                              TypedKey signer, byte[] signature) implements SignedInterface
+                              List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long chainFrom,
+                              long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
      * The maximum number of sessions one generation can include.
@@ -66,7 +68,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
                                          List<TypedKey> members, SigningKeyPair signerKeyPair)
     {
-        return create(head, address, type, key, kexKey, members, null, null, signerKeyPair);
+        return create(head, address, type, key, kexKey, members, null, null, 0, signerKeyPair);
     }
 
     /**
@@ -81,19 +83,20 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
      * @param members The included sessions, null unless {@code generation}.
      * @param blocksHead The block list head, for a {@code session_revoke}; null for an empty list.
      * @param revocationsHead The grant revocation list head, for a {@code session_revoke}; null for an empty list.
+     * @param chainFrom The generation the link seals, for a {@code generation} that steps over broken ones; 0 otherwise.
      * @param signerKeyPair The account key pair, or an active session's key pair for a {@code generation}.
      * @return The signed entry.
      */
     public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
                                          List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
-                                         SigningKeyPair signerKeyPair)
+                                         long chainFrom, SigningKeyPair signerKeyPair)
     {
         long seq = head == null || head.isEmpty() ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.isEmpty() ? new byte[0] : head.getHash();
         long time = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTime());
-        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, time,
+        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, time,
                 signerKeyPair.publicKey(), new byte[0]);
-        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, time,
+        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, time,
                 signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
     }
 
@@ -131,7 +134,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
 
         writeHead(writer, this.blocksHead);
         writeHead(writer, this.revocationsHead);
-        return writer.integer(this.time).key(this.signer).toByteArray();
+        return writer.integer(this.chainFrom).integer(this.time).key(this.signer).toByteArray();
     }
 
     /**
@@ -148,6 +151,11 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
         }
 
         boolean generation = this.type == AccountLogEntryType.GENERATION;
+        if(this.chainFrom < 0 || (!generation && this.chainFrom != 0))
+        {
+            return false;
+        }
+
         if(generation == this.members.isEmpty() || this.members.size() > MAX_MEMBERS ||
                 this.members.stream().anyMatch(member -> member == null || !member.isAlgorithm(Algorithm.ML_DSA_65)) ||
                 new HashSet<>(this.members).size() != this.members.size())
