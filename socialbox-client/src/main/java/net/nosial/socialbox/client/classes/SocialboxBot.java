@@ -1,5 +1,8 @@
 package net.nosial.socialbox.client.classes;
 
+import net.nosial.socialbox.client.objects.inbox.SendResult;
+import net.nosial.socialbox.enums.FunctionSet;
+import java.nio.charset.StandardCharsets;
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -63,6 +66,8 @@ public final class SocialboxBot implements AutoCloseable
     private final Consumer<Message> onChatMessage;
     private final Map<String, Consumer<Command>> commands;
     private final Consumer<Command> onUnknownCommand;
+    public static final String SENT = FunctionSet.BOTS.collection("sent");
+
     private final Consumer<Response> onResponse;
     private final Predicate<OpenedMessage> acceptInvitation;
     private final Set<String> seenMessages;
@@ -155,7 +160,8 @@ public final class SocialboxBot implements AutoCloseable
      */
     public void notify(PeerAddress to, NotificationContent content, UUID threadUuid)
     {
-        this.client.inbox().send(MailDraft.notification(List.of(to), content, threadUuid));
+        SendResult sent = this.client.inbox().send(MailDraft.notification(List.of(to), content, threadUuid));
+        this.client.sync().put(SENT, sent.messageUuid().toString(), to.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     // Trust and aliases
@@ -440,9 +446,18 @@ public final class SocialboxBot implements AutoCloseable
 
         if(type == InboxMessageType.RESPONSE)
         {
+            NotificationResponse response = Codec.convert(message.message().content(), NotificationResponse.class);
+            String name = response == null || response.messageUuid() == null ? null : response.messageUuid().toString();
+            byte[] recipient = name == null ? null : this.client.sync().get(SENT, name);
+            if(recipient == null || !message.message().from().toString().equals(new String(recipient, StandardCharsets.UTF_8)) ||
+                    !this.client.sync().delete(SENT, name))
+            {
+                return;
+            }
+
             if(this.onResponse != null)
             {
-                this.onResponse.accept(new Response(this, message, Codec.convert(message.message().content(), NotificationResponse.class)));
+                this.onResponse.accept(new Response(this, message, response));
             }
 
             return;
