@@ -175,7 +175,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public AccountLogEntry revokeSession(AccountState head, TypedKey sessionKey, RelationshipHead blocksHead, RelationshipHead revocationsHead)
     {
-        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, this.accountKeyPair);
+        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0, this.accountKeyPair);
     }
 
     /**
