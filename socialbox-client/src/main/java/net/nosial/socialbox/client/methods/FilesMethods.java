@@ -33,6 +33,7 @@ import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.files.FileUpload;
 import net.nosial.socialbox.objects.transfer.Transfer;
 
+import java.util.function.UnaryOperator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -763,6 +764,21 @@ public final class FilesMethods extends AbstractMethods
     }
 
     /**
+     * Changes a file's entry from its current value, so what another device changed meanwhile (a star, a move, the trash)
+     * is kept (refetch, merge and retry).
+     *
+     * @param entry The entry as this device read it.
+     * @param change Computes the new entry from the current one.
+     * @return The entry written, null if it was deleted meanwhile.
+     */
+    private FileEntry changeEntry(FileEntry entry, UnaryOperator<FileEntry> change)
+    {
+        byte[] written = this.client.sync().update(ENTRIES, entryName(entry.reference()), current ->
+                current == null ? null : Codec.encode(Encoding.MSGPACK, change.apply(Codec.decode(Encoding.MSGPACK, current, FileEntry.class))));
+        return written == null ? null : Codec.decode(Encoding.MSGPACK, written, FileEntry.class);
+    }
+
+    /**
      * Returns a file's entry.
      *
      * @param host The hosting domain.
@@ -822,9 +838,8 @@ public final class FilesMethods extends AbstractMethods
     public FileEntry setTrashed(FileEntry entry, boolean trashed)
     {
         long now = System.currentTimeMillis();
-        FileEntry updated = new FileEntry(entry.reference(), entry.folderUuid(), entry.media(), trashed ? now : null, entry.starred(), entry.created(), now);
-        this.putEntry(updated);
-        return updated;
+        return this.changeEntry(entry, current -> new FileEntry(current.reference(), current.folderUuid(), current.media(), trashed ? now : null,
+                current.starred(), current.created(), now));
     }
 
     /**
@@ -836,9 +851,9 @@ public final class FilesMethods extends AbstractMethods
      */
     public FileEntry setStarred(FileEntry entry, boolean starred)
     {
-        FileEntry updated = new FileEntry(entry.reference(), entry.folderUuid(), entry.media(), entry.trashed(), starred, entry.created(), System.currentTimeMillis());
-        this.putEntry(updated);
-        return updated;
+        long now = System.currentTimeMillis();
+        return this.changeEntry(entry, current -> new FileEntry(current.reference(), current.folderUuid(), current.media(), current.trashed(), starred,
+                current.created(), now));
     }
 
     /**
@@ -863,11 +878,13 @@ public final class FilesMethods extends AbstractMethods
      */
     public FileEntry moveEntry(FileEntry entry, String name, UUID folderUuid)
     {
-        FileReference reference = entry.reference();
-        FileEntry moved = new FileEntry(new FileReference(reference.location(), reference.fileUuid(), reference.key(), name, reference.contentType(),
-                reference.size(), reference.chunkSize()), folderUuid, entry.media(), entry.trashed(), entry.starred(), entry.created(), System.currentTimeMillis());
-        this.putEntry(moved);
-        return moved;
+        long now = System.currentTimeMillis();
+        return this.changeEntry(entry, current ->
+        {
+            FileReference reference = current.reference();
+            return new FileEntry(new FileReference(reference.location(), reference.fileUuid(), reference.key(), name, reference.contentType(), reference.size(),
+                    reference.chunkSize()), folderUuid, current.media(), current.trashed(), current.starred(), current.created(), now);
+        });
     }
 
     /**
@@ -920,9 +937,15 @@ public final class FilesMethods extends AbstractMethods
             throw new IllegalArgumentException("A folder cannot move inside itself or deeper than " + FolderTree.MAX_DEPTH + " levels");
         }
 
-        Folder updated = folder.with(name, parentUuid);
-        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, updated));
-        return updated;
+        // Applied to the newest copy, so a change another device made meanwhile is not undone
+        byte[] written = this.client.sync().update(FOLDERS, folder.folderUuid().toString(), current -> current == null ? null :
+                Codec.encode(Encoding.MSGPACK, Codec.decode(Encoding.MSGPACK, current, Folder.class).with(name, parentUuid)));
+        if(written == null)
+        {
+            throw new IllegalArgumentException("The folder was deleted");
+        }
+
+        return Codec.decode(Encoding.MSGPACK, written, Folder.class);
     }
 
     /**
