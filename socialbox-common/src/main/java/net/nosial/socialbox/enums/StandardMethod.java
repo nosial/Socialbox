@@ -328,6 +328,16 @@ public enum StandardMethod implements NamedEnumInterface
     UPDATES_UNSUBSCRIBE("updatesUnsubscribe"),
 
     /**
+     * Refills the session's spent call budgets with a proof of work.
+     */
+    SESSIONS_REFILL("sessionsRefill"),
+
+    /**
+     * Sets or clears the endpoint that wakes the session while it does not listen.
+     */
+    SESSIONS_SET_PUSH("sessionsSetPush"),
+
+    /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
      */
     FILES_CREATE("filesCreate", FunctionSet.FILES),
@@ -666,7 +676,12 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Deletes a bot.
      */
-    BOTS_DELETE("botsDelete", FunctionSet.BOTS);
+    BOTS_DELETE("botsDelete", FunctionSet.BOTS),
+
+    /**
+     * Reports content, an account, a host or a link to the server that answers for it.
+     */
+    REPORTS_CREATE("reportsCreate", FunctionSet.REPORTS);
 
     private final String methodName;
     private final FunctionSet functionSet;
