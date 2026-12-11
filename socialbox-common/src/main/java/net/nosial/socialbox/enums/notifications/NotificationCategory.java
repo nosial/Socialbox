@@ -97,7 +97,13 @@ public enum NotificationCategory implements NamedEnumInterface
     /**
      * A board was handed to the account.
      */
-    BOARD_TRANSFER("boards.transfer");
+    BOARD_TRANSFER("boards.transfer"),
+
+    /**
+     * Someone reported content or an account this account answers for (as a space's owner or administrator, or as
+     * an operator of the server).
+     */
+    REPORTS_RECEIVED("reports.received");
 
     private final String name;
 
