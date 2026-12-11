@@ -10,12 +10,14 @@ import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.boards.BoardContent;
 import net.nosial.socialbox.objects.boards.BoardEntry;
 import net.nosial.socialbox.objects.boards.BoardItem;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.boards.BoardState;
 
 import java.util.Comparator;
+import java.util.Locale;
 
 public final class BoardRules
 {
@@ -307,6 +309,45 @@ public final class BoardRules
             case REMOVE_ITEM, RESTORE_ITEM, PIN, UNPIN, LOCK, UNLOCK -> true;
             default -> false;
         };
+    }
+
+    /**
+     * Returns how long a newcomer still waits before a public board takes this content from it.
+     * Public boards have no members, so the wait starts at the author's first item on the board. Until then its items
+     * carry no shared items and no URLs. The owner and administrators never wait, and private boards have no such wait,
+     * since their origin sees no content.
+     *
+     * @param state The board.
+     * @param author The author.
+     * @param content The content, null for none.
+     * @param firstItem When the author's first item on the board was signed (ms), null if this is its first.
+     * @param now The time (ms).
+     * @return The milliseconds left, 0 if the content is allowed.
+     */
+    public static long newcomerWait(BoardState state, PeerAddress author, BoardContent content, Long firstItem, long now)
+    {
+        long wait = state.getSettings().newcomerWait() * 1000L;
+        SpaceRole role = state.roleOf(author);
+        if(wait == 0 || content == null || state.isPrivate() || role == SpaceRole.OWNER || role == SpaceRole.ADMIN)
+        {
+            return 0;
+        }
+
+        boolean links = !content.items().isEmpty() || hasUrl(content.text()) || hasUrl(content.html()) || hasUrl(content.title());
+        if(!links)
+        {
+            return 0;
+        }
+
+        return firstItem == null ? wait : Math.max(0, firstItem + wait - now);
+    }
+
+    /**
+     * Returns whether text holds a URL, by its scheme separator or an HTML link.
+     */
+    private static boolean hasUrl(String text)
+    {
+        return text != null && (text.contains("://") || text.toLowerCase(Locale.ROOT).contains("href"));
     }
 
     /**
