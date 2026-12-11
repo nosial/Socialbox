@@ -254,7 +254,14 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
             return true;
         }
 
-        BoardItem source = view.edit() == null ? item : view.edit();
+        BoardItem edit = view.edit();
+        if(edit != null && (edit.type() != BoardItemType.EDIT || !item.itemUuid().equals(edit.parentUuid()) || !item.board().equals(edit.board())))
+        {
+            // An edit counts only for the item it names, on the board it names, so an origin cannot move one
+            return false;
+        }
+
+        BoardItem source = edit == null ? item : edit;
         return (view.edit() == null || (view.edit().verifySignature() && view.edit().author().equals(item.author()) &&
                 this.isGenuine(item.author(), view.edit().signer(), view.edit().time()))) && source.matches(BoardItem.encode(view.content()));
     }
@@ -799,7 +806,8 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         session.setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
         this.privateSessions.put(board.toString(), session);
 
-        BoardEntry create = BoardEntry.create(board, null, BoardEntryType.CREATE, this.self(), null, null, null, settings, null, this.session());
+        BoardEntry create = BoardEntry.create(board, null, BoardEntryType.CREATE, this.self(), null, null, null, settings, null, 0,
+                SpaceCryptography.epochKeys(1, access, admin), this.session());
         session.put(List.of(new BoardRecord(create, null, null, null)));
         this.putSubscription(new BoardSubscription(board, BoardType.PRIVATE, System.currentTimeMillis(), BoardState.empty(board, BoardType.PRIVATE)
                 .apply(create).getHead(), nonce, List.of(secrets), ownerSecret));
@@ -893,7 +901,10 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
                     existing.item().author()).orElseThrow(() -> new SocialboxException(StandardError.NOT_FOUND, "No such item"));
         }
 
-        BoardEntry entry = BoardEntry.create(board, state, type, this.self(), target, role, permissions, settings, item, until, this.session());
+        // A rekey names the keys of the epoch it starts, so members take only those secrets, whoever sends them
+        PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
+        byte[] epochKeys = type == BoardEntryType.REKEY ? SpaceCryptography.epochKeys(SpaceType.BOARD, session.getNonce(), session.current()) : null;
+        BoardEntry entry = BoardEntry.create(board, state, type, this.self(), target, role, permissions, settings, item, until, epochKeys, this.session());
         BoardState next = state.apply(entry);
         // A pin carries what it pins. Governance is kept for good, so pinned posts outlive the board's Auto Cleanup
         BoardItemView pinned = type != BoardEntryType.PIN || item == null ? null : view.items().stream().filter(existing ->
