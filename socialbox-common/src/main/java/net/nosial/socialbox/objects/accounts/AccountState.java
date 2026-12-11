@@ -147,8 +147,15 @@ public final class AccountState
                     throw invalid("Every generation has a new encryption key");
                 }
 
+                int number = this.generations.size() + 1;
+                int chainFrom = entry.chainFrom() == 0 ? number - 1 : (int) entry.chainFrom();
+                if(chainFrom != number - 1 && (!entry.signer().equals(newAccountKey) || chainFrom < 1 || chainFrom >= number - 1 || !isLive(this.generations, chainFrom)))
+                {
+                    throw invalid("Only the account key chains a generation from an older live one");
+                }
+
                 List<Generation> extended = new ArrayList<>(this.generations);
-                extended.add(new Generation(this.generations.size() + 1, entry.key(), entry.members(), entry.signer(), entry.time()));
+                extended.add(new Generation(number, entry.key(), entry.members(), entry.signer(), entry.time(), chainFrom));
                 newGenerations = Collections.unmodifiableList(extended);
             }
             case ACCOUNT_KEY_ROTATE ->
@@ -316,6 +323,37 @@ public final class AccountState
     public Generation getGeneration(long number)
     {
         return number < 1 || number > this.generations.size() ? null : this.generations.get((int) (number - 1));
+    }
+
+    /**
+     * Returns whether a generation still counts, which it does unless a newer generation's chain steps over it. Nothing
+     * seals under a void generation again, and its secret is never unwound.
+     *
+     * @param number The generation number.
+     * @return True if it is on the chain from the newest generation.
+     */
+    public boolean isLive(long number)
+    {
+        return isLive(this.generations, number);
+    }
+
+    /**
+     * Determines whether the specified generation is still live. A generation is considered
+     * live if it is part of the chain from the newest generation and has not been stepped over.
+     *
+     * @param generations The list of root secret generations, ordered from oldest to newest.
+     * @param number The generation number to check for liveness, starting at 1.
+     * @return True if the specified generation is live, false otherwise.
+     */
+    private static boolean isLive(List<Generation> generations, long number)
+    {
+        long current = generations.size();
+        while(current > number)
+        {
+            current = generations.get((int) (current - 1)).chainFrom();
+        }
+
+        return current == number && number >= 1;
     }
 
     /**
