@@ -12,6 +12,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.TreeMap;
 
@@ -182,14 +183,32 @@ public final class KeyRing
         return keys;
     }
 
+    /**
+     * Checks whether the key ring knows the archive key for a specific generation. A generation's archive key
+     * is considered known if it exists either in the list of derived secrets or in the archive keys map.
+     *
+     * @param generation The generation to check. Must be between 1 and the newest generation this ring holds.
+     * @return {@code true} if the archive key for the specified generation is known, otherwise {@code false}.
+     */
     private synchronized boolean knowsArchiveKey(long generation)
     {
-        return (generation >= 1 && generation <= this.getGeneration()) || this.archiveKeys.containsKey(generation);
+        return (generation >= 1 && generation <= this.getGeneration() && this.secrets.get((int) (generation - 1)) != null) ||
+                this.archiveKeys.containsKey(generation);
     }
 
+    /**
+     * Retrieves or derives the archive key bytes for a specific generation. If the key for the specified
+     * generation is already available in the internal cache, it returns a copy. Otherwise, it derives the
+     * key using the corresponding secret and stores it in the cache for future retrievals.
+     *
+     * @param generation The generation for which the archive key bytes are requested. Must be between 1
+     *                   and the newest generation this ring holds (inclusive).
+     * @return The archive key bytes for the specified generation.
+     * @throws CryptographyException If the key for the specified generation is not available and cannot be derived.
+     */
     private synchronized byte[] archiveKeyBytes(long generation)
     {
-        if(generation >= 1 && generation <= this.getGeneration())
+        if(generation >= 1 && generation <= this.getGeneration() && this.secrets.get((int) (generation - 1)) != null)
         {
             byte[] context = LpWriter.label(DomainLabel.ARCHIVE_KEY).str(this.address.toString()).integer(generation).toByteArray();
             byte[] derived = Cryptography.deriveKey(DomainLabel.ARCHIVE_KEY, context, this.secret(generation));
@@ -239,7 +258,7 @@ public final class KeyRing
     private byte[] secret(long generation)
     {
         List<byte[]> current = this.secrets;
-        if(generation < 1 || generation > current.size())
+        if(generation < 1 || generation > current.size() || current.get((int) (generation - 1)) == null)
         {
             throw new CryptographyException(String.format("This session does not hold the root secret of generation %d", generation));
         }
@@ -250,7 +269,8 @@ public final class KeyRing
     private static List<byte[]> copy(List<byte[]> secrets)
     {
         List<byte[]> copy = new ArrayList<>(secrets.size());
-        secrets.forEach(secret -> copy.add(secret.clone()));
-        return List.copyOf(copy);
+        secrets.forEach(secret -> copy.add(secret == null ? null : secret.clone()));
+        // A void generation (stepped over by the account key) has no secret, so its place stays null
+        return Collections.unmodifiableList(copy);
     }
 }
