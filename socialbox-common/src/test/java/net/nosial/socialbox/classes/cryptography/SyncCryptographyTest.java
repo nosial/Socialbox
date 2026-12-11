@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
@@ -17,8 +18,11 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static net.nosial.socialbox.ErrorAssert.assertCryptography;
+import static net.nosial.socialbox.ErrorAssert.assertError;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -111,6 +115,38 @@ public class SyncCryptographyTest
         KeyBox sealed = SyncCryptography.sealKeyBox(ADDRESS, session.publicKey(), sessionKex.publicKey(), generations, secret);
         assertEquals(SyncCryptography.KEY_BOX_LENGTH, sealed.box().wrappedKey().length);
         assertEquals(generations, SyncCryptography.openKeyBox(state, new KeyBox(sealed.recipient(), generations, sealed.box(), chain), sessionKex).size());
+    }
+
+    @Test
+    public void testAccountKeyStepsOverABrokenGeneration()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        KeyExchangeKeyPair accountKex = SyncCryptography.accountKexKeyPair(ADDRESS, account);
+        SigningKeyPair session = SigningKeyPair.generate();
+        KeyExchangeKeyPair sessionKex = KeyExchangeKeyPair.generate();
+        AccountState state = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, accountKex.publicKey())));
+        state = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(), sessionKex.publicKey(), null, account));
+        byte[] first = SyncCryptography.generateRootSecret();
+        state = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.GENERATION,
+                SyncCryptography.encryptionKeyPair(ADDRESS, 1, first).publicKey(), null, List.of(session.publicKey()), session));
+        // Generation 2 names a key whose secret nobody was given, as a session that made up its boxes would
+        AccountState broken = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.GENERATION,
+                KeyExchangeKeyPair.generate().publicKey(), null, List.of(session.publicKey()), session));
+
+        // A session cannot step over generations, the account key can
+        assertError(StandardError.ACCOUNT_LOG_INVALID, () -> broken.apply(AccountLogEntry.create(broken, ADDRESS, AccountLogEntryType.GENERATION,
+                KeyExchangeKeyPair.generate().publicKey(), null, List.of(session.publicKey()), null, null, 1, session)));
+        SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(ADDRESS, broken, List.of(), Set.of(), first, 1, account);
+        AccountState recovered = broken.apply(draft.entries());
+        assertFalse(recovered.isLive(2));
+        assertTrue(recovered.isLive(1) && recovered.isLive(3));
+
+        KeyBox box = draft.boxes().getFirst();
+        List<byte[]> opened = SyncCryptography.openKeyBox(recovered, new KeyBox(box.recipient(), 3, box.box(), List.of(draft.link())), sessionKex);
+        assertEquals(3, opened.size());
+        assertArrayEquals(first, opened.get(0));
+        assertNull(opened.get(1));
+        SyncCryptography.verifySecrets(recovered, opened);
     }
 
     @Test

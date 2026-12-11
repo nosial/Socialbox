@@ -14,6 +14,7 @@ import net.nosial.socialbox.objects.boards.BoardRecord;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
+import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -73,6 +74,24 @@ public class SpaceCryptographyTest
         assertCryptography(() -> open(SpaceCryptography.contentKey(SpaceType.BOARD, nonce, 2, member), board, 1, recordUuid, sealed));
         assertCryptography(() -> open(SpaceCryptography.contentKey(SpaceType.BOARD, nonce, 1, member), board, 1,
                 Uuids.generate(), sealed));
+    }
+
+    @Test
+    public void testEpochKeysMatchOnlyTheirSecrets()
+    {
+        byte[] nonce = Cryptography.randomBytes(SpaceCryptography.NONCE_LENGTH);
+        SpaceSecrets real = new SpaceSecrets(3, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
+        byte[] committed = SpaceCryptography.epochKeys(SpaceType.CHAT, nonce, real);
+        assertEquals(3, SpaceCryptography.epochOf(committed));
+        assertTrue(SpaceCryptography.matches(SpaceType.CHAT, nonce, real, committed));
+        assertTrue(SpaceCryptography.matches(SpaceType.CHAT, nonce, new SpaceSecrets(3, real.member(), null), committed));
+        // A swapped member or administrator secret, another epoch, another type or no commitment never match
+        assertFalse(SpaceCryptography.matches(SpaceType.CHAT, nonce, new SpaceSecrets(3, SpaceCryptography.generateSecret(), null), committed));
+        assertFalse(SpaceCryptography.matches(SpaceType.CHAT, nonce, new SpaceSecrets(3, real.member(), SpaceCryptography.generateSecret()), committed));
+        assertFalse(SpaceCryptography.matches(SpaceType.CHAT, nonce, new SpaceSecrets(4, real.member(), real.admin()), committed));
+        assertFalse(SpaceCryptography.matches(SpaceType.BOARD, nonce, real, committed));
+        assertFalse(SpaceCryptography.matches(SpaceType.CHAT, nonce, real, null));
+        assertEquals(-1, SpaceCryptography.epochOf(new byte[5]));
     }
 
     /**

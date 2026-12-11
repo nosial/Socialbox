@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.boards.BoardType;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
@@ -236,8 +237,8 @@ public class SpaceGovernanceTest
     private static ChatState governedChat(ChatAddress address)
     {
         ChatSettings settings = ChatSettings.group("Governed", null);
-        ChatState state = ChatState.empty(address).apply(ChatEntry.create(address, null, ChatEntryType.CREATE, OWNER, null, null, null, settings, null,
-                KEY));
+        ChatState state = ChatState.empty(address).apply(ChatEntry.create(address, null, ChatEntryType.CREATE, OWNER, null, null, null, settings, null, 0,
+                address.isPrivate() ? SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey()) : null, KEY));
         for(PeerAddress account : List.of(PROMOTER, ADMIN, STRONG, USER))
         {
             if(address.isPrivate())
