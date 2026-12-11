@@ -53,6 +53,11 @@ public enum DomainLabel
     PROOF_OF_WORK("proof-of-work"),
 
     /**
+     * A proof of work that refills a spent budget
+     */
+    REFILL("refill"),
+
+    /**
      * A file key wrapped under a password or a secret key
      */
     FILE_KEY("file-key"),
