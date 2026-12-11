@@ -58,7 +58,13 @@ public enum FunctionSet implements NamedEnumInterface
      * Bots: accounts whose username ends in {@code bot}, made and configured by their owners, whose keys their server
      * holds; they bridge other networks and take part in public spaces.
      */
-    BOTS("bots", 6);
+    BOTS("bots", 6),
+
+    /**
+     * Reports: accounts report content, accounts, hosts and links to the server that answers for them. The method and
+     * its checks are fixed, and how a server handles reports is its own choice.
+     */
+    REPORTS("reports", 7);
 
     private final String name;
     private final int index;
