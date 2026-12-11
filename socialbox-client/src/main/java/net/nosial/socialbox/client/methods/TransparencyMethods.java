@@ -103,7 +103,8 @@ public final class TransparencyMethods extends AbstractMethods
             try
             {
                 TransparencyHead head = Codec.decode(Encoding.MSGPACK, value, TransparencyHead.class);
-                if(head != null && domain.equals(head.domain()))
+                // Any session of the account can write this record, so only a head its domain signed with a trusted key counts
+                if(head != null && domain.equals(head.domain()) && head.verifySignature() && this.client.getResolver().isTrustedKey(domain, head.hostKey()))
                 {
                     this.seen.merge(domain, head, TransparencyMethods::newer);
                 }
