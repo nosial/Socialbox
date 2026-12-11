@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.spaces;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -10,6 +11,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 import java.util.Set;
 
 /**
@@ -25,9 +28,11 @@ import java.util.Set;
  * @param invited The pending invitations.
  * @param banned The bans, including ones that have ended (callers ask with a time).
  * @param muted The mutes, including ones that have ended.
+ * @param epochs The epoch commitments of a private space's CREATE and REKEY entries, by epoch.
  */
 public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermission>> admins, Set<PeerAddress> members,
-                              Map<PeerAddress, SpaceInvitation> invited, Map<PeerAddress, SpaceRestriction> banned, Map<PeerAddress, SpaceRestriction> muted)
+                              Map<PeerAddress, SpaceInvitation> invited, Map<PeerAddress, SpaceRestriction> banned, Map<PeerAddress, SpaceRestriction> muted,
+                              NavigableMap<Long, byte[]> epochs)
 {
     /**
      * The membership of a space before its first entry.
@@ -42,7 +47,7 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
      */
     public static SpaceMembership owned(PeerAddress owner)
     {
-        return new SpaceMembership(owner, Map.of(), Set.of(), Map.of(), Map.of(), Map.of());
+        return new SpaceMembership(owner, Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Collections.emptyNavigableMap());
     }
 
     /**
@@ -135,7 +140,30 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
         }
 
         return new SpaceMembership(owner, Collections.unmodifiableMap(admins), Collections.unmodifiableSet(members), Collections.unmodifiableMap(invited),
-                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted));
+                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted), this.epochs);
+    }
+
+    /**
+     * Returns this membership with the commitment of the epoch a private space's CREATE or REKEY entry starts.
+     *
+     * @param epochKeys The commitment.
+     * @return The membership.
+     */
+    public SpaceMembership withEpoch(byte[] epochKeys)
+    {
+        TreeMap<Long, byte[]> next = new TreeMap<>(this.epochs);
+        next.put(SpaceCryptography.epochOf(epochKeys), epochKeys);
+        return new SpaceMembership(this.owner, this.admins, this.members, this.invited, this.banned, this.muted, Collections.unmodifiableNavigableMap(next));
+    }
+
+    /**
+     * Returns the newest epoch the log committed to, 0 before any.
+     *
+     * @return The epoch.
+     */
+    public long lastEpoch()
+    {
+        return this.epochs.isEmpty() ? 0 : this.epochs.lastKey();
     }
 
     /**
