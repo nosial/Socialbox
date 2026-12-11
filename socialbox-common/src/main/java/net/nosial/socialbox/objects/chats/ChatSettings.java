@@ -24,19 +24,37 @@ import net.nosial.socialbox.objects.files.FileReference;
  * @param cleanup Auto Cleanup, content inactive for longer than this is removed by the origin (ms); 0 keeps it. On by
  *                default (two weeks); pinned content and governance are always kept.
  * @param picture The group's display picture, a file of the group's container; null if none.
+ * @param newcomerWait The seconds a member who joined a public group waits before its messages may carry files, links or
+ *                     forwards, 0 to 604,800.
  */
 public record ChatSettings(String title, String description, SpacePosting posting, SpaceJoin join, boolean files, boolean reactions, int slowMode,
-                           boolean history, boolean listed, boolean remote, long cleanup, FileReference picture) implements SpaceSettingsInterface
+                           boolean history, boolean listed, boolean remote, long cleanup, FileReference picture, int newcomerWait) implements SpaceSettingsInterface
 {
-    /**
-     * The default Auto Cleanup, content inactive for two weeks is removed (ms).
-     */
     public static final long DEFAULT_CLEANUP = ProtocolConstant.SPACE_DEFAULT_CLEANUP.getDefault();
+    public static final int MAX_SLOW_MODE = 86_400;
+    public static final int MAX_NEWCOMER_WAIT = 604_800;
 
     /**
-     * The longest slow mode, a day (seconds).
+     * Creates settings without a newcomer wait.
+     *
+     * @param title The title.
+     * @param description The description, may be null.
+     * @param posting Who writes.
+     * @param join Who joins.
+     * @param files Whether messages carry files.
+     * @param reactions Whether reactions are allowed.
+     * @param slowMode The seconds between a member's messages, 0 for none.
+     * @param history Whether new members read earlier messages.
+     * @param listed Whether the directory lists it.
+     * @param remote Whether accounts of other servers take part.
+     * @param cleanup The Auto Cleanup (ms), 0 to keep content.
+     * @param picture The picture, null for none.
      */
-    public static final int MAX_SLOW_MODE = 86_400;
+    public ChatSettings(String title, String description, SpacePosting posting, SpaceJoin join, boolean files, boolean reactions, int slowMode,
+                        boolean history, boolean listed, boolean remote, long cleanup, FileReference picture)
+    {
+        this(title, description, posting, join, files, reactions, slowMode, history, listed, remote, cleanup, picture, 0);
+    }
 
     /**
      * Creates settings with the default Auto Cleanup.
@@ -88,7 +106,7 @@ public record ChatSettings(String title, String description, SpacePosting postin
     public ChatSettings withPicture(FileReference picture)
     {
         return new ChatSettings(this.title, this.description, this.posting, this.join, this.files, this.reactions, this.slowMode, this.history,
-                this.listed, this.remote, this.cleanup, picture);
+                this.listed, this.remote, this.cleanup, picture, this.newcomerWait);
     }
 
     /**
@@ -137,6 +155,7 @@ public record ChatSettings(String title, String description, SpacePosting postin
         return Validate.text(this.title, (int) ProtocolConstant.SPACE_MAX_TITLE.getDefault()) &&
                 this.posting != null && this.join != null && (this.description == null ||
                 this.description.length() <= ProtocolConstant.SPACE_MAX_DESCRIPTION.getDefault()) && this.slowMode >= 0 && this.slowMode <= MAX_SLOW_MODE &&
+                this.newcomerWait >= 0 && this.newcomerWait <= MAX_NEWCOMER_WAIT &&
                 this.cleanup >= 0 && (this.picture == null || this.picture.isWellFormed());
     }
 
@@ -150,6 +169,6 @@ public record ChatSettings(String title, String description, SpacePosting postin
     {
         writer.str(this.title).str(this.description).str(this.posting.getName()).str(this.join.getName()).bool(this.files)
                 .bool(this.reactions).integer(this.slowMode).bool(this.history).bool(this.listed).bool(this.remote).integer(this.cleanup);
-        return FileReference.writeOptional(writer, this.picture);
+        return FileReference.writeOptional(writer, this.picture).integer(this.newcomerWait);
     }
 }
