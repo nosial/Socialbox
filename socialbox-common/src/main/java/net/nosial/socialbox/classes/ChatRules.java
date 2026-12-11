@@ -1,6 +1,7 @@
 package net.nosial.socialbox.classes;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
@@ -137,6 +138,38 @@ public final class ChatRules
     {
         SpaceRole role = state.roleOf(account);
         return state.getSettings().slowMode() > 0 && role != SpaceRole.OWNER && role != SpaceRole.ADMIN;
+    }
+
+    /**
+     * Returns how long a newcomer still waits before a public chat takes this content from it (chats section 3), which
+     * holds back files, items, link entities and forwards from members who joined less than {@code newcomer_wait}
+     * ago. The owner and administrators never wait, and private chats have no such wait, since their origin sees no
+     * content.
+     *
+     * @param state The chat.
+     * @param account The author.
+     * @param content The content, null for none.
+     * @param joined When the author joined the roster (ms), null if it is not on it, which waits the whole time.
+     * @param now The time (ms).
+     * @return The milliseconds left, 0 if the content is allowed.
+     */
+    public static long newcomerWait(ChatState state, PeerAddress account, ChatContent content, Long joined, long now)
+    {
+        long wait = state.getSettings().newcomerWait() * 1000L;
+        SpaceRole role = state.roleOf(account);
+        if(wait == 0 || content == null || state.isPrivate() || role == SpaceRole.OWNER || role == SpaceRole.ADMIN)
+        {
+            return 0;
+        }
+
+        boolean links = !content.items().isEmpty() || !content.files().isEmpty() || content.forward() != null ||
+                content.entities().stream().anyMatch(entity -> entity.type() == ChatEntityType.LINK);
+        if(!links)
+        {
+            return 0;
+        }
+
+        return joined == null ? wait : Math.max(0, joined + wait - now);
     }
 
     /**
