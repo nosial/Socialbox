@@ -147,9 +147,61 @@ public class InboxCryptographyTest
         UUID deliveryUuid = Uuids.generate();
         InboxReceipt receipt = InboxReceipt.create(JOHN, deliveryUuid, 1000, host);
         assertTrue(receipt.verifySignature());
-        assertFalse(new InboxReceipt(CAROL, deliveryUuid, 1000, receipt.hostKey(), receipt.signature()).verifySignature());
-        UUID other = Uuids.generate();
-        assertFalse(new InboxReceipt(JOHN, other, 1000, receipt.hostKey(), receipt.signature()).verifySignature());
+        assertTrue(receipt.path().isEmpty());
+        assertFalse(moved(receipt, CAROL, deliveryUuid, 1000).verifySignature());
+        assertFalse(moved(receipt, JOHN, Uuids.generate(), 1000).verifySignature());
+        assertFalse(moved(receipt, JOHN, deliveryUuid, 1001).verifySignature());
+    }
+
+    /**
+     * Receipts accepted together share one signature over their tree, and each still proves only its own delivery.
+     */
+    @Test
+    public void testReceiptBatches()
+    {
+        SigningKeyPair host = SigningKeyPair.generate();
+        for(int size : new int[]{1, 2, 5, 17})
+        {
+            List<InboxReceipt.Entry> entries = new java.util.ArrayList<>();
+            for(int i = 0; i < size; i++)
+            {
+                entries.add(new InboxReceipt.Entry(i % 2 == 0 ? JOHN : CAROL, Uuids.generate(), 1000 + i));
+            }
+
+            List<InboxReceipt> receipts = InboxReceipt.createAll(entries, host);
+            assertEquals(size, receipts.size());
+            for(int i = 0; i < size; i++)
+            {
+                InboxReceipt receipt = receipts.get(i);
+                assertTrue(receipt.verifySignature(), size + "/" + i);
+                assertArrayEquals(receipts.getFirst().signature(), receipt.signature());
+                assertFalse(moved(receipt, receipt.recipient().equals(JOHN) ? CAROL : JOHN, receipt.deliveryUuid(), receipt.received()).verifySignature());
+                if(size > 1)
+                {
+                    // Another receipt's place, or a wrong path, does not prove this one
+                    InboxReceipt other = receipts.get((i + 1) % size);
+                    assertFalse(new InboxReceipt(receipt.recipient(), receipt.deliveryUuid(), receipt.received(), other.index(), size, receipt.root(),
+                            receipt.path(), receipt.hostKey(), receipt.signature()).verifySignature());
+                    assertFalse(new InboxReceipt(receipt.recipient(), receipt.deliveryUuid(), receipt.received(), receipt.index(), size, receipt.root(),
+                            other.path().size() == receipt.path().size() && other.index() != receipt.index() ? other.path() : List.of(new byte[32]),
+                            receipt.hostKey(), receipt.signature()).verifySignature());
+                }
+            }
+
+            // A root signed for another size does not check
+            InboxReceipt first = receipts.getFirst();
+            assertFalse(new InboxReceipt(first.recipient(), first.deliveryUuid(), first.received(), first.index(), size + 1, first.root(), first.path(),
+                    first.hostKey(), first.signature()).verifySignature());
+        }
+    }
+
+    /**
+     * The same receipt claiming another statement.
+     */
+    private static InboxReceipt moved(InboxReceipt receipt, PeerAddress recipient, UUID deliveryUuid, long received)
+    {
+        return new InboxReceipt(recipient, deliveryUuid, received, receipt.index(), receipt.size(), receipt.root(), receipt.path(), receipt.hostKey(),
+                receipt.signature());
     }
 
     /**
