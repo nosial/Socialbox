@@ -39,6 +39,7 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.shareables.ContactCard;
 
+import java.util.function.UnaryOperator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -116,6 +117,24 @@ public final class ContactsMethods extends AbstractMethods
     public void put(Contact contact)
     {
         this.client.sync().put(COLLECTION, contact.address().toString(), Codec.encode(Encoding.MSGPACK, contact));
+    }
+
+    /**
+     * Changes a contact from its current value, so a change another device made meanwhile (a trust, a name, a newer
+     * pin) is kept (refetch, merge and retry).
+     *
+     * @param address The contact's address.
+     * @param change Computes the new contact from the current one (null if none), returning null to leave it absent.
+     * @return The contact written, null if none.
+     */
+    private Contact change(PeerAddress address, UnaryOperator<Contact> change)
+    {
+        byte[] written = this.client.sync().update(COLLECTION, address.toString(), current ->
+        {
+            Contact next = change.apply(current == null ? null : Codec.decode(Encoding.MSGPACK, current, Contact.class));
+            return next == null ? null : Codec.encode(Encoding.MSGPACK, next);
+        });
+        return written == null ? null : Codec.decode(Encoding.MSGPACK, written, Contact.class);
     }
 
     /**
@@ -694,9 +713,12 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         long now = System.currentTimeMillis();
-        Contact updated = new Contact(contact.address(), contact.accountKey(), contact.logSeq(), contact.logHash(), trust, contact.displayName(),
-                contact.notes(), contact.added(), now, trust == ContactTrust.TRUSTED ? now : contact.verified());
-        this.put(updated);
+        Contact updated = this.change(address, current -> current == null ? null : new Contact(current.address(), current.accountKey(), current.logSeq(),
+                current.logHash(), trust, current.displayName(), current.notes(), current.added(), now, trust == ContactTrust.TRUSTED ? now : current.verified()));
+        if(updated == null)
+        {
+            throw new IllegalArgumentException(address + " is not a contact (block strangers with block())");
+        }
         if(trust == ContactTrust.TRUSTED)
         {
             if(this.issued(address) == null)
@@ -732,7 +754,26 @@ public final class ContactsMethods extends AbstractMethods
 
         this.revoke(peer);
         TrustGrant grant = TrustGrant.create(self, peer, scopes, expires, this.signingKeyPair());
-        this.client.sync().put(ISSUED, peer.toString(), Codec.encode(Encoding.MSGPACK, grant));
+        // Another device may grant the peer at the same moment. The newest grant is kept, an older one it replaces is revoked, and
+        // only a grant that is kept is sent, so every grant the peer holds has a record some device can revoke
+        TrustGrant[] replaced = new TrustGrant[1];
+        byte[] encoded = Codec.encode(Encoding.MSGPACK, grant);
+        byte[] written = this.client.sync().update(ISSUED, peer.toString(), current ->
+        {
+            TrustGrant stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, TrustGrant.class);
+            replaced[0] = stored != null && stored.issued() <= grant.issued() ? stored : null;
+            return replaced[0] == null && stored != null ? current : encoded;
+        });
+        if(replaced[0] != null)
+        {
+            this.addRevocation(replaced[0]);
+        }
+
+        if(!Arrays.equals(written, encoded))
+        {
+            return Codec.decode(Encoding.MSGPACK, written, TrustGrant.class);
+        }
+
         this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, null, Codec.toMap(grant), null,
                 null, null, null, null));
         return grant;
@@ -753,6 +794,18 @@ public final class ContactsMethods extends AbstractMethods
             return false;
         }
 
+        this.addRevocation(issued);
+        this.client.sync().delete(ISSUED, peer.toString());
+        return true;
+    }
+
+    /**
+     * Adds a grant's id to the account's revocation list, signed and chained, unless it is there already.
+     *
+     * @param issued The grant.
+     */
+    private void addRevocation(TrustGrant issued)
+    {
         synchronized(this.relationshipLock)
         {
             for(int attempt = 1; ; attempt++)
@@ -765,9 +818,6 @@ public final class ContactsMethods extends AbstractMethods
                 }
             }
         }
-
-        this.client.sync().delete(ISSUED, peer.toString());
-        return true;
     }
 
     /**
@@ -829,10 +879,15 @@ public final class ContactsMethods extends AbstractMethods
                     continue;
                 }
 
-                TrustGrant current = this.held(grantor);
-                if(current == null || current.issued() <= grant.issued())
+                // The newest grant of a grantor is kept, also when another device took one meanwhile
+                byte[] encoded = Codec.encode(Encoding.MSGPACK, grant);
+                byte[] written = this.client.sync().update(GRANTS, grantor.toString(), current ->
                 {
-                    this.client.sync().put(GRANTS, grantor.toString(), Codec.encode(Encoding.MSGPACK, grant));
+                    TrustGrant stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, TrustGrant.class);
+                    return stored == null || stored.issued() <= grant.issued() ? encoded : current;
+                });
+                if(Arrays.equals(written, encoded))
+                {
                     taken.add(grant);
                 }
             }
@@ -876,6 +931,7 @@ public final class ContactsMethods extends AbstractMethods
             AccountSession signer = revocation == null ? null : state.getSession(revocation.signer());
             if(revocation == null || revocation.type() != RelationshipEntryType.REVOKE || !grant.grantUuid().equals(revocation.grantUuid()) ||
                     !peer.equals(revocation.address()) || signer == null || !RelationshipLog.isWithinRevocation(signer, revocation) ||
+                    signer.added() > revocation.time() + ProtocolConstant.MAX_CLOCK_SKEW.getValue() ||
                     !revocation.verifySignature())
             {
                 throw new VerificationException(VerificationException.Reason.BAD_SIGNATURE, peer.domain() + " claims a revocation " + peer +
@@ -1001,7 +1057,8 @@ public final class ContactsMethods extends AbstractMethods
                 session = state.getSession(signer);
             }
 
-            return session != null && (session.revoked() <= 0 || session.revoked() > time);
+            // A session signs nothing dated before the log added it, nor after its revocation
+            return session != null && session.added() <= time + ProtocolConstant.MAX_CLOCK_SKEW.getValue() && (session.revoked() <= 0 || session.revoked() > time);
         }
         catch(TransportException e)
         {
@@ -1148,29 +1205,29 @@ public final class ContactsMethods extends AbstractMethods
             throw new VerificationException(VerificationException.Reason.LOG_INVALID, address + " has no account log");
         }
 
-        Contact contact = this.get(address);
+        Contact known = this.get(address);
+        if(known != null && state.getSeq() == known.logSeq() && state.extendsHead(known.logSeq(), known.logHash()))
+        {
+            return known;
+        }
+
         long now = System.currentTimeMillis();
-        if(contact == null)
+        // The pin only moves forward, and every other field stays as the newest copy has it
+        return this.change(address, contact ->
         {
-            Contact pinned = new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0);
-            this.put(pinned);
-            return pinned;
-        }
+            if(contact == null)
+            {
+                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0);
+            }
 
-        if(!state.extendsHead(contact.logSeq(), contact.logHash()))
-        {
-            throw VerificationException.keyChanged(address, state.getAccountKey());
-        }
+            if(!state.extendsHead(contact.logSeq(), contact.logHash()))
+            {
+                throw VerificationException.keyChanged(address, state.getAccountKey());
+            }
 
-        if(state.getSeq() == contact.logSeq())
-        {
-            return contact;
-        }
-
-        Contact moved = new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(), contact.displayName(),
-                contact.notes(), contact.added(), now, contact.verified());
-        this.put(moved);
-        return moved;
+            return state.getSeq() <= contact.logSeq() ? contact : new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(),
+                    contact.displayName(), contact.notes(), contact.added(), now, contact.verified());
+        });
     }
 
     /**
@@ -1243,9 +1300,8 @@ public final class ContactsMethods extends AbstractMethods
             return contact;
         }
 
-        Contact named = new Contact(contact.address(), contact.accountKey(), contact.logSeq(), contact.logHash(), contact.trust(), card.displayName(),
-                contact.notes(), contact.added(), System.currentTimeMillis(), contact.verified());
-        this.put(named);
-        return named;
+        return this.change(card.address(), current -> current == null || current.displayName() != null ? current : new Contact(current.address(),
+                current.accountKey(), current.logSeq(), current.logHash(), current.trust(), card.displayName(), current.notes(), current.added(),
+                System.currentTimeMillis(), current.verified()));
     }
 }
