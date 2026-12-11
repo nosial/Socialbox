@@ -35,17 +35,19 @@ import java.util.UUID;
  * @param settings The settings (CREATE, SETTINGS), may be null.
  * @param messageUuid The message acted on (PIN, REMOVE_MESSAGE, ...), may be null.
  * @param until When a BAN or MUTE ends (ms), 0 for never and for every other type.
+ * @param epochKeys A private space's commitment to the keys of the epoch a CREATE or REKEY starts, empty otherwise.
  * @param time When it was signed (ms).
  * @param signer The actor's session key.
  * @param signature The signature.
  */
 public record ChatEntry(ChatAddress chat, long seq, byte[] prev, ChatEntryType type, PeerAddress actor, PeerAddress target, SpaceRole role,
-                         List<SpacePermission> permissions, ChatSettings settings, UUID messageUuid, long until, long time, TypedKey signer, byte[] signature) implements SpaceEntryInterface
+                         List<SpacePermission> permissions, ChatSettings settings, UUID messageUuid, long until, byte[] epochKeys, long time, TypedKey signer, byte[] signature) implements SpaceEntryInterface
 {
     public ChatEntry
     {
         permissions = permissions == null ? List.of() : List.copyOf(permissions);
         prev = prev == null ? new byte[0] : prev;
+        epochKeys = epochKeys == null ? new byte[0] : epochKeys;
     }
 
     /**
@@ -88,11 +90,34 @@ public record ChatEntry(ChatAddress chat, long seq, byte[] prev, ChatEntryType t
     public static ChatEntry create(ChatAddress chat, ChatState head, ChatEntryType type, PeerAddress actor, PeerAddress target, SpaceRole role,
                                     List<SpacePermission> permissions, ChatSettings settings, UUID messageUuid, long until, SigningKeyPair session)
     {
+        return create(chat, head, type, actor, target, role, permissions, settings, messageUuid, until, null, session);
+    }
+
+    /**
+     * Creates a signed entry that may carry a private space's epoch commitment (a CREATE or REKEY).
+     *
+     * @param chat The chat.
+     * @param head The log so far.
+     * @param type The type.
+     * @param actor The acting account.
+     * @param target The account acted on, may be null.
+     * @param role The role given, may be null.
+     * @param permissions The administrator permissions, may be null.
+     * @param settings The settings, may be null.
+     * @param messageUuid The item acted on, may be null.
+     * @param until When a ban or mute ends (ms), 0 for never.
+     * @param epochKeys The epoch commitment, null for none.
+     * @param session The actor's session key pair.
+     * @return The entry.
+     */
+    public static ChatEntry create(ChatAddress chat, ChatState head, ChatEntryType type, PeerAddress actor, PeerAddress target, SpaceRole role,
+                                    List<SpacePermission> permissions, ChatSettings settings, UUID messageUuid, long until, byte[] epochKeys, SigningKeyPair session)
+    {
         long seq = head == null ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.getHash() == null ? new byte[0] : head.getHash();
         long time = System.currentTimeMillis();
-        ChatEntry unsigned = new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(), new byte[0]);
-        return new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, time, session.publicKey(), session.sign(unsigned.tbs()));
+        ChatEntry unsigned = new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, epochKeys, time, session.publicKey(), new byte[0]);
+        return new ChatEntry(chat, seq, prev, type, actor, target, role, permissions, settings, messageUuid, until, epochKeys, time, session.publicKey(), session.sign(unsigned.tbs()));
     }
 
     @Override
