@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.spaces;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -142,16 +143,27 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
             throw invalid("The entry is older than the log's head");
         }
 
+        String type = ((Enum<?>) entry.type()).name();
+        String epochRefusal = this.checkEpoch(type, entry.epochKeys());
+        if(epochRefusal != null)
+        {
+            throw invalid(epochRefusal);
+        }
+
         String refusal = this.check(this.at(entry.time()), entry);
         if(refusal != null)
         {
             throw invalid(refusal);
         }
 
-        String type = ((Enum<?>) entry.type()).name();
         S settings = type.equals("CREATE") || type.equals("SETTINGS") ? (S) entry.settings() : this.settings;
         SpaceMembership membership = this.membership.apply(type, entry.actor(), entry.target(), entry.role(), entry.permissions(), entry.time(),
                 entry.until(), this.keepsMembers());
+        if(entry.epochKeys().length > 0)
+        {
+            membership = membership.withEpoch(entry.epochKeys());
+        }
+
         Set<String> pinned = new HashSet<>(this.pinned);
         Set<String> removed = new HashSet<>(this.removed);
         String item = entry.itemUuid() == null ? null : entry.itemUuid().toString();
@@ -168,6 +180,43 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
 
         return this.next(settings, membership, Collections.unmodifiableSet(pinned), Collections.unmodifiableSet(removed),
                 this.deleted || type.equals("DELETE"), entry.seq(), entry.hash(), entry.time(), this.clock, entry);
+    }
+
+    /**
+     * Decides an entry's epoch commitment. A private space's CREATE commits to epoch 1 and each REKEY to an epoch past
+     * every earlier one, so the log names exactly one set of keys per epoch and members check the secrets they are
+     * sent against it. Public spaces have no epochs.
+     *
+     * @param type The entry's type.
+     * @param epochKeys Its commitment, possibly empty.
+     * @return Why it is refused, null if allowed.
+     */
+    private String checkEpoch(String type, byte[] epochKeys)
+    {
+        boolean commits = type.equals("CREATE") || type.equals("REKEY");
+        if(!this.space.isPrivate() || !commits)
+        {
+            return epochKeys.length == 0 ? null : "Only a private space's create and rekey entries name an epoch's keys";
+        }
+
+        long epoch = SpaceCryptography.epochOf(epochKeys);
+        if(type.equals("CREATE") ? epoch != 1 : epoch <= this.membership.lastEpoch())
+        {
+            return "A private space's create names epoch 1, and each rekey a later epoch, with its keys";
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns the commitment the log made to an epoch's keys.
+     *
+     * @param epoch The epoch.
+     * @return The commitment, null if the log names none.
+     */
+    public byte[] getEpochKeys(long epoch)
+    {
+        return this.membership.epochs().get(epoch);
     }
 
     @Override
