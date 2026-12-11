@@ -6,6 +6,7 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.boards.BoardMode;
 import net.nosial.socialbox.enums.spaces.SpacePosting;
+import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.files.FileReference;
 
 /**
@@ -28,11 +29,33 @@ import net.nosial.socialbox.objects.files.FileReference;
  * @param cleanup Auto Cleanup, content inactive for longer than this is removed by the origin (ms); 0 keeps it. On by
  *                default (two weeks); pinned content and governance are always kept.
  * @param picture The board's display picture (core section 12.1), a file of the board's container; null if none.
+ * @param newcomerWait The seconds after an author's first item on a public board before its items may carry files, links
+ *                     or shared items, 0 to 604,800.
  */
 public record BoardSettings(String title, String description, SpacePosting posting, boolean comments, boolean votes, boolean media, boolean remote,
-                            boolean listed, long cleanup, FileReference picture) implements SpaceSettingsInterface
+                            boolean listed, long cleanup, FileReference picture, int newcomerWait) implements SpaceSettingsInterface
 {
     public static final long DEFAULT_CLEANUP = ProtocolConstant.SPACE_DEFAULT_CLEANUP.getDefault();
+
+    /**
+     * Creates settings without a newcomer wait.
+     *
+     * @param title The title.
+     * @param description The description, may be null.
+     * @param posting Who posts.
+     * @param comments Whether comments are allowed.
+     * @param votes Whether votes are allowed.
+     * @param media Whether posts carry files.
+     * @param remote Whether accounts of other servers take part.
+     * @param listed Whether the directory lists it.
+     * @param cleanup The Auto Cleanup (ms), 0 to keep content.
+     * @param picture The picture, null for none.
+     */
+    public BoardSettings(String title, String description, SpacePosting posting, boolean comments, boolean votes, boolean media, boolean remote, boolean listed,
+                         long cleanup, FileReference picture)
+    {
+        this(title, description, posting, comments, votes, media, remote, listed, cleanup, picture, 0);
+    }
 
     /**
      * Creates settings with the default Auto Cleanup.
@@ -77,7 +100,8 @@ public record BoardSettings(String title, String description, SpacePosting posti
      */
     public BoardSettings withPicture(FileReference picture)
     {
-        return new BoardSettings(this.title, this.description, this.posting, this.comments, this.votes, this.media, this.remote, this.listed, this.cleanup, picture);
+        return new BoardSettings(this.title, this.description, this.posting, this.comments, this.votes, this.media, this.remote, this.listed, this.cleanup, picture,
+                this.newcomerWait);
     }
 
     /**
@@ -142,7 +166,7 @@ public record BoardSettings(String title, String description, SpacePosting posti
         }
 
         return new BoardSettings(this.title, this.description, mode == BoardMode.BROADCAST ? SpacePosting.ADMINS : SpacePosting.EVERYONE, this.comments,
-                this.votes, this.media, this.remote, this.listed, this.cleanup, this.picture);
+                this.votes, this.media, this.remote, this.listed, this.cleanup, this.picture, this.newcomerWait);
     }
 
     /**
@@ -155,11 +179,12 @@ public record BoardSettings(String title, String description, SpacePosting posti
     {
         return Validate.text(this.title, (int) ProtocolConstant.SPACE_MAX_TITLE.getDefault()) &&
                 this.posting != null && (this.description == null || this.description.length() <= ProtocolConstant.SPACE_MAX_DESCRIPTION.getDefault()) && this.cleanup >= 0 &&
-                (this.picture == null || this.picture.isWellFormed());
+                this.newcomerWait >= 0 && this.newcomerWait <= ChatSettings.MAX_NEWCOMER_WAIT && (this.picture == null || this.picture.isWellFormed());
     }
 
     /**
-     * Writes the settings' canonical bytes; the picture comes last, as {@code bool(present) [|| picture]}.
+     * Writes the settings' canonical bytes; the picture follows the cleanup as {@code bool(present) [|| picture]}, and the
+     * newcomer wait comes last.
      *
      * @param writer The writer.
      * @return The writer.
@@ -168,6 +193,6 @@ public record BoardSettings(String title, String description, SpacePosting posti
     {
         writer.str(this.title).str(this.description).str(this.posting.getName()).bool(this.comments).bool(this.votes).bool(this.media)
                 .bool(this.remote).bool(this.listed).integer(this.cleanup);
-        return FileReference.writeOptional(writer, this.picture);
+        return FileReference.writeOptional(writer, this.picture).integer(this.newcomerWait);
     }
 }
