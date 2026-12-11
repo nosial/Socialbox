@@ -44,6 +44,7 @@ import net.nosial.socialbox.client.methods.NotificationsMethods;
 import net.nosial.socialbox.client.methods.PicturesMethods;
 import net.nosial.socialbox.client.methods.SettingsMethods;
 import net.nosial.socialbox.client.methods.SyncMethods;
+import net.nosial.socialbox.client.methods.ReportsMethods;
 import net.nosial.socialbox.client.methods.UpdatesMethods;
 import net.nosial.socialbox.client.methods.VerificationMethods;
 import net.nosial.socialbox.client.objects.IdentityFile;
@@ -174,6 +175,7 @@ public final class SocialboxClient implements AutoCloseable
     private final VerificationMethods verification;
     private final SyncMethods sync;
     private final UpdatesMethods updates;
+    private final ReportsMethods reports;
     private final ContactsMethods contacts;
     private final TransparencyMethods transparency;
     private final FilesMethods files;
@@ -234,6 +236,7 @@ public final class SocialboxClient implements AutoCloseable
         this.verification = new VerificationMethods(this);
         this.sync = new SyncMethods(this, this.syncHeads);
         this.updates = new UpdatesMethods(this);
+        this.reports = new ReportsMethods(this);
         this.contacts = new ContactsMethods(this);
         this.transparency = new TransparencyMethods(this);
         this.files = new FilesMethods(this);
@@ -595,6 +598,7 @@ public final class SocialboxClient implements AutoCloseable
     public Object call(StandardMethod method, Map<String, Object> parameters, long timeoutMillis)
     {
         int restarts = 0;
+        boolean refilled = false;
         for(int attempt = 1; ; attempt++)
         {
             RpcState.Pending pending = this.start(method, parameters);
@@ -618,6 +622,14 @@ public final class SocialboxClient implements AutoCloseable
             }
             catch(RpcException e)
             {
+                if(!refilled && this.refill(method, e))
+                {
+                    // A spent budget the call never ran against; sent once more after the refill
+                    refilled = true;
+                    attempt--;
+                    continue;
+                }
+
                 // The server refused the sequence number, authenticated, and said where its window stands. The counter
                 // continues after it, so this session's next requests are accepted. Only a "stale" refusal (below the
                 // window, so the call never ran) is sent again; a "seen" one may be a duplicate of a call that ran and
@@ -644,6 +656,47 @@ public final class SocialboxClient implements AutoCloseable
                     throw e;
                 }
             }
+            catch(SocialboxException e)
+            {
+                if(refilled || !this.refill(method, e))
+                {
+                    throw e;
+                }
+
+                refilled = true;
+                attempt--;
+            }
+        }
+    }
+
+    /**
+     * Answers a {@code RATE_LIMITED} refusal that offers a refill (PROTOCOL.md section 11) by solving its proof of work
+     * and calling {@code sessionsRefill}. Class budgets are charged before a method runs, so the refused call never ran
+     * and may be sent again.
+     *
+     * @param method The refused call's method.
+     * @param error The refusal.
+     * @return True if the budgets were refilled.
+     */
+    private boolean refill(StandardMethod method, SocialboxException error)
+    {
+        if(error.getError() != StandardError.RATE_LIMITED || method == StandardMethod.SESSIONS_REFILL ||
+                !(error.getData() instanceof Map<?, ?> data) || !(data.get("refill") instanceof Map<?, ?> refill) ||
+                !(refill.get("challenge") instanceof String challenge) || !(refill.get("bits") instanceof Number bits) ||
+                bits.intValue() < 1 || bits.intValue() > ProofOfWork.MAX_BITS)
+        {
+            return false;
+        }
+
+        try
+        {
+            long solution = ProofOfWork.solve(Base64Url.decode(challenge), bits.intValue());
+            this.call(StandardMethod.SESSIONS_REFILL, Map.of("solution", solution), 0);
+            return true;
+        }
+        catch(SocialboxException | IllegalArgumentException e)
+        {
+            return false;
         }
     }
 
@@ -1650,6 +1703,16 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the report methods.
+     *
+     * @return The methods.
+     */
+    public ReportsMethods reports()
+    {
+        return this.reports;
+    }
+
+    /**
      * Returns the contacts, which are also the client's key pins.
      *
      * @return The contact methods.
@@ -2069,12 +2132,18 @@ public final class SocialboxClient implements AutoCloseable
         }
 
         List<byte[]> secrets = null;
+        CryptographyException broken = null;
         if(this.encryptionKeyPair != null && current.includes(this.identityKeyPair.publicKey()))
         {
             KeyBox box = this.getKeyBox(false);
-            if(box != null)
+            try
             {
-                secrets = SyncCryptography.openKeyBox(state, box, this.encryptionKeyPair);
+                secrets = box == null ? null : SyncCryptography.openKeyBox(state, box, this.encryptionKeyPair);
+            }
+            catch(CryptographyException e)
+            {
+                // A box another session made up; the account's own box may still open
+                broken = e;
             }
         }
 
@@ -2085,6 +2154,13 @@ public final class SocialboxClient implements AutoCloseable
             {
                 secrets = SyncCryptography.openKeyBox(state, box, this.identity.accountKexKeyPair());
             }
+        }
+
+        if(secrets == null && broken != null)
+        {
+            // Name who started it, so the account holder knows which session to revoke (revoking steps over it)
+            throw new CryptographyException(String.format("Generation %d (started by %s) does not open: %s", current.number(), current.signer(),
+                    broken.getMessage()), broken);
         }
 
         if(secrets == null || secrets.size() < current.number())
@@ -2243,13 +2319,39 @@ public final class SocialboxClient implements AutoCloseable
      */
     private AccountLogHead startGeneration(IdentityFile identity, Function<AccountState, List<AccountLogEntry>> preceding, Set<TypedKey> exclude)
     {
-        List<byte[]> secrets = this.requireKeyRing().getSecrets();
+        List<byte[]> secrets;
+        long chainFrom = 0;
+        try
+        {
+            secrets = this.requireKeyRing().getSecrets();
+        }
+        catch(CryptographyException e)
+        {
+            // The newest generation's boxes or link do not open, so a session made it up. The account key steps over it,
+            // chaining from the newest generation this session still holds, and that one stays readable by every device
+            // shortcut: generations newer than this session's ring but older than the broken one become void too; fetch older
+            // account boxes by generation if that loses data in practice
+            secrets = this.keyRing.getSecrets();
+            chainFrom = secrets.size();
+            if(identity == null || chainFrom == 0)
+            {
+                throw e;
+            }
+        }
+
         for(int attempt = 1; ; attempt++)
         {
             AccountState state = this.resolveOwnState();
             SigningKeyPair signer = identity != null ? identity.accountKeyPair() : this.identityKeyPair;
-            SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(this.address, state, preceding.apply(state), exclude, secrets.isEmpty() ? null : secrets.getLast(), signer);
+            SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(this.address, state, preceding.apply(state), exclude,
+                    secrets.isEmpty() ? null : secrets.getLast(), chainFrom, signer);
             List<byte[]> all = new ArrayList<>(secrets);
+            while(all.size() < state.getGenerations().size())
+            {
+                // The generations stepped over are void and hold no secret
+                all.add(null);
+            }
+
             all.add(draft.secret());
             try
             {
