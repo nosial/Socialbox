@@ -15,6 +15,9 @@ import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,6 +25,7 @@ public final class SpaceCryptography
 {
     public static final int SECRET_LENGTH = 32;
     public static final int NONCE_LENGTH = 16;
+    public static final int EPOCH_KEYS_LENGTH = 8 + 32 + 32;
 
     private SpaceCryptography()
     {
@@ -104,8 +108,7 @@ public final class SpaceCryptography
      */
     public static String name(SpaceType type, String domain, byte[] nonce, TypedKey accessKey, TypedKey adminKey)
     {
-        return Cryptography.hashHex(LpWriter.label(type.nameLabel()).str(domain).lp(nonce).key(accessKey).key(adminKey)
-                .toByteArray());
+        return Cryptography.hashHex(LpWriter.label(type.nameLabel()).str(domain).lp(nonce).key(accessKey).key(adminKey).toByteArray());
     }
 
     /**
@@ -121,8 +124,7 @@ public final class SpaceCryptography
      */
     public static byte[] proofInput(SpaceAddressInterface space, long epoch, UUID session, String method, byte[] digest, long time)
     {
-        return LpWriter.label(space.spaceType().accessLabel()).str(space.toString()).integer(epoch).uuid(session).str(method).lp(digest)
-                .integer(time).toByteArray();
+        return LpWriter.label(space.spaceType().accessLabel()).str(space.toString()).integer(epoch).uuid(session).str(method).lp(digest).integer(time).toByteArray();
     }
 
     /**
@@ -260,6 +262,84 @@ public final class SpaceCryptography
     public static byte[] digestRekey(long epoch, TypedKey accessKey, TypedKey adminKey)
     {
         return digest(new LpWriter().integer(epoch).key(accessKey).key(adminKey));
+    }
+
+
+    /**
+     * Builds the commitment a private space's {@code create} or {@code rekey} log entry makes to the public keys of the
+     * epoch it starts. Members take secrets only when they derive to the keys the signed log names, whoever sent them.
+     *
+     * @param epoch The epoch.
+     * @param accessKey The epoch's access key.
+     * @param adminKey The epoch's administrator key.
+     * @return The commitment.
+     */
+    public static byte[] epochKeys(long epoch, TypedKey accessKey, TypedKey adminKey)
+    {
+        return ByteBuffer.allocate(EPOCH_KEYS_LENGTH).putLong(epoch).put(keyHash(accessKey)).put(keyHash(adminKey)).array();
+    }
+
+    /**
+     * Builds the commitment to the epoch of a member's full secrets (member and administrator).
+     *
+     * @param type The type of space.
+     * @param nonce The creation nonce.
+     * @param secrets The secrets, with the administrator secret.
+     * @return The commitment.
+     */
+    public static byte[] epochKeys(SpaceType type, byte[] nonce, SpaceSecrets secrets)
+    {
+        return epochKeys(secrets.epoch(), accessKey(type, nonce, secrets.epoch(), secrets.member()).publicKey(),
+                adminKey(type, nonce, secrets.epoch(), secrets.admin()).publicKey());
+    }
+
+    /**
+     * Returns the epoch a commitment names.
+     *
+     * @param epochKeys The commitment.
+     * @return The epoch, -1 if malformed.
+     */
+    public static long epochOf(byte[] epochKeys)
+    {
+        return epochKeys == null || epochKeys.length != EPOCH_KEYS_LENGTH ? -1 : ByteBuffer.wrap(epochKeys).getLong();
+    }
+
+    /**
+     * Returns whether secrets derive to the keys a commitment names: the member secret to its access key, and the
+     * administrator secret, when present, to its administrator key.
+     *
+     * @param type The type of space.
+     * @param nonce The creation nonce.
+     * @param secrets The secrets.
+     * @param epochKeys The commitment, null if the log names none.
+     * @return True if they match.
+     */
+    public static boolean matches(SpaceType type, byte[] nonce, SpaceSecrets secrets, byte[] epochKeys)
+    {
+        if(secrets == null || secrets.member() == null || epochOf(epochKeys) != secrets.epoch())
+        {
+            return false;
+        }
+
+        byte[] access = keyHash(accessKey(type, nonce, secrets.epoch(), secrets.member()).publicKey());
+        if(!MessageDigest.isEqual(access, Arrays.copyOfRange(epochKeys, 8, 40)))
+        {
+            return false;
+        }
+
+        return secrets.admin() == null || MessageDigest.isEqual(keyHash(adminKey(type, nonce, secrets.epoch(), secrets.admin()).publicKey()),
+                Arrays.copyOfRange(epochKeys, 40, EPOCH_KEYS_LENGTH));
+    }
+
+    /**
+     * Generates a hash for the given TypedKey.
+     *
+     * @param key the TypedKey object to be hashed
+     * @return a byte array representing the hash of the provided key
+     */
+    private static byte[] keyHash(TypedKey key)
+    {
+        return Cryptography.hash(new LpWriter().key(key).toByteArray());
     }
 
     /**
