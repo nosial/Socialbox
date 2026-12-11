@@ -490,7 +490,8 @@ public final class InboxMethods extends AbstractMethods
         List<MailboxEntry> unwanted = new ArrayList<>();
         for(MailboxEntry entry : entries)
         {
-            if(entry.summary() == null || entry.stamp() == null || entry.verification().status() != MessageVerification.Status.VERIFIED)
+            // Unverified entries count as from the sender they claim, so breaking the stamp never gets past a block or rule
+            if(entry.summary() == null || entry.stamp() == null)
             {
                 continue;
             }
@@ -498,7 +499,7 @@ public final class InboxMethods extends AbstractMethods
             ContactRule rule = rules.get(entry.stamp().sender());
             InboxCategory category = categoryOf(entry);
             boolean mutedThread = category == InboxCategory.NOTIFICATION && entry.summary().threadUuid() != null &&
-                    muted.contains(entry.summary().threadUuid().toString());
+                    muted.contains(muteName(entry.stamp().sender(), entry.summary().threadUuid()));
             boolean blocked = !entry.stamp().sender().equals(self) && this.client.contacts().isBlocked(entry.stamp().sender());
             if(blocked || (rule != null && rule.blocks(category)) || mutedThread)
             {
@@ -611,7 +612,8 @@ public final class InboxMethods extends AbstractMethods
      */
     public static InboxCategory categoryOf(MailboxEntry entry)
     {
-        if(entry.summary() != null && entry.summary().type() != null && entry.summary().type() != InboxMessageType.UNKNOWN)
+        if(entry.summary() != null && entry.summary().type() != null && entry.summary().type() != InboxMessageType.UNKNOWN &&
+                entry.summary().type().getCategory() == entry.item().category())
         {
             return entry.summary().type().getCategory();
         }
@@ -1339,9 +1341,15 @@ public final class InboxMethods extends AbstractMethods
             throw new IllegalArgumentException("A folder cannot move inside itself or deeper than " + FolderTree.MAX_DEPTH + " levels");
         }
 
-        Folder updated = folder.with(name, parentUuid);
-        this.client.sync().put(FOLDERS, folder.folderUuid().toString(), Codec.encode(Encoding.MSGPACK, updated));
-        return updated;
+        // Applied to the newest copy, so a change another device made meanwhile is not undone
+        byte[] written = this.client.sync().update(FOLDERS, folder.folderUuid().toString(), current -> current == null ? null :
+                Codec.encode(Encoding.MSGPACK, Codec.decode(Encoding.MSGPACK, current, Folder.class).with(name, parentUuid)));
+        if(written == null)
+        {
+            throw new IllegalArgumentException("The folder was deleted");
+        }
+
+        return Codec.decode(Encoding.MSGPACK, written, Folder.class);
     }
 
     /**
@@ -1425,7 +1433,7 @@ public final class InboxMethods extends AbstractMethods
      */
     public void setRoute(InboxCategory category, UUID folderUuid)
     {
-        this.setPreferences(this.getPreferences().withRoute(category, folderUuid));
+        this.changePreferences(preferences -> preferences.withRoute(category, folderUuid));
     }
 
     /**
@@ -1437,21 +1445,20 @@ public final class InboxMethods extends AbstractMethods
      */
     public void setSharedRoute(SharedCategory category, UUID folderUuid)
     {
-        this.setPreferences(this.getPreferences().withSharedRoute(category, folderUuid));
+        this.changePreferences(preferences -> preferences.withSharedRoute(category, folderUuid));
     }
 
     /**
-     * Stores the filing preferences, removing the record when they are the defaults.
+     * Changes the filing preferences from their current value, so a route another device set meanwhile is kept; the
+     * record is removed when they are the defaults.
      */
-    private void setPreferences(InboxPreferences preferences)
+    private void changePreferences(UnaryOperator<InboxPreferences> change)
     {
-        if(preferences.routing().isEmpty())
+        this.client.sync().update(PREFERENCES, ROUTING, current ->
         {
-            this.client.sync().delete(PREFERENCES, ROUTING);
-            return;
-        }
-
-        this.client.sync().put(PREFERENCES, ROUTING, Codec.encode(Encoding.MSGPACK, preferences));
+            InboxPreferences next = change.apply(current == null ? InboxPreferences.DEFAULT : Codec.decode(Encoding.MSGPACK, current, InboxPreferences.class));
+            return next.routing().isEmpty() ? null : Codec.encode(Encoding.MSGPACK, next);
+        });
     }
 
     /**
@@ -1513,24 +1520,34 @@ public final class InboxMethods extends AbstractMethods
     {
         if(muted)
         {
-            this.client.sync().put(MUTES, threadUuid.toString(), Codec.encode(Encoding.MSGPACK, new MutedThread(threadUuid, sender,
+            this.client.sync().put(MUTES, muteName(sender, threadUuid), Codec.encode(Encoding.MSGPACK, new MutedThread(threadUuid, sender,
                     System.currentTimeMillis())));
         }
         else
         {
-            this.client.sync().delete(MUTES, threadUuid.toString());
+            this.client.sync().delete(MUTES, muteName(sender, threadUuid));
         }
     }
 
     /**
-     * Returns whether the account unsubscribed from a notification thread.
+     * Returns whether the account unsubscribed from a sender's notification thread.
      *
      * @param threadUuid The thread.
+     * @param sender Its sender.
      * @return True if muted.
      */
-    public boolean isThreadMuted(UUID threadUuid)
+    public boolean isThreadMuted(UUID threadUuid, PeerAddress sender)
     {
-        return threadUuid != null && this.client.sync().get(MUTES, threadUuid.toString()) != null;
+        return threadUuid != null && sender != null && this.client.sync().get(MUTES, muteName(sender, threadUuid)) != null;
+    }
+
+    /**
+     * Names a muted thread by its sender too, since anyone can send under any thread id and muting one sender's
+     * thread must never drop another's.
+     */
+    private static String muteName(PeerAddress sender, UUID threadUuid)
+    {
+        return sender + "/" + threadUuid;
     }
 
     /**
