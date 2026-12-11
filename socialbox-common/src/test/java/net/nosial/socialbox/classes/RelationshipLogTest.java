@@ -82,7 +82,7 @@ public class RelationshipLogTest
         RelationshipEntry first = RelationshipEntry.create(ADDRESS, null, RelationshipEntryType.BLOCK, tag, null, session);
         log.apply(state, first);
         AccountState revoked = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_REVOKE, session.publicKey(), null, null,
-                first.head(), null, account));
+                first.head(), null, 0, account));
 
         // What it signed before still replays
         RelationshipLog replayed = RelationshipLog.blocks(ADDRESS).apply(revoked, List.of(first));
@@ -98,7 +98,7 @@ public class RelationshipLogTest
 
         // A list whose entry differs from the head a revocation named is refused, whoever signed it
         AccountState named = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_REVOKE, session.publicKey(), null, null,
-                first.head(), null, account));
+                first.head(), null, 0, account));
         RelationshipEntry rewritten = RelationshipEntry.create(ADDRESS, null, RelationshipEntryType.BLOCK, tag, null, other);
         assertIntegrity(() -> RelationshipLog.blocks(ADDRESS).apply(named, rewritten));
 
@@ -115,9 +115,9 @@ public class RelationshipLogTest
         AccountState state = withSession(account, SigningKeyPair.generate());
         RelationshipHead head = new RelationshipHead(0, new byte[32], 1);
         assertFalse(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
-                KeyExchangeKeyPair.generate().publicKey(), null, head, null, account).isWellFormed());
+                KeyExchangeKeyPair.generate().publicKey(), null, head, null, 0, account).isWellFormed());
         assertFalse(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_REVOKE, SigningKeyPair.generate().publicKey(), null, null,
-                new RelationshipHead(0, new byte[3], 1), null, account).isWellFormed());
+                new RelationshipHead(0, new byte[3], 1), null, 0, account).isWellFormed());
     }
 
     @Test

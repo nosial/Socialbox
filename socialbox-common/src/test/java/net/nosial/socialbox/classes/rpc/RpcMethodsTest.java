@@ -33,6 +33,15 @@ public class RpcMethodsTest
     {
         assertEquals(0xb5a0c0de00000001L, RpcMethods.interfaceOf(FunctionSet.CORE));
         assertEquals(0xb5a0c0de00000007L, RpcMethods.interfaceOf(FunctionSet.BOTS));
+        assertEquals(0xb5a0c0de00000008L, RpcMethods.interfaceOf(FunctionSet.REPORTS));
+        assertEquals(0, RpcMethods.entry(StandardMethod.REPORTS_CREATE).ordinal());
+        for(FunctionSet set : FunctionSet.values())
+        {
+            if(set != FunctionSet.UNKNOWN)
+            {
+                assertTrue(RpcMethods.interfaceOf(set) != RpcMethods.SESSION_INTERFACE && RpcMethods.interfaceOf(set) != RpcMethods.LISTENER_INTERFACE, set.getName());
+            }
+        }
         assertEquals(0, RpcMethods.entry(StandardMethod.PING).ordinal());
         assertEquals(0, RpcMethods.entry(StandardMethod.FILES_CREATE).ordinal());
     }

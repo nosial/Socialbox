@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.classes;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
@@ -381,9 +382,10 @@ public class PrivateReplayTest
         {
             long seq = this.head.getSeq() + 1;
             byte[] prev = this.head.getHash() == null ? new byte[0] : this.head.getHash();
-            ChatEntry unsigned = new ChatEntry(CHAT, seq, prev, type, actor, target, null, null, settings, messageUuid, until, time, key.publicKey(),
+            byte[] epochKeys = type == ChatEntryType.CREATE ? SpaceCryptography.epochKeys(1, key.publicKey(), key.publicKey()) : null;
+            ChatEntry unsigned = new ChatEntry(CHAT, seq, prev, type, actor, target, null, null, settings, messageUuid, until, epochKeys, time, key.publicKey(),
                     new byte[0]);
-            return new ChatEntry(CHAT, seq, prev, type, actor, target, null, null, settings, messageUuid, until, time, key.publicKey(),
+            return new ChatEntry(CHAT, seq, prev, type, actor, target, null, null, settings, messageUuid, until, epochKeys, time, key.publicKey(),
                     key.sign(unsigned.tbs()));
         }
 
@@ -502,8 +504,9 @@ public class PrivateReplayTest
             long seq = this.head.getSeq() + 1;
             byte[] prev = this.head.getHash() == null ? new byte[0] : this.head.getHash();
             SigningKeyPair key = this.keys(actor);
-            BoardEntry unsigned = new BoardEntry(BOARD, seq, prev, type, actor, target, null, null, settings, itemUuid, until, this.clock, key.publicKey(), new byte[0]);
-            BoardEntry entry = new BoardEntry(BOARD, seq, prev, type, actor, target, null, null, settings, itemUuid, until, this.clock, key.publicKey(), key.sign(unsigned.tbs()));
+            byte[] epochKeys = type == BoardEntryType.CREATE ? SpaceCryptography.epochKeys(1, key.publicKey(), key.publicKey()) : null;
+            BoardEntry unsigned = new BoardEntry(BOARD, seq, prev, type, actor, target, null, null, settings, itemUuid, until, epochKeys, this.clock, key.publicKey(), new byte[0]);
+            BoardEntry entry = new BoardEntry(BOARD, seq, prev, type, actor, target, null, null, settings, itemUuid, until, epochKeys, this.clock, key.publicKey(), key.sign(unsigned.tbs()));
             this.emit(new BoardRecord(entry, null, null, null));
             try
             {
