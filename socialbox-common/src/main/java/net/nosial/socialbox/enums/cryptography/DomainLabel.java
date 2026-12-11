@@ -205,9 +205,15 @@ public enum DomainLabel
     INBOX_STAMP("inbox-stamp"),
 
     /**
-     * The receipt a recipient's server signs with its host key for an accepted delivery.
+     * A leaf of a tree of inbox receipts, one accepted delivery.
      */
     INBOX_RECEIPT("inbox-receipt"),
+
+    /**
+     * The root of a tree of inbox receipts, which a recipient's server signs with its host key once for the deliveries
+     * it accepted together.
+     */
+    INBOX_RECEIPTS("inbox-receipts"),
 
     /**
      * An entry of a board's log, signed by a member's session.

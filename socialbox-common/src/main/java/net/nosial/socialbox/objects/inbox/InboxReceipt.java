@@ -1,6 +1,8 @@
 package net.nosial.socialbox.objects.inbox;
 
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.MerkleLog;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.interfaces.SignedInterface;
@@ -8,25 +10,56 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
- * The receipt a recipient's server signs with its host key when it accepts a delivery, in the form below.
+ * The receipt a recipient's server gives when it accepts a delivery (inbox section 3). The server signs once for every
+ * delivery it accepts in one call, over the root of a Merkle tree of their receipts, and each receipt carries its
+ * inclusion proof.
  * <pre>
- *     inbox-receipt(a host key of the recipient's domain) = {recipient: str, delivery_uuid: bytes, received: int}
+ *     leaf = H(0x00 || label("inbox-receipt") || str(recipient) || uuid(delivery_uuid) || int(received))
+ *     inbox-receipts(a host key of the recipient's domain) = {root: bytes, size: int}
  * </pre>
  * The sender checks it against the recipient's domain, so its own server cannot claim a delivery that never happened.
  *
  * @param recipient The recipient.
  * @param deliveryUuid The delivery.
  * @param received When it was accepted (ms).
- * @param hostKey The host key that signed it.
+ * @param index The receipt's place among those signed together.
+ * @param size How many receipts were signed together.
+ * @param root The root of their tree.
+ * @param path The receipt's inclusion proof under the root.
+ * @param hostKey The host key that signed the root.
  * @param signature The signature.
  */
-public record InboxReceipt(PeerAddress recipient, UUID deliveryUuid, long received, TypedKey hostKey, byte[] signature) implements SignedInterface
+public record InboxReceipt(PeerAddress recipient, UUID deliveryUuid, long received, int index, int size, byte[] root, List<byte[]> path,
+                           TypedKey hostKey, byte[] signature) implements SignedInterface
 {
+    public static final int MAX_SIZE = 16_384;
+
     /**
-     * Creates a signed receipt.
+     * Normalizes the path.
+     */
+    public InboxReceipt
+    {
+        path = path == null ? List.of() : List.copyOf(path);
+    }
+
+    /**
+     * What one receipt states before it is signed.
+     *
+     * @param recipient The recipient.
+     * @param deliveryUuid The delivery.
+     * @param received When it was accepted (ms).
+     */
+    public record Entry(PeerAddress recipient, UUID deliveryUuid, long received)
+    {
+    }
+
+    /**
+     * Creates the receipt of one delivery.
      *
      * @param recipient The recipient.
      * @param deliveryUuid The delivery.
@@ -36,8 +69,62 @@ public record InboxReceipt(PeerAddress recipient, UUID deliveryUuid, long receiv
      */
     public static InboxReceipt create(PeerAddress recipient, UUID deliveryUuid, long received, SigningKeyPair hostKeyPair)
     {
-        InboxReceipt unsigned = new InboxReceipt(recipient, deliveryUuid, received, hostKeyPair.publicKey(), new byte[0]);
-        return new InboxReceipt(recipient, deliveryUuid, received, hostKeyPair.publicKey(), hostKeyPair.sign(unsigned.tbs()));
+        return createAll(List.of(new Entry(recipient, deliveryUuid, received)), hostKeyPair).getFirst();
+    }
+
+    /**
+     * Creates the receipts of deliveries accepted together, with one signature over their tree's root.
+     *
+     * @param entries The receipts' statements, 1 to {@link #MAX_SIZE}.
+     * @param hostKeyPair The host key pair.
+     * @return The receipts, in the order given.
+     */
+    public static List<InboxReceipt> createAll(List<Entry> entries, SigningKeyPair hostKeyPair)
+    {
+        if(entries.isEmpty() || entries.size() > MAX_SIZE)
+        {
+            throw new IllegalArgumentException("Between 1 and " + MAX_SIZE + " receipts are signed together");
+        }
+
+        MerkleLog tree = new MerkleLog();
+        for(Entry entry : entries)
+        {
+            tree.append(leaf(entry.recipient(), entry.deliveryUuid(), entry.received()));
+        }
+
+        int size = entries.size();
+        byte[] root = tree.root(size);
+        byte[] signature = hostKeyPair.sign(signed(root, size, hostKeyPair.publicKey()));
+        List<InboxReceipt> receipts = new ArrayList<>(size);
+        for(int index = 0; index < size; index++)
+        {
+            Entry entry = entries.get(index);
+            receipts.add(new InboxReceipt(entry.recipient(), entry.deliveryUuid(), entry.received(), index, size, root, tree.inclusion(index, size),
+                    hostKeyPair.publicKey(), signature));
+        }
+
+        return receipts;
+    }
+
+    /**
+     * Returns the leaf hash of a receipt's statement.
+     *
+     * @param recipient The recipient.
+     * @param deliveryUuid The delivery.
+     * @param received When it was accepted (ms).
+     * @return The leaf hash.
+     */
+    public static byte[] leaf(PeerAddress recipient, UUID deliveryUuid, long received)
+    {
+        return MerkleLog.leafHash(LpWriter.label(DomainLabel.INBOX_RECEIPT).str(recipient).uuid(deliveryUuid).integer(received).toByteArray());
+    }
+
+    /**
+     * The bytes signed for a tree of receipts.
+     */
+    private static byte[] signed(byte[] root, int size, TypedKey hostKey)
+    {
+        return LpWriter.label(DomainLabel.INBOX_RECEIPTS).lp(root).integer(size).key(hostKey).toByteArray();
     }
 
     /**
@@ -46,21 +133,21 @@ public record InboxReceipt(PeerAddress recipient, UUID deliveryUuid, long receiv
     @Override
     public byte[] tbs()
     {
-        return LpWriter.label(DomainLabel.INBOX_RECEIPT)
-                .str(this.recipient)
-                .uuid(this.deliveryUuid)
-                .integer(this.received)
-                .key(this.hostKey)
-                .toByteArray();
+        return signed(this.root, this.size, this.hostKey);
     }
 
     /**
-     * {@inheritDoc}
+     * Returns whether the receipt is in the signed tree, before its signature is checked.
+     *
+     * @return True if its statement is a leaf of the tree at its index.
      */
     @Override
     public boolean isWellFormed()
     {
-        return this.recipient != null && Uuids.isValid(this.deliveryUuid);
+        return this.recipient != null && Uuids.isValid(this.deliveryUuid) && this.size >= 1 && this.size <= MAX_SIZE && this.index >= 0 &&
+                this.index < this.size && this.root != null && this.root.length == Cryptography.HASH_LENGTH &&
+                this.path.stream().allMatch(hash -> hash != null && hash.length == Cryptography.HASH_LENGTH) &&
+                MerkleLog.verifyInclusion(leaf(this.recipient, this.deliveryUuid, this.received), this.index, this.size, this.root, this.path);
     }
 
     /**

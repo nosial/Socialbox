@@ -41,6 +41,8 @@ import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.inbox.InboxReceipt;
+import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.inbox.Delivery;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
@@ -60,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -105,11 +108,12 @@ public final class InboxMethods extends AbstractMethods
      * Sends sealed deliveries.
      *
      * @param deliveries The deliveries.
-     * @return Their outcomes.
+     * @return Their outcomes. A delivery the server calls delivered without a valid receipt from the recipient's
+     *         domain is answered as failed.
      */
     public List<DeliveryResult> send(List<Delivery> deliveries)
     {
-        return List.of(this.call(StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class));
+        return this.checkReceipts(List.of(this.call(StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class)));
     }
 
     /**
@@ -150,11 +154,49 @@ public final class InboxMethods extends AbstractMethods
      * Returns the outcomes of queued deliveries to other domains.
      *
      * @param deliveryUuids The deliveries.
-     * @return The outcomes.
+     * @return The outcomes, checked like those of {@link #send}.
      */
     public List<DeliveryResult> listDeliveries(List<UUID> deliveryUuids)
     {
-        return List.of(this.call(StandardMethod.INBOX_LIST_DELIVERIES, parameters("delivery_uuids", deliveryUuids), DeliveryResult[].class));
+        return this.checkReceipts(List.of(this.call(StandardMethod.INBOX_LIST_DELIVERIES, parameters("delivery_uuids", deliveryUuids), DeliveryResult[].class)));
+    }
+
+    /**
+     * Checks the receipts of delivered outcomes (inbox section 3). A receipt must name the outcome's recipient and
+     * delivery, be in the tree it claims, and its root must be signed by a host key trusted for the recipient's domain.
+     * Each root is checked once. An outcome that fails is answered as failed, so a sender's own server cannot claim a
+     * delivery that never happened.
+     */
+    private List<DeliveryResult> checkReceipts(List<DeliveryResult> results)
+    {
+        Map<String, Boolean> roots = new HashMap<>();
+        List<DeliveryResult> checked = new ArrayList<>(results.size());
+        for(DeliveryResult result : results)
+        {
+            InboxReceipt receipt = result.receipt();
+            boolean valid = result.status() != DeliveryStatus.DELIVERED || (receipt != null && result.recipient() != null &&
+                    result.recipient().equals(receipt.recipient()) && Objects.equals(result.deliveryUuid(), receipt.deliveryUuid()) &&
+                    receipt.isWellFormed() && roots.computeIfAbsent(Base64Url.encode(receipt.hash()), hash -> this.trustedRoot(receipt)));
+            checked.add(valid ? result : new DeliveryResult(result.deliveryUuid(), result.recipient(), DeliveryStatus.FAILED,
+                    StandardError.INVALID_SIGNATURE.getCode(), "The delivery has no valid receipt from its recipient's domain", null, result.updated()));
+        }
+
+        return checked;
+    }
+
+    /**
+     * Whether a receipt root is signed by a host key trusted for the recipient's domain.
+     */
+    private boolean trustedRoot(InboxReceipt receipt)
+    {
+        try
+        {
+            return receipt.verifySignature() && this.client.getResolver().isTrustedKey(receipt.recipient().domain(), receipt.hostKey());
+        }
+        catch(SocialboxException | IllegalArgumentException e)
+        {
+            return false;
+        }
     }
 
     /**
