@@ -1,5 +1,7 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
+import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
@@ -10,6 +12,7 @@ import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatEntity;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
@@ -22,6 +25,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -143,6 +147,62 @@ public class ChatRulesTest
         assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), hello, ChatContent.text("Hi"), null));
     }
 
+    @Test
+    public void testPrivateLogCommitsToOneSetOfKeysPerEpoch()
+    {
+        ChatSettings settings = ChatSettings.privateGroup("Secret", null);
+        byte[] first = SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey());
+        assertThrows(VerificationException.class, () -> ChatState.empty(PRIVATE).apply(ChatEntry.create(PRIVATE, null, ChatEntryType.CREATE, OWNER,
+                null, null, null, settings, null, KEY)));
+        assertThrows(VerificationException.class, () -> ChatState.empty(CHAT).apply(ChatEntry.create(CHAT, null, ChatEntryType.CREATE, OWNER,
+                null, null, null, ChatSettings.group("Lounge", null), null, 0, first, KEY)));
+
+        ChatState state = created(PRIVATE, settings);
+        assertArrayEquals(first, state.getEpochKeys(1));
+        ChatState rekeyed = state.apply(ChatEntry.create(PRIVATE, state, ChatEntryType.REKEY, OWNER, null, null, null, null, null, 0,
+                SpaceCryptography.epochKeys(2, KEY.publicKey(), KEY.publicKey()), KEY));
+        assertEquals(2, SpaceCryptography.epochOf(rekeyed.getEpochKeys(2)));
+
+        assertThrows(VerificationException.class, () -> rekeyed.apply(ChatEntry.create(PRIVATE, rekeyed, ChatEntryType.REKEY, OWNER, null, null, null,
+                null, null, 0, SpaceCryptography.epochKeys(2, KEY.publicKey(), KEY.publicKey()), KEY)));
+        assertThrows(VerificationException.class, () -> rekeyed.apply(ChatEntry.create(PRIVATE, rekeyed, ChatEntryType.REKEY, OWNER, null, null, null,
+                null, null, KEY)));
+        assertThrows(VerificationException.class, () -> rekeyed.apply(ChatEntry.create(PRIVATE, rekeyed, ChatEntryType.SETTINGS, OWNER, null, null,
+                null, settings, null, 0, SpaceCryptography.epochKeys(3, KEY.publicKey(), KEY.publicKey()), KEY)));
+    }
+
+    @Test
+    public void testDirectRekeyCarriesAFullKeyForALaterEpoch()
+    {
+        ChatContent good = new ChatContent(null, null, null, null, null, null, new byte[32], 2, null);
+        ChatContent shortKey = new ChatContent(null, null, null, null, null, null, new byte[5], 2, null);
+        ChatContent firstEpoch = new ChatContent(null, null, null, null, null, null, new byte[32], 1, null);
+        ChatMessage rekey = ChatMessage.create("direct:00", MEMBER, ChatMessageType.REKEY, null, null, good, KEY);
+        assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, good, null));
+        assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, shortKey, null));
+        assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, firstEpoch, null));
+    }
+
+    @Test
+    public void testNewcomerWait()
+    {
+        ChatState state = created(CHAT, new ChatSettings("Lounge", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 0, true, true, true,
+                ChatSettings.DEFAULT_CLEANUP, null, 60));
+        ChatContent link = new ChatContent("look", List.of(new ChatEntity(ChatEntityType.LINK, 0, 4, "https://example.com", null)), null, null,
+                null, null, null, 0, null);
+        long now = 1_000_000;
+
+        assertEquals(0, ChatRules.newcomerWait(state, MEMBER, ChatContent.text("hello"), now, now));
+        assertEquals(60_000, ChatRules.newcomerWait(state, MEMBER, link, now, now));
+        assertEquals(60_000, ChatRules.newcomerWait(state, MEMBER, link, null, now));
+        assertEquals(10_000, ChatRules.newcomerWait(state, MEMBER, link, now - 50_000, now));
+        assertEquals(0, ChatRules.newcomerWait(state, MEMBER, link, now - 60_000, now));
+        assertEquals(0, ChatRules.newcomerWait(state, OWNER, link, now, now));
+        assertEquals(0, ChatRules.newcomerWait(created(CHAT, ChatSettings.group("Lounge", null)), MEMBER, link, now, now));
+        assertFalse(new ChatSettings("Lounge", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 0, true, true, true,
+                ChatSettings.DEFAULT_CLEANUP, null, ChatSettings.MAX_NEWCOMER_WAIT + 1).isValid());
+    }
+
     /**
      * Creates an initialized chat state by applying a create entry with the specified settings to an empty chat state.
      *
@@ -152,7 +212,8 @@ public class ChatRulesTest
      */
     private static ChatState created(ChatAddress chat, ChatSettings settings)
     {
-        return ChatState.empty(chat).apply(ChatEntry.create(chat, null, ChatEntryType.CREATE, OWNER, null, null, null, settings, null, KEY));
+        return ChatState.empty(chat).apply(ChatEntry.create(chat, null, ChatEntryType.CREATE, OWNER, null, null, null, settings, null, 0,
+                chat.isPrivate() ? SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey()) : null, KEY));
     }
 
     /**

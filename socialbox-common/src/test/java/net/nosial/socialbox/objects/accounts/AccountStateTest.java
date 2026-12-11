@@ -63,7 +63,7 @@ public class AccountStateTest
         AccountLogEntry entry = add(state, account, SigningKeyPair.generate().publicKey());
 
         AccountLogEntry changed = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(),
-                KeyExchangeKeyPair.generate().publicKey(), entry.members(), null, null, entry.time(), entry.signer(), entry.signature());
+                KeyExchangeKeyPair.generate().publicKey(), entry.members(), null, null, 0, entry.time(), entry.signer(), entry.signature());
         assertInvalid(() -> state.apply(changed));
 
         AccountState next = state.apply(entry);
@@ -130,9 +130,9 @@ public class AccountStateTest
         AccountLogEntry entry = add(state, account, SigningKeyPair.generate().publicKey());
         long future = System.currentTimeMillis() + 86_400_000L;
         AccountLogEntry unsigned = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
-                entry.members(), null, null, future, entry.signer(), new byte[0]);
+                entry.members(), null, null, 0, future, entry.signer(), new byte[0]);
         AccountLogEntry dated = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
-                entry.members(), null, null, future, entry.signer(), account.sign(unsigned.tbs()));
+                entry.members(), null, null, 0, future, entry.signer(), account.sign(unsigned.tbs()));
         assertInvalid(() -> state.apply(dated));
     }
 

@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.boards.BoardType;
@@ -128,7 +129,8 @@ public class BoardRulesTest
     {
         BoardAddress board = BoardAddress.parse("!" + "cd".repeat(32) + "@coffee.com");
         BoardState state = BoardState.empty(board, BoardType.PRIVATE).apply(BoardEntry.create(board, null, BoardEntryType.CREATE, OWNER, null, null,
-                null, new BoardSettings("Club", null, SpacePosting.MEMBERS, true, true, true, true, false), null, KEY));
+                null, new BoardSettings("Club", null, SpacePosting.MEMBERS, true, true, true, true, false), null, 0,
+                SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey()), KEY));
         BoardState empty = state;
         assertThrows(VerificationException.class, () -> empty.apply(BoardEntry.create(board, empty, BoardEntryType.ROLE,
                 OWNER, VISITOR, SpaceRole.MEMBER, List.of(), null, null, KEY)));
@@ -226,7 +228,8 @@ public class BoardRulesTest
     {
         BoardAddress board = BoardAddress.parse("!" + "ab".repeat(32) + "@coffee.com");
         BoardState state = BoardState.empty(board, BoardType.PRIVATE).apply(BoardEntry.create(board, null, BoardEntryType.CREATE, OWNER, null, null,
-                null, BoardSettings.community("Secret", null), null, KEY));
+                null, BoardSettings.community("Secret", null), null, 0,
+                SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey()), KEY));
         for(PeerAddress account : List.of(ADMIN, VISITOR))
         {
             state = state.apply(BoardEntry.create(board, state, BoardEntryType.INVITE, OWNER, account, null, null, null, null, KEY));
@@ -326,6 +329,25 @@ public class BoardRulesTest
      * @param settings The board settings to apply to the created state.
      * @return The created board state.
      */
+    /**
+     * An author's items carry no URLs or shared items until the newcomer wait after its first item passed; the owner
+     * never waits.
+     */
+    @Test
+    public void testNewcomerWait()
+    {
+        BoardState state = created(new BoardSettings("Technology", null, SpacePosting.EVERYONE, true, true, true, true, true,
+                BoardSettings.DEFAULT_CLEANUP, null, 60));
+        BoardContent link = BoardContent.of(null, "see https://example.com", null, List.of());
+        long now = 1_000_000;
+
+        assertEquals(0, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, "hello", null, List.of()), null, now));
+        assertEquals(60_000, BoardRules.newcomerWait(state, VISITOR, link, null, now));
+        assertEquals(60_000, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, null, "<a href=\"x\">x</a>", List.of()), null, now));
+        assertEquals(0, BoardRules.newcomerWait(state, VISITOR, link, now - 60_000, now));
+        assertEquals(0, BoardRules.newcomerWait(state, OWNER, link, null, now));
+    }
+
     private static BoardState created(BoardSettings settings)
     {
         return BoardState.empty(BOARD, BoardType.COMMUNITY).apply(BoardEntry.create(BOARD, null, BoardEntryType.CREATE, OWNER, null, null, null, settings, null, KEY));
