@@ -224,6 +224,19 @@ public final class PrivateSpaceSession<R> implements AutoCloseable
     }
 
     /**
+     * Forgets the secrets of an epoch, which the space's log did not commit to.
+     *
+     * @param epoch The epoch.
+     */
+    public synchronized void removeSecrets(long epoch)
+    {
+        if(this.secrets.removeIf(held -> held.epoch() == epoch))
+        {
+            this.generation = GENERATIONS.incrementAndGet();
+        }
+    }
+
+    /**
      * Makes a proof for a call on this session, with the current member key, or the administrator key if asked.
      *
      * @param method The method.
@@ -283,10 +296,21 @@ public final class PrivateSpaceSession<R> implements AutoCloseable
      */
     public synchronized void setOwnerKey(byte[] received, byte[] next)
     {
+        byte[] previous = this.ownerSecret;
         this.ownerSecret = received;
-        TypedKey key = SpaceCryptography.ownerKey(this.space.spaceType(), this.nonce, next).publicKey();
-        this.client().call(StandardMethod.SPACES_SET_OWNER_KEY, AbstractMethods.parameters("space", this.space.toString(), "owner_key", key, "proof",
+        try
+        {
+            TypedKey key = SpaceCryptography.ownerKey(this.space.spaceType(), this.nonce, next).publicKey();
+            this.client().call(StandardMethod.SPACES_SET_OWNER_KEY, AbstractMethods.parameters("space", this.space.toString(), "owner_key", key, "proof",
                 this.ownerProof(StandardMethod.SPACES_SET_OWNER_KEY.getName(), SpaceCryptography.digestSetOwnerKey(key))), Boolean.class);
+        }
+        catch(RuntimeException e)
+        {
+            // A secret the origin refused is not the owner's, so the one held before stays
+            this.ownerSecret = previous;
+            throw e;
+        }
+
         this.ownerSecret = next;
     }
 
