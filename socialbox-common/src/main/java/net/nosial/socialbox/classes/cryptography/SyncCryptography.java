@@ -391,13 +391,14 @@ public final class SyncCryptography
 
     /**
      * Unwinds the root chain from a generation's secret down to the first generation, checking every secret against
-     * the account log.
+     * the account log. Each link seals the secret of the generation its entry chains from, so generations the account key
+     * stepped over are void and left null.
      *
      * @param state The account log.
      * @param generation The newest generation.
      * @param newest Its root secret.
      * @param chain The links, in any order.
-     * @return The root secrets, oldest first.
+     * @return The root secrets, oldest first, null for a void generation.
      * @throws SocialboxException If a link is missing or does not open, or a secret does not match the log.
      */
     public static List<byte[]> unwind(AccountState state, long generation, byte[] newest, List<RootLink> chain)
@@ -411,12 +412,12 @@ public final class SyncCryptography
             }
         }
 
-        LinkedList<byte[]> secrets = new LinkedList<>();
+        byte[][] secrets = new byte[(int) Math.max(0, generation)][];
         byte[] current = newest;
-        for(long g = generation; g >= 1; g--)
+        for(long g = generation; g >= 1; g = state.getGeneration(g).chainFrom())
         {
             checkSecret(state, g, current);
-            secrets.addFirst(current);
+            secrets[(int) (g - 1)] = current;
             if(g == 1)
             {
                 break;
@@ -433,7 +434,7 @@ public final class SyncCryptography
                     LpWriter.label(DomainLabel.ROOT_CHAIN).raw(context).toByteArray());
         }
 
-        return new ArrayList<>(secrets);
+        return new ArrayList<>(Arrays.asList(secrets));
     }
 
     /**
@@ -447,7 +448,11 @@ public final class SyncCryptography
     {
         for(int i = 0; i < secrets.size(); i++)
         {
-            checkSecret(state, i + 1, secrets.get(i));
+            // Only a void generation may be missing
+            if(secrets.get(i) != null || state.isLive(i + 1))
+            {
+                checkSecret(state, i + 1, secrets.get(i));
+            }
         }
     }
 
@@ -500,6 +505,26 @@ public final class SyncCryptography
     public static GenerationDraft draftGeneration(PeerAddress address, AccountState state, List<AccountLogEntry> preceding, Set<TypedKey> exclude,
                                                   byte[] previousSecret, SigningKeyPair accountKey)
     {
+        return draftGeneration(address, state, preceding, exclude, previousSecret, 0, accountKey);
+    }
+
+    /**
+     * Builds the next generation like {@link #draftGeneration(PeerAddress, AccountState, List, Set, byte[], SigningKeyPair)},
+     * chained from an older generation the account key chose, so generations whose boxes or links do not open are
+     * stepped over and become void.
+     *
+     * @param address The account.
+     * @param state The account's state before the entries.
+     * @param preceding The entries that precede the generation, may be empty.
+     * @param exclude The sessions left out.
+     * @param previousSecret The root secret of the generation chained from; null for the first generation.
+     * @param chainFrom The generation chained from, 0 for the newest.
+     * @param accountKey The key that signs the generation, the account key when chainFrom is not 0.
+     * @return The generation to append.
+     */
+    public static GenerationDraft draftGeneration(PeerAddress address, AccountState state, List<AccountLogEntry> preceding, Set<TypedKey> exclude,
+                                                  byte[] previousSecret, long chainFrom, SigningKeyPair accountKey)
+    {
         AccountState next = state.apply(preceding);
         List<TypedKey> members = next.getActiveSessions().stream().map(AccountSession::signingKey)
                 .filter(key -> !exclude.contains(key)).toList();
@@ -512,7 +537,7 @@ public final class SyncCryptography
         long number = next.getGenerations().size() + 1;
         List<AccountLogEntry> entries = new ArrayList<>(preceding);
         entries.add(AccountLogEntry.create(next, address, AccountLogEntryType.GENERATION,
-                encryptionKeyPair(address, number, secret).publicKey(), null, members, accountKey));
+                encryptionKeyPair(address, number, secret).publicKey(), null, members, null, null, chainFrom, accountKey));
 
         List<KeyBox> boxes = new ArrayList<>();
         for(TypedKey member : members)
