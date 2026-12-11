@@ -28,6 +28,7 @@
         <mariadb.version>4.0.0</mariadb.version>
         <hikari.version>7.1.0</hikari.version>
         <caffeine.version>3.3.1</caffeine.version>
+        <jfederation.version>2.2.0</jfederation.version>
         <bouncycastle.version>1.87</bouncycastle.version>
         <junit.version>6.1.3</junit.version>
         <slf4j.version>2.0.20</slf4j.version>
@@ -107,6 +108,17 @@
                 <version>${caffeine.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.github.nosial</groupId>
+                <artifactId>JFederation</artifactId>
+                <version>${jfederation.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>ch.qos.logback</groupId>
+                        <artifactId>logback-classic</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <dependency>
                 <groupId>org.bouncycastle</groupId>
                 <artifactId>bcprov-jdk18on</artifactId>
                 <version>${bouncycastle.version}</version>
@@ -120,6 +132,13 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <repositories>
+        <repository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </repository>
+    </repositories>
 
     <build>
         <pluginManagement>
