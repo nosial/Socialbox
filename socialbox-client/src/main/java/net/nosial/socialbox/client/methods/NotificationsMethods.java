@@ -7,6 +7,7 @@ import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.MailboxState;
+import net.nosial.socialbox.client.objects.inbox.MessageVerification;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationStack;
@@ -75,7 +76,8 @@ public final class NotificationsMethods extends AbstractMethods
         for(MailboxEntry entry : this.client.inbox().listEntries())
         {
             if(entry.summary() == null || entry.stamp() == null || entry.summary().type() != InboxMessageType.NOTIFICATION ||
-                    InboxMethods.categoryOf(entry) != InboxCategory.NOTIFICATION)
+                    InboxMethods.categoryOf(entry) != InboxCategory.NOTIFICATION ||
+                    entry.verification().status() == MessageVerification.Status.INVALID)
             {
                 continue;
             }
@@ -113,7 +115,7 @@ public final class NotificationsMethods extends AbstractMethods
         {
             NotificationEntry latest = entries.getFirst();
             stacks.add(new NotificationStack(latest.threadUuid(), latest.sender(), List.copyOf(entries),
-                    this.client.inbox().isThreadMuted(latest.threadUuid())));
+                    this.client.inbox().isThreadMuted(latest.threadUuid(), latest.sender())));
         }
 
         return stacks;
