@@ -12,8 +12,10 @@ import java.util.List;
  * @param members The signing keys of the sessions the generation includes.
  * @param signer The key that started the generation: the account key or a session key.
  * @param time When the generation started (ms).
+ * @param chainFrom The generation whose root secret this one's link seals: the one before it, or an older one the account key
+ *                  chose to step over generations that do not open (those are void).
  */
-public record Generation(int number, TypedKey encryptionKey, List<TypedKey> members, TypedKey signer, long time)
+public record Generation(int number, TypedKey encryptionKey, List<TypedKey> members, TypedKey signer, long time, int chainFrom)
 {
     /**
      * Returns whether the generation includes a session.
