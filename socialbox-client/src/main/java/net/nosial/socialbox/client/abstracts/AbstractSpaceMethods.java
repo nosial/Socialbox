@@ -179,13 +179,64 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
-     * Stores a subscription on every device of this account.
+     * Stores a subscription on every device of this account, merged into the copy another device may have written
+     * meanwhile (refetch, merge and retry), so no device drops another's secrets or moves the pinned head back. Secrets
+     * are joined by epoch (an epoch gains a missing administrator secret, never another member secret), the head with
+     * the higher position wins, and an owner secret is kept unless this write drops it.
      *
      * @param subscription The subscription.
      */
     protected void putSubscription(S subscription)
     {
-        this.client.sync().put(this.subscriptions, subscription.space().toString(), Codec.encode(Encoding.MSGPACK, subscription));
+        this.putSubscription(subscription, false);
+    }
+
+    /**
+     * Stores a subscription, merged as {@link #putSubscription(SpaceSubscriptionInterface)} does.
+     *
+     * @param subscription The subscription.
+     * @param dropOwner Whether this write drops the owner secret (the space was handed on).
+     */
+    protected void putSubscription(S subscription, boolean dropOwner)
+    {
+        this.client.sync().update(this.subscriptions, subscription.space().toString(), current ->
+        {
+            S stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, this.subscriptionType);
+            return Codec.encode(Encoding.MSGPACK, stored == null ? subscription : mergeSubscriptions(stored, subscription, dropOwner));
+        });
+    }
+
+    /**
+     * Merges a written subscription into the stored one.
+     *
+     * @param stored The stored copy.
+     * @param written The copy written.
+     * @param dropOwner Whether the write drops the owner secret.
+     * @return The merged subscription.
+     */
+    @SuppressWarnings("unchecked")
+    protected static <S extends SpaceSubscriptionInterface> S mergeSubscriptions(S stored, S written, boolean dropOwner)
+    {
+        AccountLogHead head = stored.logHead() != null && (written.logHead() == null || stored.logHead().seq() > written.logHead().seq()) ?
+                stored.logHead() : written.logHead();
+        if(written.nonce() == null || stored.nonce() == null || !Arrays.equals(written.nonce(), stored.nonce()))
+        {
+            return (S) written.withKeys(head, written.secrets(), written.ownerSecret());
+        }
+
+        Map<Long, SpaceSecrets> secrets = new TreeMap<>();
+        (stored.secrets() == null ? List.<SpaceSecrets>of() : stored.secrets()).forEach(secret -> secrets.put(secret.epoch(), secret));
+        for(SpaceSecrets secret : written.secrets() == null ? List.<SpaceSecrets>of() : written.secrets())
+        {
+            SpaceSecrets held = secrets.get(secret.epoch());
+            if(held == null || (held.admin() == null && secret.admin() != null && Arrays.equals(held.member(), secret.member())))
+            {
+                secrets.put(secret.epoch(), secret);
+            }
+        }
+
+        byte[] owner = dropOwner ? null : written.ownerSecret() != null ? written.ownerSecret() : stored.ownerSecret();
+        return (S) written.withKeys(head, List.copyOf(secrets.values()), owner);
     }
 
     /**
@@ -208,7 +259,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      */
     protected PrivateSpaceSession<R> privateSession(A space)
     {
-        return this.privateSessions.computeIfAbsent(space.toString(), key ->
+        PrivateSpaceSession<R> session = this.privateSessions.computeIfAbsent(space.toString(), key ->
         {
             S subscription = this.getSubscription(space);
             if(subscription == null || subscription.nonce() == null)
@@ -219,6 +270,22 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             return new PrivateSpaceSession<>(this.client, space, subscription.nonce(), subscription.secrets(), subscription.ownerSecret(), this.recordType,
                     AbstractSpaceMethods::classOf);
         });
+
+        // Another device of this account may have taken newer secrets since this session opened
+        S stored = this.getSubscription(space);
+        if(stored != null && stored.secrets() != null && Arrays.equals(stored.nonce(), session.getNonce()))
+        {
+            List<SpaceSecrets> held = session.getSecrets();
+            for(SpaceSecrets secret : stored.secrets())
+            {
+                if(held.stream().noneMatch(known -> known.epoch() == secret.epoch()))
+                {
+                    session.addSecrets(secret);
+                }
+            }
+        }
+
+        return session;
     }
 
     /**
@@ -607,8 +674,10 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
-     * Joins a private space this account was invited to. The secrets of every genuine invitation to it are merged, and
-     * each account that sent keys must have the right to invite; the log must hold the invitation.
+     * Joins a private space this account was invited to. The secrets of every genuine invitation to it are merged, each
+     * account that sent keys must have the right to invite, the log must hold the invitation, and every secret kept must
+     * derive to the keys the log names for its epoch. A space this account still follows keeps its subscription and
+     * only gains the verified secrets of the invitation.
      *
      * @param message The invitation accepted.
      * @param space The private space.
@@ -617,13 +686,31 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      * @param head The log head the invitation names.
      * @throws SocialboxException With FORBIDDEN if the keys or the log do not show a genuine invitation.
      */
+    @SuppressWarnings("unchecked")
     protected void joinPrivate(OpenedMessage message, A space, byte[] nonce, List<SpaceSecrets> offered, AccountLogHead head)
     {
         // Accepting an invitation is a direct interaction with whoever sent it
         this.client.contacts().remember(message.message().from());
+        S existing = this.getSubscription(space);
+        if(existing != null && existing.nonce() != null)
+        {
+            PrivateSpaceSession<R> session = this.privateSession(space);
+            offered.forEach(secret -> this.takeSecrets(space, session, secret));
+            this.putSubscription((S) existing.withKeys(existing.logHead(), session.getSecrets(), session.getOwnerSecret()));
+            SpaceState<?, ?, ?> state = this.privateState(space);
+            if(!SpaceRoles.has(state, message.message().from(), SpacePermission.MEMBERS))
+            {
+                throw new SocialboxException(StandardError.FORBIDDEN, message.message().from() + " sent keys for the space without the right to invite");
+            }
+
+            this.requireInvited(space, state, false);
+            return;
+        }
+
         Map<Long, SpaceSecrets> secrets = new TreeMap<>();
         offered.forEach(secret -> secrets.put(secret.epoch(), secret));
         Set<PeerAddress> contributors = new HashSet<>();
+        contributors.add(message.message().from());
         for(MailboxEntry entry : this.client.inbox().listEntries())
         {
             if(entry.summary() == null || entry.summary().type() != this.inviteType() || !entry.verification().isVerified())
@@ -660,11 +747,52 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             }
         }
 
+        // Only secrets that derive to the keys the log names are kept; the accepted invitation's own must be among them
+        PrivateSpaceSession<R> session = this.privateSession(space);
+        boolean dropped = false;
+        for(SpaceSecrets held : session.getSecrets())
+        {
+            if(!SpaceCryptography.matches(space.spaceType(), nonce, held, state.getEpochKeys(held.epoch())))
+            {
+                if(offered.stream().anyMatch(secret -> secret.epoch() == held.epoch()))
+                {
+                    this.forget(space);
+                    throw new SocialboxException(StandardError.FORBIDDEN, "The invitation's keys are not the ones the space's log names");
+                }
+
+                session.removeSecrets(held.epoch());
+                dropped = true;
+            }
+        }
+
+        if(dropped)
+        {
+            S joined = this.joinedSubscription(space, head, nonce, session.getSecrets());
+            this.client.sync().put(this.subscriptions, space.toString(), Codec.encode(Encoding.MSGPACK, joined));
+            state = this.privateState(space);
+        }
+
+        this.requireInvited(space, state, true);
+    }
+
+    /**
+     * Writes this account's JOIN when the space's log holds an invitation for it and it is not a member yet.
+     *
+     * @param space The private space.
+     * @param state The space as replayed.
+     * @param forgetOnFailure Whether to forget the space when the log holds no invitation (a space just followed).
+     */
+    private void requireInvited(A space, SpaceState<?, ?, ?> state, boolean forgetOnFailure)
+    {
         if(state.roleOf(this.self()) == SpaceRole.VISITOR)
         {
             if(!state.getInvited().contains(this.self()))
             {
-                this.forget(space);
+                if(forgetOnFailure)
+                {
+                    this.forget(space);
+                }
+
                 throw new SocialboxException(StandardError.FORBIDDEN, "The space's log holds no invitation for this account");
             }
 
@@ -806,7 +934,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         SpaceState<?, ?, ?> state = this.appendGovernance(space, "TRANSFER", account, null, null, 0);
         this.sendSecrets(space, account, SpaceRole.OWNER, state, this.rekeyType(), ownerSecret);
         session.dropOwnerSecret();
-        this.putSubscription((S) this.getSubscription(space).withKeys(state.getHead(), session.getSecrets(), null));
+        this.putSubscription((S) this.getSubscription(space).withKeys(state.getHead(), session.getSecrets(), null), true);
     }
 
     /**
@@ -893,9 +1021,27 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the space");
         }
 
+        // Only those the signed log lets rekey hand out keys, so an outsider or a plain member cannot swap them
+        if(!SpaceRoles.has(this.privateState(space), message.message().from(), SpacePermission.MEMBERS))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, "The sender does not manage this space's members");
+        }
+
         PrivateSpaceSession<R> session = this.privateSession(space);
-        invite.secrets().forEach(session::addSecrets);
-        if(invite.ownerSecret() != null)
+        boolean taken = false;
+        for(SpaceSecrets next : invite.secrets())
+        {
+            taken |= this.takeSecrets(space, session, next);
+        }
+
+        // An owner secret is taken once, from the handover; a later one could only replace the owner key with junk
+        boolean handover = invite.ownerSecret() != null && session.getOwnerSecret() == null;
+        if(!taken && !handover)
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, "The space's log names none of these keys");
+        }
+
+        if(handover)
         {
             // The space was handed to this account. Replace the owner key so the previous owner's secret stops working
             if(!this.self().equals(this.privateState(space).getOwner()))
@@ -908,6 +1054,48 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
 
         this.putSubscription((S) current.withKeys(current.logHead(), session.getSecrets(), session.getOwnerSecret()));
         return space;
+    }
+
+    /**
+     * Takes one epoch's secrets only if they derive to the keys the space's signed log names for that epoch, whoever
+     * sent them. A rekey's entry is sealed under the epoch it starts, so the secrets are tried, the log replayed with
+     * them, and dropped again unless its entry opens and names their keys. An epoch already held keeps its member secret
+     * and only gains a missing administrator secret.
+     *
+     * @param space The private space.
+     * @param session Its session.
+     * @param next The secrets.
+     * @return True if this account now holds them.
+     */
+    protected boolean takeSecrets(A space, PrivateSpaceSession<R> session, SpaceSecrets next)
+    {
+        if(next == null || next.member() == null)
+        {
+            return false;
+        }
+
+        SpaceSecrets held = session.getSecrets().stream().filter(secrets -> secrets.epoch() == next.epoch()).findFirst().orElse(null);
+        if(held != null && (!Arrays.equals(held.member(), next.member()) || held.admin() != null || next.admin() == null))
+        {
+            return Arrays.equals(held.member(), next.member()) && (next.admin() == null || Arrays.equals(held.admin(), next.admin()));
+        }
+
+        session.addSecrets(next);
+        if(SpaceCryptography.matches(space.spaceType(), session.getNonce(), next, this.privateState(space).getEpochKeys(next.epoch())))
+        {
+            return true;
+        }
+
+        if(held == null)
+        {
+            session.removeSecrets(next.epoch());
+        }
+        else
+        {
+            session.addSecrets(held);
+        }
+
+        return false;
     }
 
     /**
