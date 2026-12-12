@@ -681,7 +681,98 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Reports content, an account, a host or a link to the server that answers for it.
      */
-    REPORTS_CREATE("reportsCreate", FunctionSet.REPORTS);
+    REPORTS_CREATE("reportsCreate", FunctionSet.REPORTS),
+
+    /**
+     * Returns what the server holds, for its administrators.
+     */
+    MANAGEMENT_GET_SERVER("managementGetServer", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the server's registered accounts.
+     */
+    MANAGEMENT_LIST_ACCOUNTS("managementListAccounts", FunctionSet.MANAGEMENT),
+
+    /**
+     * Returns one local account, with its public profile fields and usage.
+     */
+    MANAGEMENT_GET_ACCOUNT("managementGetAccount", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the sessions of a local account, as its account log describes them.
+     */
+    MANAGEMENT_LIST_SESSIONS("managementListSessions", FunctionSet.MANAGEMENT),
+
+    /**
+     * Closes every open session of a local account.
+     */
+    MANAGEMENT_CLOSE_SESSIONS("managementCloseSessions", FunctionSet.MANAGEMENT),
+
+    /**
+     * Disables a local account, or makes a disabled one active again.
+     */
+    MANAGEMENT_SET_ACCOUNT_STATUS("managementSetAccountStatus", FunctionSet.MANAGEMENT),
+
+    /**
+     * Deletes a local account and everything that belongs to it.
+     */
+    MANAGEMENT_DELETE_ACCOUNT("managementDeleteAccount", FunctionSet.MANAGEMENT),
+
+    /**
+     * Sets or clears a local account's verified flag.
+     */
+    MANAGEMENT_SET_VERIFIED("managementSetVerified", FunctionSet.MANAGEMENT),
+
+    /**
+     * Deletes a profile information field of a local account.
+     */
+    MANAGEMENT_DELETE_INFORMATION_FIELD("managementDeleteInformationField", FunctionSet.MANAGEMENT),
+
+    /**
+     * Deletes a local account's display picture.
+     */
+    MANAGEMENT_DELETE_PICTURE("managementDeletePicture", FunctionSet.MANAGEMENT),
+
+    /**
+     * Hands a local bot to another local account.
+     */
+    MANAGEMENT_TRANSFER_BOT("managementTransferBot", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the boards or group chats the server hosts.
+     */
+    MANAGEMENT_LIST_SPACES("managementListSpaces", FunctionSet.MANAGEMENT),
+
+    /**
+     * Withholds a hosted board or group chat, which removes its content and keeps its log and name.
+     */
+    MANAGEMENT_WITHHOLD_SPACE("managementWithholdSpace", FunctionSet.MANAGEMENT),
+
+    /**
+     * Withholds one item of a public board or one message of a public group chat.
+     */
+    MANAGEMENT_WITHHOLD_ITEM("managementWithholdItem", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the subjects reported to the server.
+     */
+    MANAGEMENT_LIST_REPORTS("managementListReports", FunctionSet.MANAGEMENT),
+
+    /**
+     * Returns the reports of one subject.
+     */
+    MANAGEMENT_GET_REPORTS("managementGetReports", FunctionSet.MANAGEMENT),
+
+    /**
+     * Deletes the reports of one subject once handled.
+     */
+    MANAGEMENT_DELETE_REPORTS("managementDeleteReports", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the actions the server's administrators took.
+     */
+    MANAGEMENT_LIST_LOG("managementListLog", FunctionSet.MANAGEMENT);
+
 
     private final String methodName;
     private final FunctionSet functionSet;
