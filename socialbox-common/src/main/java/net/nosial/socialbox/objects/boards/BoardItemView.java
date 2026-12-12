@@ -17,8 +17,10 @@ package net.nosial.socialbox.objects.boards;
  * @param removed Whether removed by moderation.
  * @param deleted Whether deleted by its author.
  * @param modseq The position of its latest change in the board's change sequence.
+ * @param withheld Whether the server withheld it (management function set), which removed its content.
  */
 public record BoardItemView(BoardItem item, BoardContent content, BoardItem edit, long score, long upvotes, long downvotes, long comments, int depth,
-                            boolean pinned, boolean locked, boolean removed, boolean deleted, long modseq)
+                            boolean pinned, boolean locked, boolean removed, boolean deleted, long modseq,
+                            boolean withheld)
 {
 }
