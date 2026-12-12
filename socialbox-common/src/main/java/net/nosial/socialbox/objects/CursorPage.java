@@ -21,4 +21,49 @@ public record CursorPage<T>(List<T> items, long cursor, boolean more, boolean re
         List<T> items = List.copyOf(more ? rows.subList(0, size) : rows);
         return new CursorPage<>(items, items.isEmpty() ? after : position.applyAsLong(items.getLast()), more, false);
     }
+
+    /**
+     * Builds a page as {@link #of(List, long, int, ToLongFunction)} does, ending it early once its items' bytes would
+     * pass a budget, so an answer stays within the frame limit. It always keeps the first item.
+     *
+     * @param rows The rows, up to {@code size + 1}, oldest first.
+     * @param after The requested cursor.
+     * @param size The page size.
+     * @param position The position (cursor value) of an item.
+     * @param bytes The size of an item.
+     * @param maxBytes The most bytes the page's items may add up to.
+     * @param <T> The item type.
+     * @return The page.
+     */
+    public static <T> CursorPage<T> of(List<T> rows, long after, int size, ToLongFunction<T> position, ToLongFunction<T> bytes, long maxBytes)
+    {
+        int fits = fitting(rows, Math.min(rows.size(), size), bytes, maxBytes, true);
+        return fits < Math.min(rows.size(), size) ? of(rows.subList(0, fits + 1), after, fits, position) : of(rows, after, size, position);
+    }
+
+    /**
+     * Returns how many of the first items fit in a byte budget.
+     *
+     * @param items The items.
+     * @param count How many to consider.
+     * @param bytes The size of an item.
+     * @param maxBytes The budget.
+     * @param keepFirst Whether the first item counts as fitting whatever its size, so a page always moves on.
+     * @param <T> The item type.
+     * @return How many fit.
+     */
+    public static <T> int fitting(List<T> items, int count, ToLongFunction<T> bytes, long maxBytes, boolean keepFirst)
+    {
+        long total = 0;
+        for(int i = 0; i < count; i++)
+        {
+            total += bytes.applyAsLong(items.get(i));
+            if((i > 0 || !keepFirst) && total > maxBytes)
+            {
+                return i;
+            }
+        }
+
+        return count;
+    }
 }
