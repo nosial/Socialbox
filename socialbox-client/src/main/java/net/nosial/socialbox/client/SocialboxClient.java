@@ -311,14 +311,15 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Returns every transport, starting with a preferred one, then TCP, WebSocket and HTTP.
+     * Returns every transport, starting with a preferred one, then TCP, HTTP/3, WebSocket and HTTP. HTTP/3 comes early
+     * because it keeps a connection across network changes, and a network that blocks UDP only costs one failed connect.
      *
      * @param preferred The preferred transport.
      * @return The preference list.
      */
     public static List<TransportType> preferenceStartingWith(TransportType preferred)
     {
-        List<TransportType> order = new ArrayList<>(List.of(TransportType.TCP, TransportType.WEBSOCKET, TransportType.HTTP));
+        List<TransportType> order = new ArrayList<>(List.of(TransportType.TCP, TransportType.HTTP3, TransportType.WEBSOCKET, TransportType.HTTP));
         order.remove(preferred);
         order.addFirst(preferred);
         return order;
