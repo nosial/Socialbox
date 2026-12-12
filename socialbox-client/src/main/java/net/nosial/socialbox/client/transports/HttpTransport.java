@@ -8,6 +8,7 @@ import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.protocol.HttpEnvelopes;
 import net.nosial.socialbox.client.interfaces.TransportInterface;
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.HttpHeader;
 import net.nosial.socialbox.enums.HttpRoute;
@@ -39,6 +40,7 @@ import java.util.OptionalLong;
 
 public final class HttpTransport implements TransportInterface
 {
+    private static final int MAX_BODY = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum() + 1;
     private static final Duration TIMEOUT = Duration.ofMillis(SocialboxClient.DEFAULT_TIMEOUT);
 
     private final HttpClient client;
@@ -241,7 +243,7 @@ public final class HttpTransport implements TransportInterface
 
         try
         {
-            return this.client.send(builder.timeout(timeout).build(), HttpResponse.BodyHandlers.ofByteArray());
+            return this.client.send(builder.timeout(timeout).build(), CappedBody.handler(MAX_BODY));
         }
         catch(IOException e)
         {
