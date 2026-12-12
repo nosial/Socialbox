@@ -152,6 +152,7 @@ public record DnsRecord(String host, int port, boolean tls, CryptographyParamete
             case TCP -> (this.tls ? "tls://" : "") + address;
             case WEBSOCKET -> (this.tls ? "wss://" : "ws://") + address + Protocol.WEBSOCKET_PATH;
             case HTTP -> (this.tls ? "https://" : "http://") + address;
+            case HTTP3 -> "https://" + address;
         };
     }
 
