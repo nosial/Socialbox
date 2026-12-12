@@ -5,9 +5,9 @@ import net.nosial.socialbox.interfaces.NamedEnumInterface;
 public enum PeerFlag implements NamedEnumInterface
 {
     /**
-     * A server administrator.
+     * An administrator of the account's home server, set from the server's configuration (management function set).
      */
-    ADMIN,
+    ADMINISTRATOR,
 
     /**
      * A server moderator.
@@ -15,7 +15,7 @@ public enum PeerFlag implements NamedEnumInterface
     MODERATOR,
 
     /**
-     * A verified account.
+     * A verified account, set by its home server's administrators.
      */
     VERIFIED,
 
