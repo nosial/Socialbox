@@ -26,6 +26,7 @@ import net.nosial.socialbox.objects.server.ServerInfo;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpOption;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -43,6 +44,7 @@ public final class HttpTransport implements TransportInterface
     private final HttpClient client;
     private final String baseUrl;
     private final ProxyTunnel tunnel;
+    private final TransportType type;
     private volatile boolean closed;
     private volatile Listener listener;
 
@@ -65,7 +67,23 @@ public final class HttpTransport implements TransportInterface
      */
     public HttpTransport(String endpoint, ProxyTunnel tunnel)
     {
-        this.client = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+        this(endpoint, tunnel, TransportType.HTTP);
+    }
+
+    /**
+     * Creates an HTTP transport over HTTP/1.1 ({@link TransportType#HTTP}) or HTTP/3 ({@link TransportType#HTTP3}).
+     * Both carry the same requests. HTTP/3 never quietly falls back to TCP, so a network that blocks UDP fails the
+     * connect and the client moves on to its next transport.
+     *
+     * @param endpoint The target's HTTP endpoint.
+     * @param tunnel The tunnel, null to connect directly.
+     * @param type The transport.
+     */
+    public HttpTransport(String endpoint, ProxyTunnel tunnel, TransportType type)
+    {
+        this.type = type;
+        this.client = HttpClient.newBuilder().connectTimeout(TIMEOUT)
+                .version(type == TransportType.HTTP3 ? HttpClient.Version.HTTP_3 : HttpClient.Version.HTTP_1_1).build();
         this.baseUrl = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
         this.tunnel = tunnel;
     }
@@ -73,7 +91,7 @@ public final class HttpTransport implements TransportInterface
     @Override
     public TransportType getType()
     {
-        return TransportType.HTTP;
+        return this.type;
     }
 
     @Override
@@ -196,6 +214,11 @@ public final class HttpTransport implements TransportInterface
         if(contentType != null)
         {
             builder.header(HttpHeader.CONTENT_TYPE.getName(), contentType);
+        }
+
+        if(this.type == TransportType.HTTP3)
+        {
+            builder.setOption(HttpOption.H3_DISCOVERY, HttpOption.Http3DiscoveryMode.HTTP_3_URI_ONLY);
         }
 
         return builder.method(route.getMethod(), body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
