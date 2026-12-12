@@ -121,6 +121,45 @@ public class RpcStateTest
         assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
     }
 
+    /**
+     * Answers whose sizes pass the envelope budget leave in more than one envelope, in order, so no envelope passes the
+     * frame limit.
+     */
+    @Test
+    public void testEnvelopesStayWithinTheByteBudget() throws Exception
+    {
+        RpcState.Target<Void> core = (interfaceId, methodId, call) -> new RpcState.Results()
+        {
+            @Override
+            public <C> void write(org.capnproto.AnyPointer.Builder content, RpcState.CapTable<C> caps)
+            {
+                RpcMethods.writeResults(StandardMethod.PING, true, content);
+            }
+
+            @Override
+            public long size()
+            {
+                return 1000;
+            }
+        };
+        RpcState<Void> server = new RpcState<>((interfaceId, methodId, call) -> RpcState.Results.capability(core), RpcState.Limits.DEFAULT, null);
+        server.setMaxEnvelopeBytes(1500);
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Ref target = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true).pipeline(0);
+        RpcState.Pending first = client.call(target, CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        RpcState.Pending second = client.call(target, CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        pump(client, server);
+
+        pump(server, client);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, first.result().get(1, TimeUnit.SECONDS).content()));
+        assertFalse(second.result().isDone());
+
+        pump(server, client);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, second.result().get(1, TimeUnit.SECONDS).content()));
+    }
+
     @Test
     public void testUnwritableMessagesFailAlone() throws Exception
     {

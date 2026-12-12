@@ -35,6 +35,8 @@ public class RpcMethodsTest
         assertEquals(0xb5a0c0de00000007L, RpcMethods.interfaceOf(FunctionSet.BOTS));
         assertEquals(0xb5a0c0de00000008L, RpcMethods.interfaceOf(FunctionSet.REPORTS));
         assertEquals(0, RpcMethods.entry(StandardMethod.REPORTS_CREATE).ordinal());
+        assertEquals(0xb5a0c0de00000009L, RpcMethods.interfaceOf(FunctionSet.MANAGEMENT));
+        assertEquals(17, RpcMethods.entry(StandardMethod.MANAGEMENT_LIST_LOG).ordinal());
         for(FunctionSet set : FunctionSet.values())
         {
             if(set != FunctionSet.UNKNOWN)

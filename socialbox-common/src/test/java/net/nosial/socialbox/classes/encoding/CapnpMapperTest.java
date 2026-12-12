@@ -91,7 +91,7 @@ public class CapnpMapperTest
     public void testMaps()
     {
         Map<String, Long> reactions = Map.of("+1", 3L, "heart", 1L);
-        ChatMessageView view = new ChatMessageView(null, null, null, 5, false, false, true, reactions, 9);
+        ChatMessageView view = new ChatMessageView(null, null, null, 5, false, false, true, reactions, 9, false);
         StructSchema struct = CapnpMapper.structOf(ChatMessageView.class);
         MessageBuilder message = new MessageBuilder();
         CapnpMapper.write(view, message.initRoot(struct.factory()));
