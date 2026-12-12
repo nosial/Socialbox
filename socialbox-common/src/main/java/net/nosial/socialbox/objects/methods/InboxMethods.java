@@ -1,0 +1,115 @@
+package net.nosial.socialbox.objects.methods;
+
+import net.nosial.socialbox.annotations.Param;
+import net.nosial.socialbox.interfaces.MethodParametersInterface;
+import net.nosial.socialbox.objects.CursorPage;
+import net.nosial.socialbox.objects.inbox.Delivery;
+import net.nosial.socialbox.objects.inbox.DeliveryResult;
+import net.nosial.socialbox.objects.inbox.InboxBody;
+import net.nosial.socialbox.objects.inbox.InboxChange;
+import net.nosial.socialbox.objects.inbox.InboxItem;
+import net.nosial.socialbox.objects.inbox.InboxSettings;
+
+import java.util.List;
+import java.util.UUID;
+
+public final class InboxMethods
+{
+    /**
+     * The parameters of {@code inboxAck}.
+     *
+     * @param position The newest mailbox position (modseq) the device archived.
+     */
+    public record InboxAck(@Param("position") long position) implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxDelete}.
+     *
+     * @param itemUuids The items.
+     */
+    public record InboxDelete(@Param(value = "item_uuids", maxItems = 256) List<UUID> itemUuids)
+            implements MethodParametersInterface<List<InboxChange>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxDeliver}.
+     *
+     * @param deliveries The sealed deliveries.
+     */
+    public record InboxDeliver(@Param(value = "deliveries", maxItems = 256) List<Delivery> deliveries)
+            implements MethodParametersInterface<List<DeliveryResult>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxGet}.
+     *
+     * @param itemUuids The items.
+     */
+    public record InboxGet(@Param(value = "item_uuids", maxItems = 256) List<UUID> itemUuids)
+            implements MethodParametersInterface<List<InboxBody>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxGetSettings}, which takes none.
+     */
+    public record InboxGetSettings() implements MethodParametersInterface<InboxSettings>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxListDeliveries}.
+     *
+     * @param deliveryUuids The deliveries.
+     */
+    public record InboxListDeliveries(@Param(value = "delivery_uuids", maxItems = 256) List<UUID> deliveryUuids)
+            implements MethodParametersInterface<List<DeliveryResult>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxList}.
+     *
+     * @param after The cursor, which is the modseq of the last change the session applied, 0 or omitted for everything.
+     * @param limit The page size.
+     */
+    public record InboxList(@Param(value = "after", required = false, min = 0) Long after,
+                            @Param(value = "limit", required = false, min = 1) Integer limit)
+            implements MethodParametersInterface<CursorPage<InboxItem>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxSend}.
+     *
+     * @param deliveries The sealed deliveries, one per recipient.
+     */
+    public record InboxSend(@Param(value = "deliveries", maxItems = 10_000) List<Delivery> deliveries)
+            implements MethodParametersInterface<List<DeliveryResult>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxSetSettings}.
+     *
+     * @param message Whether regular mail is accepted.
+     * @param share Whether shared things (files, contacts, spaces) are accepted.
+     * @param invitation Whether invitations are accepted.
+     * @param notification Whether notifications are accepted.
+     * @param retention How long mail every active device archived stays (ms), 0 until deleted; unchanged when absent.
+     * @param bots Whether mail from bots is accepted, null to keep the current choice.
+     */
+    public record InboxSetSettings(@Param("message") boolean message,
+                                   @Param("share") boolean share,
+                                   @Param("invitation") boolean invitation,
+                                   @Param("notification") boolean notification,
+                                   @Param(value = "retention", required = false) Long retention,
+                                   @Param(value = "bots", required = false) Boolean bots)
+            implements MethodParametersInterface<InboxSettings>
+    {
+    }
+}
