@@ -17,7 +17,13 @@ public enum TransportType implements NamedEnumInterface
     /**
      * HTTP request/response, JSON bodies. Does not support events or streaming methods.
      */
-    HTTP("http", Encoding.JSON, false);
+    HTTP("http", Encoding.JSON, false),
+
+    /**
+     * The HTTP transport carried over HTTP/3 (QUIC) on the same port number over UDP. Its requests, headers and rules are
+     * those of {@link #HTTP}, and each request is a stream of its own, so none waits behind another.
+     */
+    HTTP3("h3", Encoding.JSON, false);
 
     private final String name;
     private final Encoding encoding;
