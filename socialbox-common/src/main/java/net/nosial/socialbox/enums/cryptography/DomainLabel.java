@@ -94,6 +94,11 @@ public enum DomainLabel
     SESSION_KEYS("session-keys"),
 
     /**
+     * The additional data binding a stored push endpoint to its session.
+     */
+    PUSH_ENDPOINT("push-endpoint"),
+
+    /**
      * The signing input of a request envelope.
      */
     REQUEST("request"),
