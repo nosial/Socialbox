@@ -32,6 +32,7 @@ import net.nosial.socialbox.client.interfaces.UpdateListenerInterface;
 import net.nosial.socialbox.client.methods.ArchiveMethods;
 import net.nosial.socialbox.client.methods.BoardsMethods;
 import net.nosial.socialbox.client.methods.BotsMethods;
+import net.nosial.socialbox.client.methods.ManagementMethods;
 import net.nosial.socialbox.client.methods.ChatsMethods;
 import net.nosial.socialbox.client.methods.ContactsMethods;
 import net.nosial.socialbox.client.methods.TransparencyMethods;
@@ -97,6 +98,7 @@ import net.nosial.socialbox.objects.server.DnsRecord;
 import net.nosial.socialbox.objects.server.HostKeyFingerprint;
 import net.nosial.socialbox.objects.server.ServerHello;
 import net.nosial.socialbox.objects.server.ServerInfo;
+import net.nosial.socialbox.objects.accounts.FactorAuthorization;
 import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.updates.UpdatePage;
 import net.nosial.socialbox.objects.updates.UpdatePush;
@@ -186,6 +188,7 @@ public final class SocialboxClient implements AutoCloseable
     private final ChatsMethods chats;
     private final NotificationsMethods notifications;
     private final BotsMethods bots;
+    private final ManagementMethods management;
     private final HostMethods host;
     private final LinksMethods links;
     private final Object reconnectLock = new Object();
@@ -246,6 +249,7 @@ public final class SocialboxClient implements AutoCloseable
         this.archive = new ArchiveMethods(this);
         this.notifications = new NotificationsMethods(this);
         this.bots = new BotsMethods(this);
+        this.management = new ManagementMethods(this);
         this.host = new HostMethods(this);
         this.links = new LinksMethods(this);
         this.boards.registerCommands(this.notifications);
@@ -719,11 +723,21 @@ public final class SocialboxClient implements AutoCloseable
      * @param parameters The parameters, may be null. A value that is an {@link RpcState.Target} is passed as a capability.
      * @return The pending call.
      * @throws TransportException If the client is not connected.
-     * @throws SocialboxException With RPC_INVALID_ARGUMENTS if the method does not take the parameters.
+     * @throws SocialboxException With RPC_INVALID_ARGUMENTS if the method does not take the parameters,
+     *                            RPC_METHOD_NOT_FOUND if the server does not run the method's function set.
      */
     RpcState.Pending start(StandardMethod method, Map<String, Object> parameters)
     {
         this.requireConnected();
+        // Servers run any set of function sets, and list them in their signed information; a call to one it does not
+        // run fails here instead of after a round trip. Management is never listed there, because servers advertise it only
+        // to their administrators, so the server alone decides
+        if(this.server != null && method.getFunctionSet() != FunctionSet.MANAGEMENT && !this.server.information().supports(method.getFunctionSet()))
+        {
+            throw new SocialboxException(StandardError.RPC_METHOD_NOT_FOUND, String.format("%s does not run the %s function set", this.domain,
+                    method.getFunctionSet().getName()));
+        }
+
         // Checked in the caller's thread, so a bad parameter fails this call alone instead of the envelope it would
         // have gone in. Capabilities have their index only when the call is sent, so a call that passes one is built then
         boolean capabilities = parameters != null &&
@@ -1815,6 +1829,16 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the management methods, for administrators of the account's own server.
+     *
+     * @return The methods.
+     */
+    public ManagementMethods management()
+    {
+        return this.management;
+    }
+
+    /**
      * Returns the hotlink methods, which find hotlinks in text and resolve them (accounts, spaces, items, files) to
      * what their origin verifiably holds.
      *
@@ -2755,6 +2779,21 @@ public final class SocialboxClient implements AutoCloseable
     public SigningKeyPair getIdentityKeyPair()
     {
         return this.identityKeyPair;
+    }
+
+    /**
+     * Returns the account key's approval of a change to a second factor by this session, which the server requires
+     * after registration. Only a client holding the identity file can make one; without it the call goes without and
+     * the server refuses it, unless the session is still registering.
+     *
+     * @param method The settings method.
+     * @return The approval, or null without an identity file or session.
+     */
+    public FactorAuthorization authorizeFactorChange(StandardMethod method)
+    {
+        Session current = this.session;
+        return this.identity == null || current == null ? null : FactorAuthorization.create(this.requireAddress(), method, current.getSessionUuid(),
+                this.identity.accountKeyPair());
     }
 
     /**
