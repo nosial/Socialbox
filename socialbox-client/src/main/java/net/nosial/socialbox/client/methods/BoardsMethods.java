@@ -5,6 +5,7 @@ import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceMethods;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.exceptions.CryptographyException;
@@ -289,8 +290,9 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardInfo create(BoardAddress board, BoardSettings settings)
     {
         this.requireNotBot();
+        SocialboxClient origin = this.originForCreate(board, ServerProperty.BOARDS_REMOTE_CREATE);
         BoardEntry entry = BoardEntry.create(board, null, BoardEntryType.CREATE, this.self(), null, null, null, settings, null, this.session());
-        return this.origin(board).call(StandardMethod.BOARDS_CREATE, parameters("entry", entry), BoardInfo.class);
+        return origin.call(StandardMethod.BOARDS_CREATE, parameters("entry", entry), BoardInfo.class);
     }
 
     /**
