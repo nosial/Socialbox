@@ -143,7 +143,7 @@ public final class ChatCache
             folded.reactions.values().forEach(reaction -> counts.merge(reaction, 1L, Long::sum));
             boolean removed = state != null && state.isRemoved(id);
             views.add(new ChatMessageView(folded.message, removed ? null : folded.content, folded.edit, folded.seq, folded.deleted, removed,
-                    state != null && state.isPinned(id), counts, folded.seq));
+                    state != null && state.isPinned(id), counts, folded.seq, false));
         }
 
         views.sort(Comparator.comparingLong(ChatMessageView::seq));
