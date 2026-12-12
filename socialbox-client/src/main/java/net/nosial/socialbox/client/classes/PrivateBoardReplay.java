@@ -72,7 +72,7 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
             boolean removed = state.isRemoved(view.item().itemUuid());
             views.add(new BoardItemView(view.item(), removed ? null : view.content(), view.edit(), up - down, up, down,
                     view.item().itemUuid() == null ? 0 : comments.getOrDefault(String.valueOf(view.item().itemUuid()), 0L), view.depth(),
-                    state.isPinned(view.item().itemUuid()), state.isLocked(view.item().itemUuid()), removed, view.deleted(), view.modseq()));
+                    state.isPinned(view.item().itemUuid()), state.isLocked(view.item().itemUuid()), removed, view.deleted(), view.modseq(), view.withheld()));
         }
 
         return views;
@@ -250,10 +250,10 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
 
         switch(item.type())
         {
-            case POST, FILE -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, 0, false, false, false, false, modseq));
-            case COMMENT -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, target.depth() + 1, false, false, false, false, modseq));
-            case EDIT -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), content, item, 0, 0, 0, 0, target.depth(), false, false, false, false, modseq));
-            case DELETE -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), null, item, 0, 0, 0, 0, target.depth(), false, false, false, true, modseq));
+            case POST, FILE -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, 0, false, false, false, false, modseq, false));
+            case COMMENT -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, target.depth() + 1, false, false, false, false, modseq, false));
+            case EDIT -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), content, item, 0, 0, 0, 0, target.depth(), false, false, false, false, modseq, false));
+            case DELETE -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), null, item, 0, 0, 0, 0, target.depth(), false, false, false, true, modseq, false));
             default ->
             {
             }
