@@ -16,8 +16,9 @@ import java.util.Map;
  * @param pinned Whether it is pinned.
  * @param reactions The reaction counts by emoji.
  * @param modseq The chat position of its last change (edit, deletion, reaction).
+ * @param withheld Whether the server withheld it (management function set), which removed its content.
  */
-public record ChatMessageView(ChatMessage message, ChatContent content, ChatMessage edit, long seq, boolean deleted, boolean removed, boolean pinned, Map<String, Long> reactions, long modseq)
+public record ChatMessageView(ChatMessage message, ChatContent content, ChatMessage edit, long seq, boolean deleted, boolean removed, boolean pinned, Map<String, Long> reactions, long modseq, boolean withheld)
 {
     /**
      * Normalizes the reactions.
