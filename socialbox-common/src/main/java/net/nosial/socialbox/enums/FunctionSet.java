@@ -64,7 +64,14 @@ public enum FunctionSet implements NamedEnumInterface
      * Reports: accounts report content, accounts, hosts and links to the server that answers for them. The method and
      * its checks are fixed, and how a server handles reports is its own choice.
      */
-    REPORTS("reports", 7);
+    REPORTS("reports", 7),
+
+    /**
+     * Management. The home server's administrators, the local accounts its configuration names, manage its accounts,
+     * hosted spaces and reports. Only local sessions of administrators may use it, and servers advertise it only to
+     * them, never in their server information.
+     */
+    MANAGEMENT("management", 8);
 
     private final String name;
     private final int index;
