@@ -79,6 +79,11 @@ public enum DomainLabel
     INTERNAL_KEY("internal-key"),
 
     /**
+     * The key of the address validation tokens a server hands QUIC clients, derived from its internal key.
+     */
+    QUIC_TOKEN("quic-token"),
+
+    /**
      * The additional data binding a stored OTP secret to its account.
      */
     OTP_SECRET("otp-secret"),
