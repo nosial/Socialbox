@@ -90,7 +90,19 @@ public enum ServerProperty implements LimitInterface
     /**
      * Whether the server registers new accounts.
      */
-    REGISTRATION(0, 1, 0, true);
+    REGISTRATION(0, 1, 0, true),
+
+    /**
+     * Whether accounts of other domains may create community boards on the server ({@code boards} section 4), so a
+     * server with registration off can still host boards for everyone else.
+     */
+    BOARDS_REMOTE_CREATE(0, 1, 0, true),
+
+    /**
+     * Whether accounts of other domains may create public group chats on the server ({@code chats} section 4). Private
+     * spaces are created from anonymous sessions, so no server can tell whose they are.
+     */
+    CHATS_REMOTE_CREATE(0, 1, 0, true);
 
     private final long minimum;
     private final long maximum;
