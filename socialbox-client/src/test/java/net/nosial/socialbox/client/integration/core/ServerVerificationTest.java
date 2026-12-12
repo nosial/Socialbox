@@ -12,7 +12,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 public class ServerVerificationTest extends SocialboxTestCase
 {
     @ParameterizedTest
-    @EnumSource(TransportType.class)
+    // The test servers run without TLS, and HTTP/3 needs it
+    @EnumSource(value = TransportType.class, names = "HTTP3", mode = EnumSource.Mode.EXCLUDE)
     public void testDnsMismatchIsRefused(TransportType transport)
     {
         assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> this.anonymous(TestServers.MALLORY, transport));

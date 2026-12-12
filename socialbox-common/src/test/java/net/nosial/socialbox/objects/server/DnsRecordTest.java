@@ -29,6 +29,7 @@ public class DnsRecordTest
         assertEquals("tls://sb.example.com:7443", parsed.getEndpoint(TransportType.TCP));
         assertEquals("wss://sb.example.com:7443/ws", parsed.getEndpoint(TransportType.WEBSOCKET));
         assertEquals("https://sb.example.com:7443", parsed.getEndpoint(TransportType.HTTP));
+        assertEquals("https://sb.example.com:7443", parsed.getEndpoint(TransportType.HTTP3));
         assertEquals(record.crypto(), parsed.crypto());
         assertEquals(record.keys(), parsed.keys());
     }

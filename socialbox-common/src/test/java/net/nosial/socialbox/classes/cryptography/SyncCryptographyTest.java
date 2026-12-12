@@ -1,6 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
-import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Set;
 
 import static net.nosial.socialbox.ErrorAssert.assertCryptography;
-import static net.nosial.socialbox.ErrorAssert.assertError;
+import static net.nosial.socialbox.ErrorAssert.assertVerification;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -134,7 +134,7 @@ public class SyncCryptographyTest
                 KeyExchangeKeyPair.generate().publicKey(), null, List.of(session.publicKey()), session));
 
         // A session cannot step over generations, the account key can
-        assertError(StandardError.ACCOUNT_LOG_INVALID, () -> broken.apply(AccountLogEntry.create(broken, ADDRESS, AccountLogEntryType.GENERATION,
+        assertVerification(VerificationException.Reason.LOG_INVALID, () -> broken.apply(AccountLogEntry.create(broken, ADDRESS, AccountLogEntryType.GENERATION,
                 KeyExchangeKeyPair.generate().publicKey(), null, List.of(session.publicKey()), null, null, 1, session)));
         SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(ADDRESS, broken, List.of(), Set.of(), first, 1, account);
         AccountState recovered = broken.apply(draft.entries());
