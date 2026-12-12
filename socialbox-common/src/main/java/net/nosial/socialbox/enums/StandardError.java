@@ -93,6 +93,11 @@ public enum StandardError implements CodedEnumInterface
     SPACE_LOG_INVALID(-116),
 
     /**
+     * The server withheld the board or chat (management function set). Its log stays, its content is gone.
+     */
+    SPACE_WITHHELD(-118),
+
+    /**
      * The requested method does not exist.
      */
     RPC_METHOD_NOT_FOUND(-120),
@@ -253,10 +258,7 @@ public enum StandardError implements CodedEnumInterface
      */
     BOT_LIMIT_REACHED(-60001),
 
-    /**
-     * The server does not make bots.
-     */
-    BOTS_DISABLED(-60002),
+    // -60002 stays unassigned: it was BOTS_DISABLED, now the bots function set being off (RPC_METHOD_NOT_FOUND)
 
     /**
      * The bot lacks the feature the call needs, or this server does not serve other servers' bots.
@@ -492,6 +494,7 @@ public enum StandardError implements CodedEnumInterface
                  PROXY_TICKET_INVALID -> 404;
             case FORBIDDEN,
                  UNAUTHORIZED,
+                 SPACE_WITHHELD,
                  PROXY_REFUSED -> 403;
             case FILE_NOT_COMPLETE,
                  FILE_IMMUTABLE,
