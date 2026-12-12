@@ -16,10 +16,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
-import java.util.Arrays;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Semaphore;
 import java.util.function.LongConsumer;
@@ -28,6 +24,7 @@ public final class DataTransferClient implements AutoCloseable
 {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration CHUNK_TIMEOUT = Duration.ofMinutes(10);
+    private static final int MAX_ERROR_BODY = 64 * 1024;
 
     private final HttpClient client;
     private final URI endpoint;
@@ -97,7 +94,7 @@ public final class DataTransferClient implements AutoCloseable
     public boolean put(Transfer transfer, long index, byte[] sealed, LongConsumer sent)
     {
         HttpRequest request = this.request(transfer, index).PUT(counted(sealed, sent)).build();
-        HttpResponse<byte[]> response = this.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = this.send(request, CappedBody.handler(MAX_ERROR_BODY));
         if(response.statusCode() == 201 || response.statusCode() == 200)
         {
             return response.statusCode() == 201;
@@ -120,7 +117,7 @@ public final class DataTransferClient implements AutoCloseable
     public byte[] get(Transfer transfer, long index, int maxSize, LongConsumer received)
     {
         HttpRequest request = this.request(transfer, index).GET().build();
-        HttpResponse<byte[]> response = this.send(request, info -> info.statusCode() == 200 ? new CappedBody(maxSize, received) : HttpResponse.BodySubscribers.ofByteArray());
+        HttpResponse<byte[]> response = this.send(request, info -> new CappedBody(info.statusCode() == 200 ? maxSize : MAX_ERROR_BODY, info.statusCode() == 200 ? received : ignored -> {}));
         if(response.statusCode() == 200)
         {
             return response.body();
@@ -229,80 +226,6 @@ public final class DataTransferClient implements AutoCloseable
                 });
             }
         };
-    }
-
-    /**
-     * Reads a chunk's body into a buffer of the largest size it may have, cancelling the response as soon as more
-     * arrives, so a server cannot make the client hold more than one chunk.
-     */
-    private static final class CappedBody implements HttpResponse.BodySubscriber<byte[]>
-    {
-        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
-        private final byte[] buffer;
-        private final LongConsumer received;
-        private Flow.Subscription subscription;
-        private int size;
-
-        /**
-         * Creates the reader.
-         *
-         * @param maxSize The largest size the body may have.
-         * @param received Told each piece's size.
-         */
-        private CappedBody(int maxSize, LongConsumer received)
-        {
-            this.buffer = new byte[maxSize];
-            this.received = received;
-        }
-
-        @Override
-        public CompletionStage<byte[]> getBody()
-        {
-            return this.body;
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription subscription)
-        {
-            this.subscription = subscription;
-            subscription.request(Long.MAX_VALUE);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> items)
-        {
-            for(ByteBuffer item : items)
-            {
-                if(this.body.isDone())
-                {
-                    return;
-                }
-
-                int length = item.remaining();
-                if(length > this.buffer.length - this.size)
-                {
-                    this.subscription.cancel();
-                    this.body.completeExceptionally(new IOException("The server sent a chunk larger than the file's shape allows"));
-                    return;
-                }
-
-                item.get(this.buffer, this.size, length);
-                this.size += length;
-                this.received.accept(length);
-            }
-        }
-
-        @Override
-        public void onError(Throwable throwable)
-        {
-            this.body.completeExceptionally(throwable);
-        }
-
-        @Override
-        public void onComplete()
-        {
-            this.body.complete(this.size == this.buffer.length ? this.buffer : Arrays.copyOf(this.buffer, this.size));
-        }
     }
 
     @Override
