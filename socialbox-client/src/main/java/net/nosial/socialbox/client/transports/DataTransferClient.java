@@ -11,6 +11,7 @@ import net.nosial.socialbox.objects.transfer.Transfer;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpOption;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
@@ -31,6 +32,7 @@ public final class DataTransferClient implements AutoCloseable
     private final HttpClient client;
     private final URI endpoint;
     private final ProxyTunnel tunnel;
+    private final boolean http3;
     private final Semaphore slots;
 
     /**
@@ -42,10 +44,25 @@ public final class DataTransferClient implements AutoCloseable
      */
     public DataTransferClient(String httpEndpoint, ProxyTunnel tunnel, int maxTransfers)
     {
+        this(httpEndpoint, tunnel, maxTransfers, false);
+    }
+
+    /**
+     * Creates a data plane client that follows its RPC transport. Over HTTP/3, transfers run as parallel streams of one
+     * connection, and over HTTP/1.1 each takes a connection of its own.
+     *
+     * @param httpEndpoint The target's HTTP endpoint.
+     * @param tunnel The tunnel, null to connect directly. A tunnel always uses HTTP/1.1.
+     * @param maxTransfers The most data requests to run at once, the server's {@code max_transfers}.
+     * @param http3 Whether to use HTTP/3, as the RPC does.
+     */
+    public DataTransferClient(String httpEndpoint, ProxyTunnel tunnel, int maxTransfers, boolean http3)
+    {
+        this.http3 = http3 && tunnel == null;
         this.tunnel = tunnel;
         this.slots = new Semaphore(maxTransfers, true);
         String base = httpEndpoint.endsWith("/") ? httpEndpoint.substring(0, httpEndpoint.length() - 1) : httpEndpoint;
-        this.client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
+        this.client = HttpClient.newBuilder().version(this.http3 ? HttpClient.Version.HTTP_3 : HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
         this.endpoint = URI.create(base + HttpRoute.DATA_PUT.getPath());
     }
 
@@ -122,8 +139,14 @@ public final class DataTransferClient implements AutoCloseable
      */
     private HttpRequest.Builder request(Transfer transfer, long index)
     {
-        return (this.tunnel != null ? this.tunnel.request(HttpRoute.DATA_PUT) :
-                HttpRequest.newBuilder(this.endpoint).header(HttpHeader.MODE.getName(), HttpRoute.DATA_PUT.getMode()))
+        HttpRequest.Builder builder = this.tunnel != null ? this.tunnel.request(HttpRoute.DATA_PUT) :
+                HttpRequest.newBuilder(this.endpoint).header(HttpHeader.MODE.getName(), HttpRoute.DATA_PUT.getMode());
+        if(this.http3)
+        {
+            builder.setOption(HttpOption.H3_DISCOVERY, HttpOption.Http3DiscoveryMode.HTTP_3_URI_ONLY);
+        }
+
+        return builder
                 .timeout(CHUNK_TIMEOUT)
                 .header(HttpHeader.TICKET.getName(), Base64Url.encode(transfer.ticket()))
                 .header(HttpHeader.CHUNK.getName(), Long.toString(index));
