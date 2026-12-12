@@ -170,6 +170,11 @@ public enum DomainLabel
     HEARTBEAT("heartbeat"),
 
     /**
+     * The account key's approval of a change to a second factor.
+     */
+    FACTOR_CHANGE("factor-change"),
+
+    /**
      * The salt of the password authenticator.
      */
     PASSWORD("password"),
