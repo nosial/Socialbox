@@ -189,8 +189,9 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     public ChatInfo create(ChatAddress chat, ChatSettings settings)
     {
         this.requireNotBot();
+        SocialboxClient origin = this.originForCreate(chat, ServerProperty.CHATS_REMOTE_CREATE);
         ChatEntry entry = ChatEntry.create(chat, null, ChatEntryType.CREATE, this.self(), null, null, null, settings, null, this.session());
-        ChatInfo info = this.origin(chat).call(StandardMethod.CHATS_CREATE, parameters("entry", entry), ChatInfo.class);
+        ChatInfo info = origin.call(StandardMethod.CHATS_CREATE, parameters("entry", entry), ChatInfo.class);
         this.putSubscription(new ChatSubscription(chat, System.currentTimeMillis(), info.logHead(), null, null, null));
         return info;
     }
