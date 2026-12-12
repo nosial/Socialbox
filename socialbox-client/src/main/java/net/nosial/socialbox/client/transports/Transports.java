@@ -21,6 +21,7 @@ public final class Transports
             case TCP -> new TcpTransport(endpoint);
             case WEBSOCKET -> new WebSocketTransport(endpoint);
             case HTTP -> new HttpTransport(endpoint);
+            case HTTP3 -> new HttpTransport(endpoint, null, TransportType.HTTP3);
         };
     }
 }
