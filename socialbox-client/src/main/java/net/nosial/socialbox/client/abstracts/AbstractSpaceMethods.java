@@ -1021,12 +1021,6 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the space");
         }
 
-        // Only those the signed log lets rekey hand out keys, so an outsider or a plain member cannot swap them
-        if(!SpaceRoles.has(this.privateState(space), message.message().from(), SpacePermission.MEMBERS))
-        {
-            throw new SocialboxException(StandardError.FORBIDDEN, "The sender does not manage this space's members");
-        }
-
         PrivateSpaceSession<R> session = this.privateSession(space);
         boolean taken = false;
         for(SpaceSecrets next : invite.secrets())
@@ -1039,6 +1033,11 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         if(!taken && !handover)
         {
             throw new SocialboxException(StandardError.FORBIDDEN, "The space's log names none of these keys");
+        }
+
+        if(!SpaceRoles.has(this.privateState(space), message.message().from(), SpacePermission.MEMBERS))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, "The sender does not manage this space's members");
         }
 
         if(handover)
