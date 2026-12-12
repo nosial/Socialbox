@@ -1,0 +1,219 @@
+# Socialbox server configuration, listing every setting with its default (generated from the server's defaults).
+# Copy what you need; unset settings take these defaults. Each setting can also be set from the environment as
+# SB_<SECTION>_<NAME> (dots become underscores), for example SB_RATE_LIMITS_SCALE=2.
+#
+# The limits section takes the advertised properties and the server limits of PROTOCOL.md section 6.6 by name
+# (limits.max_frame_size, limits.inbox_max_bytes, ...); unset ones keep the defaults listed there.
+
+instance:
+  domain: ""
+  name: "Socialbox"
+  display_internal_errors: false
+  # A JPEG XL file (bare codestream, square) published as host@<domain>'s display picture; empty for none
+  picture: ""
+
+transport:
+  bind_address: "0.0.0.0"
+  port: 0
+  public_host: ""
+  public_port: 0
+  tcp_enabled: true
+  websocket_enabled: true
+  http_enabled: true
+  # HTTP/3 over QUIC on the same port number over UDP. It needs TLS, and without a certificate it stays off
+  h3_enabled: true
+  tls_certificate: ""
+  tls_private_key: ""
+  max_connections: 65536
+  max_connections_per_address: 64
+  max_in_flight: 64
+  sniff_timeout: 10
+  idle_timeout: 300
+  write_stall_timeout: 30
+  handshakes_per_minute: 1200
+  max_requests: 4096
+  max_connections_per_peer: 20000
+  admission_wait: 2000
+
+cryptography:
+  host_private_key: ""
+  host_key_expires: 0
+  additional_host_keys: ""
+  previous_host_private_keys: ""
+
+# MariaDB. Tune the database server with docker/mariadb/socialbox.cnf (its buffer pool above all). The pool needs only about two
+# connections per database core, because requests queue in the server before they take one. Keep max_connections above it.
+database:
+  host: "127.0.0.1"
+  port: 3306
+  username: "socialbox"
+  password: "socialbox"
+  name: "socialbox"
+  pool_size: 64
+  connection_timeout: 5000
+
+cache:
+  enabled: true
+  ttl: 300
+  max_size: 100000
+
+registration:
+  enabled: true
+  accept_terms_of_service: true
+  accept_privacy_policy: true
+  accept_community_guidelines: true
+  required_fields: "DISPLAY_NAME"
+  password_required: false
+  otp_required: false
+  pending_timeout: 120
+
+authentication:
+  enabled: true
+  max_sessions: 64
+
+policies:
+  session_inactivity: 86400
+  remote_activity_renews: false
+  action_time_window: 300
+
+store:
+  path: "/var/lib/socialbox/store"
+  memory_budget: 268435456
+  inline_max: 4096
+  durability: "group"
+  commit_delay: 2
+  snapshot_interval: 600000
+
+events:
+  retention: 1209600
+  max_wait: 25
+
+dns:
+  server: ""
+
+federation:
+  allow_private_addresses: false
+  max_clients: 1024
+  client_idle_timeout: 600
+  connections_per_peer: 4
+  max_calls_per_peer: 192
+  call_wait: 10000
+  outbound_per_minute: 120000
+  standing_cache: 30000
+  # The longest account log of another domain this server verifies, and how many entries of one domain it verifies a
+  # minute. They keep a domain from making this server check signatures without end.
+  max_remote_log_entries: 100000
+  replay_per_minute: 20000
+
+# The function sets this server runs: "all", or a comma separated list of files, inbox, boards, chats, proxy, bots
+# and reports (core always runs; inbox, boards and chats bring files with them). Every server is a full member of the
+# federation whatever it runs, so any mix works, for example:
+#   everything:       enabled: "all"
+#   a board host:     enabled: "boards"  with registration.enabled: false and boards.remote_create: true, so accounts
+#                     of every other domain create and use boards here while no accounts register here
+#   mail only:        enabled: "inbox"
+#   chats only:       enabled: "chats"   (chats.remote_create: true to host groups for other domains too)
+capabilities:
+  enabled: "all"
+
+boards:
+  remote_create: false
+
+chats:
+  remote_create: false
+
+rate_limits:
+  scale: 1.0
+  read_per_minute: 6000
+  write_per_minute: 1200
+  fanout_per_minute: 3000
+  anonymous_per_minute: 1200
+  trusted_proxies: []
+  peer_scale: 200
+  refill_bits: 20
+  refills: 4
+  exempt_networks:
+    - "127.0.0.0/8"
+    - "::1/128"
+
+inbox:
+  invitations_per_pair_per_day: 20
+  notifications_per_pair_per_day: 500
+  delivery_interval: 5000
+  max_domains_in_flight: 64
+  inbound_per_domain_per_minute: 60000
+  inbound_per_pair_per_hour: 600
+  inbound_bytes_per_pair_per_day: 268435456
+  # Once a mailbox is half full, the percentage of it that mail from one other domain may take
+  max_origin_share: 25
+  tombstone_retention: 1209600000
+
+security:
+  anonymous_sessions_per_hour: 600
+  pow_bits: 0
+  registrations_per_hour: 20
+  remote_sessions_per_minute: 120
+
+push:
+  enabled: true
+  min_interval: 30000
+
+reports:
+  recipients: []
+  per_domain: 3
+  # An Open Federated Database server that also receives reports, as confidential evidence without the reporter.
+  # Its token needs only OFD's client permission. Both empty turns it off. The token may come from SB_REPORTS_OFD_TOKEN.
+  ofd:
+    endpoint: ""
+    token: ""
+
+# The local accounts that administer this server with the management function set. Only addresses of this server's
+# own domain count. A listed name may register even when registration is off, so register it right after listing it.
+# Their sessions must have signed in with the factors required here, set before the session started.
+management:
+  administrators: []
+  require_password: true
+  require_otp: true
+
+# Calls and data tunnels between devices (function-sets/p2p.md). Devices connect over WebRTC and use only this server's
+# STUN and TURN servers. turn_secret is the static-auth-secret of a coturn running use-auth-secret, and may come from
+# SB_P2P_TURN_SECRET. TURN servers are left out while it is empty. turn_ttl is how long TURN credentials last (ms), and
+# mailbox_max how many signals one device's mailbox keeps.
+p2p:
+  stun_urls: []
+  turn_urls: []
+  turn_secret: ""
+  turn_ttl: 3600000
+  mailbox_max: 256
+
+bots:
+  max_per_account: 10
+  features: "all"
+  rate_scale: 2.0
+  remote_rate_scale: 1.0
+  accept_remote: true
+
+maintenance:
+  interval: 600000
+
+files:
+  storage_path: "/var/lib/socialbox/files"
+  max_transfers_per_address: 32
+  access_cache_ttl: 5000
+  max_uploads_per_minute: 300
+
+# Display pictures are decoded in full by djxl (libjxl-tools) in a bounded child process before they are published
+pictures:
+  enabled: true
+  djxl_path: "/usr/bin/djxl"
+  prlimit_path: "/usr/bin/prlimit"
+  work_path: "/var/lib/socialbox/pictures"
+  max_decodes: 2
+  decode_timeout: 10000
+  decode_memory: 402653184
+
+notifications:
+  interval: 5000
+  max_domains_in_flight: 32
+
+limits: {}

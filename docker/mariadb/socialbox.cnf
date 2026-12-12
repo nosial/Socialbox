@@ -1,0 +1,19 @@
+# MariaDB settings for a Socialbox server. Mount it as /etc/mysql/conf.d/socialbox.cnf.
+# The stock settings keep a 128 MB buffer pool, so a database larger than that reads from disk on almost every query.
+[mysqld]
+# Give InnoDB about 60 to 70 percent of the database host's memory. The test containers use a small value.
+innodb_buffer_pool_size = 512M
+# A large redo log lets bursts of writes go to disk sequentially before pages are flushed
+innodb_log_file_size = 1G
+# Pages are cached once, in the buffer pool, not again in the OS page cache
+innodb_flush_method = O_DIRECT
+# Every commit is on disk before it is acknowledged; the server relies on this (visible implies durable)
+innodb_flush_log_at_trx_commit = 1
+# Socialbox does not replicate, and a binary log would double the write I/O
+skip-log-bin
+# Serves many short statements with a few threads instead of one thread per connection
+thread_handling = pool-of-threads
+# The server's connection pool plus room for an administrator
+max_connections = 128
+# Uses memory and CPU on every statement; turn it on only to investigate
+performance_schema = OFF

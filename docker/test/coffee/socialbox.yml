@@ -22,6 +22,8 @@ dns:
   mocks:
     coffee.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=0nNy-4vrKl6Cdu561b4trCqxIVU-XYOYAZTw-Uv36D8/0"
     teapot.com: "v=sb;host=teapot-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=ygXY88DGL3Wc2DR-KXN2ztXsWoqFm4ZLB_jcoQxsNJA/0"
+    milk.com: "v=sb;host=milk-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=WS9BiErh3XYYD6MjAqq48um1B94fTahH9CG322Y6DLU/0"
+    sugar.com: "v=sb;host=sugar-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=VodiMfhXfw38C8aa2fKXENFJIz6Y8ERY5TD5l-wRou4/0"
     mallory.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=f2NDgTua8mO9oaIFkSR1tkmJ8GHxYcQWgTCTtKVk-6w/0"
 
 limits:
@@ -50,3 +52,11 @@ rate_limits:
 
 security:
   pow_bits: 12
+
+p2p:
+  stun_urls:
+    - "stun:coturn:3478"
+  turn_urls:
+    - "turn:coturn:3478?transport=udp"
+    - "turn:coturn:3478?transport=tcp"
+  turn_secret: "socialbox-test-turn-secret"
