@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ContactsMethods extends AbstractMethods
 {
     private static final long SIGNERS_TTL = 5_000;
+    private static final int MAX_CACHED_SIGNERS = 1_024;
     private final Map<PeerAddress, CachedSigners> signers = new ConcurrentHashMap<>();
     public static final String COLLECTION = FunctionSet.CORE.collection("contacts");
     public static final String BLOCKS = FunctionSet.CORE.collection("blocks");
@@ -1019,6 +1020,21 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
+     * Keeps an author's resolved signers. Entries past their TTL are dropped once the cache grows, so reading many
+     * authors (a large public board, or someone posting from many accounts) never keeps their states for good.
+     */
+    private void cacheSigners(PeerAddress author, CachedSigners cached)
+    {
+        if(this.signers.size() >= MAX_CACHED_SIGNERS)
+        {
+            long now = System.currentTimeMillis();
+            this.signers.values().removeIf(entry -> now - entry.resolved() >= SIGNERS_TTL);
+        }
+
+        this.signers.put(author, cached);
+    }
+
+    /**
      * Returns whether a signing key was a session of an account when it signed, meaning it was added by the account's
      * log and not revoked before then. Replays of boards and chats check every object's author with this, so the
      * account's state is kept for a few seconds; a key the kept state does not list (a new device) is looked up again
@@ -1046,14 +1062,14 @@ public final class ContactsMethods extends AbstractMethods
             else
             {
                 state = this.resolveForSigners(author, false);
-                this.signers.put(author, new CachedSigners(state, now));
+                this.cacheSigners(author, new CachedSigners(state, now));
             }
 
             AccountSession session = state.getSession(signer);
             if(session == null && recheck)
             {
                 state = this.resolveForSigners(author, true);
-                this.signers.put(author, new CachedSigners(state, System.currentTimeMillis()));
+                this.cacheSigners(author, new CachedSigners(state, System.currentTimeMillis()));
                 session = state.getSession(signer);
             }
 
