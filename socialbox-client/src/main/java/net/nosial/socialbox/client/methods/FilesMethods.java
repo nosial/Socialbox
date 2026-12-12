@@ -1013,8 +1013,9 @@ public final class FilesMethods extends AbstractMethods
                 current = this.data;
                 if(current == null)
                 {
-                    current = new DataTransferClient(this.client.getServer().record().getEndpoint(TransportType.HTTP), this.client.getTunnel(),
-                            (int) this.client.getServer().information().getProperty(ServerProperty.MAX_TRANSFERS));
+                    boolean http3 = this.client.getTransportType() == TransportType.HTTP3;
+                    current = new DataTransferClient(this.client.getServer().record().getEndpoint(http3 ? TransportType.HTTP3 : TransportType.HTTP), this.client.getTunnel(),
+                            (int) this.client.getServer().information().getProperty(ServerProperty.MAX_TRANSFERS), http3);
                     this.data = current;
                 }
             }
