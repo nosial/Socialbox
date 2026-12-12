@@ -140,7 +140,8 @@ public final class SettingsMethods extends AbstractMethods
      */
     public boolean setPassword(String password)
     {
-        return this.callBoolean(StandardMethod.SETTINGS_SET_PASSWORD, parameters("password", this.client.authenticator(password)));
+        return this.callBoolean(StandardMethod.SETTINGS_SET_PASSWORD, parameters("password", this.client.authenticator(password),
+                "authorization", this.client.authorizeFactorChange(StandardMethod.SETTINGS_SET_PASSWORD)));
     }
 
     /**
@@ -153,7 +154,8 @@ public final class SettingsMethods extends AbstractMethods
     public boolean updatePassword(String password, String existingPassword)
     {
         return this.callBoolean(StandardMethod.SETTINGS_UPDATE_PASSWORD, parameters("password", this.client.authenticator(password),
-                "existing_password", this.client.authenticator(existingPassword)));
+                "existing_password", this.client.authenticator(existingPassword),
+                "authorization", this.client.authorizeFactorChange(StandardMethod.SETTINGS_UPDATE_PASSWORD)));
     }
 
     /**
@@ -164,7 +166,8 @@ public final class SettingsMethods extends AbstractMethods
      */
     public boolean deletePassword(String password)
     {
-        return this.callBoolean(StandardMethod.SETTINGS_DELETE_PASSWORD, parameters("password", this.client.authenticator(password)));
+        return this.callBoolean(StandardMethod.SETTINGS_DELETE_PASSWORD, parameters("password", this.client.authenticator(password),
+                "authorization", this.client.authorizeFactorChange(StandardMethod.SETTINGS_DELETE_PASSWORD)));
     }
 
     /**
@@ -175,7 +178,8 @@ public final class SettingsMethods extends AbstractMethods
      */
     public String setOtp(String password)
     {
-        return this.call(StandardMethod.SETTINGS_SET_OTP, parameters("password", password == null ? null : this.client.authenticator(password)), String.class);
+        return this.call(StandardMethod.SETTINGS_SET_OTP, parameters("password", password == null ? null : this.client.authenticator(password),
+                "authorization", this.client.authorizeFactorChange(StandardMethod.SETTINGS_SET_OTP)), String.class);
     }
 
     /**
@@ -188,7 +192,8 @@ public final class SettingsMethods extends AbstractMethods
     public boolean deleteOtp(String code, String password)
     {
         return this.callBoolean(StandardMethod.SETTINGS_DELETE_OTP, parameters("code", code, "password",
-                password == null ? null : this.client.authenticator(password)));
+                password == null ? null : this.client.authenticator(password), "authorization",
+                this.client.authorizeFactorChange(StandardMethod.SETTINGS_DELETE_OTP)));
     }
 
     /**
