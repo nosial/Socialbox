@@ -108,6 +108,26 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
+     * Returns the client of the server a new space is created on, refusing before anything is signed when that is
+     * another domain's server that does not create spaces for other domains.
+     *
+     * @param space The space.
+     * @param remoteCreate The property that allows it ({@code boards_remote_create} or {@code chats_remote_create}).
+     * @return The client.
+     * @throws SocialboxException With FORBIDDEN if the server does not create spaces for this account's domain.
+     */
+    protected SocialboxClient originForCreate(SpaceAddressInterface space, ServerProperty remoteCreate)
+    {
+        SocialboxClient origin = this.origin(space);
+        if(!space.domain().equals(this.client.getDomain()) && !origin.getServer().information().getFlag(remoteCreate))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, String.format("%s creates spaces for its own accounts only", space.domain()));
+        }
+
+        return origin;
+    }
+
+    /**
      * Returns this account.
      *
      * @return The address.
