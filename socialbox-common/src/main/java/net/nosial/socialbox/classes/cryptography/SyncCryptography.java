@@ -343,7 +343,7 @@ public final class SyncCryptography
     {
         if(box == null || box.box() == null || box.generation() < 1 || state.getGeneration(box.generation()) == null ||
                 box.box().wrappedKey() == null || box.box().wrappedKey().length != KEY_BOX_LENGTH ||
-                !state.getAddress().equals(box.box().recipient()))
+                !state.getOrigin().equals(box.box().recipient()))
         {
             throw new CryptographyException("Malformed key box");
         }
@@ -429,7 +429,7 @@ public final class SyncCryptography
                 throw new CryptographyException(String.format("The root chain misses the link of generation %d", g));
             }
 
-            byte[] context = new LpWriter().str(state.getAddress().toString()).integer(g).toByteArray();
+            byte[] context = new LpWriter().str(state.getOrigin().toString()).integer(g).toByteArray();
             current = Cryptography.unseal(Cryptography.deriveKey(DomainLabel.ROOT_CHAIN, context, current), sealed,
                     LpWriter.label(DomainLabel.ROOT_CHAIN).raw(context).toByteArray());
         }
@@ -463,7 +463,7 @@ public final class SyncCryptography
     {
         Generation generation = state.getGeneration(number);
         if(generation == null || secret == null || secret.length != ROOT_SECRET_LENGTH ||
-                !encryptionKeyPair(state.getAddress(), number, secret).publicKey().equals(generation.encryptionKey()))
+                !encryptionKeyPair(state.getOrigin(), number, secret).publicKey().equals(generation.encryptionKey()))
         {
             throw new CryptographyException(String.format("The root secret of generation %d does not match the account log", number));
         }
@@ -535,18 +535,19 @@ public final class SyncCryptography
 
         byte[] secret = generateRootSecret();
         long number = next.getGenerations().size() + 1;
+        PeerAddress origin = next.isEmpty() ? address : next.getOrigin();
         List<AccountLogEntry> entries = new ArrayList<>(preceding);
-        entries.add(AccountLogEntry.create(next, address, AccountLogEntryType.GENERATION,
-                encryptionKeyPair(address, number, secret).publicKey(), null, members, null, null, chainFrom, accountKey));
+        entries.add(AccountLogEntry.create(next, next.isEmpty() ? address : next.getAddress(), AccountLogEntryType.GENERATION,
+                encryptionKeyPair(origin, number, secret).publicKey(), null, members, null, null, chainFrom, accountKey));
 
         List<KeyBox> boxes = new ArrayList<>();
         for(TypedKey member : members)
         {
-            boxes.add(sealKeyBox(address, member, next.getSession(member).kexKey(), number, secret));
+            boxes.add(sealKeyBox(origin, member, next.getSession(member).kexKey(), number, secret));
         }
 
-        boxes.add(sealKeyBox(address, next.getAccountKexKey(), next.getAccountKexKey(), number, secret));
-        RootLink link = previousSecret == null ? null : sealRootLink(address, number, secret, previousSecret);
+        boxes.add(sealKeyBox(origin, next.getAccountKexKey(), next.getAccountKexKey(), number, secret));
+        RootLink link = previousSecret == null ? null : sealRootLink(origin, number, secret, previousSecret);
         return new GenerationDraft(List.copyOf(entries), List.copyOf(boxes), link, secret);
     }
 }
