@@ -10,6 +10,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.interfaces.AddressInterface;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.objects.Peer;
+import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.Hotlink;
@@ -52,7 +53,9 @@ public final class LinksMethods extends AbstractMethods
     }
 
     /**
-     * Resolves a hotlink.
+     * Resolves a hotlink. Accounts that are not contacts, public boards and public chats are asked for anonymously,
+     * through the proxy when the home server runs it. Clients resolve cards of the content's own
+     * origin when they show it, and any other only when the user taps it, at most eight for one piece of content.
      *
      * @param link The hotlink.
      * @return What it names, or null if its origin no longer holds it or it does not verify.
@@ -93,7 +96,17 @@ public final class LinksMethods extends AbstractMethods
      */
     private ResolvedLink resolveAccount(Hotlink link)
     {
-        Peer peer = this.client.resolvePeer((PeerAddress) link.target());
+        // A known account that moved resolves where it lives now; an unknown one's old server answers moved_to (section 2.8)
+        PeerAddress target = this.client.contacts().currentAddress((PeerAddress) link.target());
+        // Only contacts, whose passes the lookup needs, are asked for as this account, so a card tells nobody else who read it
+        Peer peer = this.client.contacts().get(target) != null ? this.client.resolvePeer(target) : this.client.anonymousOf(target.domain()).resolvePeer(target);
+        if(peer != null && peer.movedTo() != null)
+        {
+            // Followed only when the new address's log held the old one, so an old server cannot send readers elsewhere
+            AccountState state = this.client.contacts().resolve(peer.movedTo());
+            peer = state.isKnownAddress(peer.address()) ? this.client.resolvePeer(peer.movedTo()) : null;
+        }
+
         return peer == null ? null : new ResolvedLink(link, peer, null, null, null, null, null);
     }
 
@@ -116,7 +129,7 @@ public final class LinksMethods extends AbstractMethods
         }
         else
         {
-            info = this.client.boards().resolve(board);
+            info = this.client.anonymousOf(board.domain()).boards().resolve(board);
         }
 
         return info == null || info.deleted() ? null : new ResolvedLink(link, null, info, null, null, null, null);
@@ -141,7 +154,7 @@ public final class LinksMethods extends AbstractMethods
         }
         else
         {
-            info = this.client.chats().resolve(chat);
+            info = this.client.anonymousOf(chat.domain()).chats().resolve(chat);
         }
 
         return info == null || info.deleted() ? null : new ResolvedLink(link, null, null, info, null, null, null);
