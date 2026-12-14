@@ -15,6 +15,7 @@ public final class CapnpSize
     private static final int MAX_DEPTH = 64;
     private static final long OVERHEAD = 48;
     private static final long SCALAR = 16;
+    private static final long RESULTS = 24;
 
     // Record accessors, or null for a record that cannot be read through public accessors
     private static final ClassValue<MethodHandle[]> ACCESSORS = new ClassValue<>()
@@ -58,7 +59,8 @@ public final class CapnpSize
      */
     public static long estimate(Object value)
     {
-        return estimate(value, 0);
+        long size = estimate(value, 0);
+        return size < 0 ? UNKNOWN : RESULTS + size;
     }
 
     /**
