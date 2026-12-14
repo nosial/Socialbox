@@ -25,7 +25,7 @@ public final class KeyRing
     /**
      * Creates a key ring.
      *
-     * @param address The account.
+     * @param address The account's origin, which its key derivations bind.
      * @param secrets The verified root secrets, oldest first; may be empty.
      */
     public KeyRing(PeerAddress address, List<byte[]> secrets)
@@ -37,7 +37,7 @@ public final class KeyRing
      * Creates a key ring that also knows archive keys derived earlier (kept in the session file), so the account's
      * local archives open without the root secrets and without asking the server.
      *
-     * @param address The account.
+     * @param address The account's origin, which its key derivations bind.
      * @param secrets The verified root secrets, oldest first; may be empty.
      * @param archiveKeys The archive keys derived earlier, oldest generation first; may be null or empty.
      */
