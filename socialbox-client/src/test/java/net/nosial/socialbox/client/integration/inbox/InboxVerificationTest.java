@@ -124,10 +124,10 @@ public class InboxVerificationTest extends SocialboxTestCase
 
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
-        Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "x", 7, null, null,
+        Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "x", System.currentTimeMillis(), null, null,
                 Codec.toMap(new MailContent("x")), Shareable.files(List.of(elsewhere)), null);
         alice.client().inbox().send(List.of(InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(),
-                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", 7, "x", 1, id, id, null),
+                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", System.currentTimeMillis(), "x", 1, id, id, null),
                 message, alice.client().transparency().witness(bob.address(), null))));
         MailboxEntry entry = bob.client().inbox().sync().getFirst();
         assertTrue(entry.verification().isVerified());
@@ -146,13 +146,13 @@ public class InboxVerificationTest extends SocialboxTestCase
         AccountState state = alice.client().resolveAccountState(bob.address());
         Generation generation = state.getCurrentGeneration();
         UUID id = Uuids.generate();
-        Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Hello", 1, null, null,
+        Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Hello", System.currentTimeMillis(), null, null,
                 Codec.toMap(new MailContent("Hello")), null, null);
         Witness honest = alice.client().transparency().witness(bob.address(), state);
         Witness split = new Witness(honest.author(), new AccountLogHead(state.getSeq(), Cryptography.hash(new byte[]{7})), honest.authorSize(),
                 honest.authorRoot(), honest.peerSize(), honest.peerRoot());
         Delivery delivery = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
-                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", 1, "Hello", 0, id, id, null), message, split);
+                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", System.currentTimeMillis(), "Hello", 0, id, id, null), message, split);
         List<DeliveryResult> results = alice.client().inbox().send(List.of(delivery));
         assertTrue(results.stream().noneMatch(result -> result.status() == DeliveryStatus.FAILED), results.toString());
 
