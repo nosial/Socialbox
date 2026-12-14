@@ -93,6 +93,13 @@ public interface SpaceStateInterface
     Set<PeerAddress> getMembers();
 
     /**
+     * Returns how many accounts the log holds, the owner, administrators and members.
+     *
+     * @return The count.
+     */
+    int size();
+
+    /**
      * Returns the seq of the last entry.
      *
      * @return The seq, -1 if the log is empty.
