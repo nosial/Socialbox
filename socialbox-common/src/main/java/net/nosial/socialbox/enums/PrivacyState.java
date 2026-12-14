@@ -5,9 +5,14 @@ import net.nosial.socialbox.interfaces.NamedEnumInterface;
 public enum PrivacyState implements NamedEnumInterface
 {
     /**
-     * Visible to everyone through {@code peersResolve}.
+     * Visible to anyone who may resolve the account through {@code peersResolve}.
      */
     PUBLIC,
+
+    /**
+     * Visible to the owner's contacts, the peers holding a contact reach pass with its trust grant.
+     */
+    CONTACTS,
 
     /**
      * Visible to the owner's own sessions (and their server, which may need it to operate) only.
