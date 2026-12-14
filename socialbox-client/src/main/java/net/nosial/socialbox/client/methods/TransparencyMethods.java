@@ -52,8 +52,6 @@ public final class TransparencyMethods extends AbstractMethods
      */
     public void check(PeerAddress peer, AccountState state)
     {
-        // A server answers only for its own accounts, so a session that asks its home server about another domain
-        // (anonymous sessions, bots) has no view of that domain's log to check against
         if(!peer.domain().equals(this.client.getDomain()) && this.client.originOf(peer.domain()) == this.client)
         {
             return;
@@ -61,7 +59,7 @@ public final class TransparencyMethods extends AbstractMethods
 
         TransparencyHead known = this.known(peer.domain());
         TransparencyProof proof = this.client.originOf(peer.domain()).call(StandardMethod.TRANSPARENCY_GET_PROOF, parameters("peer", peer,
-                "known_size", known == null ? null : known.size()), TransparencyProof.class);
+                "known_size", known == null ? null : known.size(), "known", state.getHead()), TransparencyProof.class);
         if(!Transparency.verify(proof, peer, known == null ? 0 : known.size(), known == null ? null : known.historyRoot()) ||
                 !this.client.getResolver().isTrustedKey(peer.domain(), proof.head().hostKey()))
         {
@@ -209,7 +207,8 @@ public final class TransparencyMethods extends AbstractMethods
     }
 
     /**
-     * Compares what an author saw with what this account sees (core section 5.8).
+     * Compares what an author saw with what this account sees. The witness is only the author's word,
+     * so a disagreement says one of them lies without proving which.
      *
      * @param author The author.
      * @param witness What the author saw.
@@ -231,7 +230,7 @@ public final class TransparencyMethods extends AbstractMethods
 
         if(!state.extendsHead(witness.author().seq(), witness.author().hash()))
         {
-            return author.domain() + " shows an account log of " + author + " that " + author + " does not hold";
+            return author + " says it holds an account log that " + author.domain() + " does not show, so one of them is lying";
         }
 
         PeerAddress self = this.client.requireAddress();
@@ -240,7 +239,7 @@ public final class TransparencyMethods extends AbstractMethods
             AccountState own = this.client.resolveOwnState();
             if(!own.extendsHead(witness.peer().seq(), witness.peer().hash()))
             {
-                return self.domain() + " showed " + author + " an account log of this account that this account never wrote";
+                return author + " says " + self.domain() + " showed it an account log of this account that this account never wrote, so one of them is lying";
             }
         }
 
@@ -293,6 +292,7 @@ public final class TransparencyMethods extends AbstractMethods
             }
         }
 
-        return consistent ? null : domain + " showed two transparency histories that are not consistent with each other";
+        return consistent ? null : "The transparency history of " + domain + " that the sender says it saw does not fit the one this account holds, so the sender or " +
+                domain + " is lying";
     }
 }
