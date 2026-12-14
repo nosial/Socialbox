@@ -31,6 +31,7 @@ public final class DataTransferClient implements AutoCloseable
     private final ProxyTunnel tunnel;
     private final boolean http3;
     private final Semaphore slots;
+    private final int maxTransfers;
 
     /**
      * Creates a data plane client, optionally through the account's home server (proxy).
@@ -58,6 +59,7 @@ public final class DataTransferClient implements AutoCloseable
         this.http3 = http3 && tunnel == null;
         this.tunnel = tunnel;
         this.slots = new Semaphore(maxTransfers, true);
+        this.maxTransfers = maxTransfers;
         String base = httpEndpoint.endsWith("/") ? httpEndpoint.substring(0, httpEndpoint.length() - 1) : httpEndpoint;
         this.client = HttpClient.newBuilder().version(this.http3 ? HttpClient.Version.HTTP_3 : HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
         this.endpoint = URI.create(base + HttpRoute.DATA_PUT.getPath());
@@ -71,6 +73,16 @@ public final class DataTransferClient implements AutoCloseable
     public void acquire()
     {
         this.slots.acquireUninterruptibly();
+    }
+
+    /**
+     * Returns how many data requests this client runs at once, the server's {@code max_transfers}.
+     *
+     * @return The number of slots.
+     */
+    public int maxTransfers()
+    {
+        return this.maxTransfers;
     }
 
     /**
