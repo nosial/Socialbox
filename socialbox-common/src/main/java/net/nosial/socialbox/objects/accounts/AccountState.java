@@ -22,7 +22,7 @@ public final class AccountState
 {
     /**
      * What a verifier keeps of each entry: its hash, its time and whether the recovery key signed it, which is what
-     * deciding an override needs (section 5.3).
+     * deciding an override needs.
      *
      * @param hash The entry's hash.
      * @param time The entry's time.
@@ -120,6 +120,7 @@ public final class AccountState
     {
         boolean move = entry != null && entry.type() == AccountLogEntryType.MOVE;
         if(entry == null || !entry.isWellFormed() || entry.seq() != this.marks.size() ||
+                entry.seq() >= ProtocolConstant.ACCOUNT_LOG_MAX_ENTRIES.getValue() ||
                 (!this.isEmpty() && !move && !this.address.equals(entry.address())) ||
                 (move && entry.address().domain().equals(this.address.domain())) ||
                 !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.time() < this.time ||
@@ -177,7 +178,7 @@ public final class AccountState
                     throw invalid("The session was added before");
                 }
 
-                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.time(), 0, SessionStatus.ACTIVE, null, null));
+                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.time(), 0, SessionStatus.ACTIVE, null, null, false));
             }
             case SESSION_REVOKE ->
             {
@@ -188,7 +189,7 @@ public final class AccountState
                 }
 
                 newSessions.put(entry.key(), new AccountSession(session.signingKey(), session.kexKey(), session.added(), entry.time(),
-                        SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead()));
+                        SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead(), entry.compromised()));
             }
             case GENERATION ->
             {
