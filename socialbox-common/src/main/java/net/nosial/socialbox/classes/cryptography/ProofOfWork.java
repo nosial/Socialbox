@@ -3,12 +3,38 @@ package net.nosial.socialbox.classes.cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
+import java.util.UUID;
+
 public final class ProofOfWork
 {
-    /**
-     * The most difficulty a client works for; a server asking more is refused rather than obeyed.
-     */
     public static final int MAX_BITS = 28;
+
+    /**
+     * Returns a registration's challenge, bound to the server's domain and one session, so a client
+     * checks it rather than working for whatever a server sends.
+     *
+     * @param domain The server's domain.
+     * @param session The session.
+     * @return The challenge.
+     */
+    public static byte[] registrationChallenge(String domain, UUID session)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.PROOF_OF_WORK).str(domain).uuid(session).toByteArray());
+    }
+
+    /**
+     * Returns a refill's challenge, bound to the server's domain, one session and how many refills the
+     * session used, so each solution works once.
+     *
+     * @param domain The server's domain.
+     * @param session The session.
+     * @param used The refills the session used.
+     * @return The challenge.
+     */
+    public static byte[] refillChallenge(String domain, UUID session, long used)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.REFILL).str(domain).uuid(session).integer(used).toByteArray());
+    }
 
     /**
      * Checks a solution.
