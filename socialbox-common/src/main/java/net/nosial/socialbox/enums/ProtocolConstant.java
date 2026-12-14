@@ -21,6 +21,11 @@ public enum ProtocolConstant implements LimitInterface
     MAX_STANDING_LIFETIME(600_000),
 
     /**
+     * How long after an entry signed by the account key the recovery key may still replace it.
+     */
+    OVERRIDE_WINDOW(72L * 60 * 60 * 1000),
+
+    /**
      * How long a handshake may take.
      */
     HANDSHAKE_TIMEOUT(30_000),
@@ -101,9 +106,9 @@ public enum ProtocolConstant implements LimitInterface
     CHATS_MAX_MENTIONS(200),
 
     /**
-     * Entity spans of one chat message.
+     * Elements of one text field of markup.
      */
-    CHATS_MAX_ENTITIES(2_000);
+    MARKUP_MAX_ELEMENTS(2_000);
 
     private final long value;
 
@@ -132,27 +137,18 @@ public enum ProtocolConstant implements LimitInterface
         return (int) Math.min(Integer.MAX_VALUE, this.value);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getMinimum()
     {
         return this.value;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getMaximum()
     {
         return this.value;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getDefault()
     {
