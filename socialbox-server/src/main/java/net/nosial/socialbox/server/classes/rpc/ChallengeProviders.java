@@ -1,0 +1,55 @@
+package net.nosial.socialbox.server.classes.rpc;
+
+import net.nosial.socialbox.classes.cryptography.Totp;
+import net.nosial.socialbox.enums.InputType;
+import net.nosial.socialbox.enums.SessionFlag;
+import net.nosial.socialbox.objects.Challenge;
+import net.nosial.socialbox.objects.ChallengeInput;
+import net.nosial.socialbox.server.interfaces.ChallengeProviderInterface;
+import net.nosial.socialbox.server.objects.SessionRow;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+public final class ChallengeProviders
+{
+    private static final Map<SessionFlag, ChallengeProviderInterface> PROVIDERS = Map.of(SessionFlag.VER_PROOF_OF_WORK, ProofOfWorkChallenge::describe);
+    private static final ChallengeProviderInterface DEFAULT_PROVIDER = ChallengeProviders::describe;
+
+    /**
+     * Returns the challenges a session has left.
+     *
+     * @param session The session.
+     * @return The challenges.
+     */
+    public static List<Challenge> getChallenges(SessionRow session)
+    {
+        List<Challenge> challenges = new ArrayList<>();
+        for(SessionFlag flag : session.getFlags())
+        {
+            if(flag.isChallenge())
+            {
+                challenges.add(PROVIDERS.getOrDefault(flag, DEFAULT_PROVIDER).getChallenge(session, flag));
+            }
+        }
+
+        return challenges;
+    }
+
+    /**
+     * Describes a flag from its metadata.
+     *
+     * @param session The session.
+     * @param flag The flag.
+     * @return The challenge.
+     */
+    private static Challenge describe(SessionRow session, SessionFlag flag)
+    {
+        Map<String, Object> parameters = flag.getField() == null ? Map.of() : Map.of("field", flag.getField().getName());
+        Integer length = flag.getInputType() == InputType.OTP ? Totp.DIGITS : null;
+        ChallengeInput input = new ChallengeInput(flag.getInputType(), flag.getParameter(), flag.getLabel(), flag.getDescription(),
+                length, null, null);
+        return new Challenge(flag, flag.getMethod() == null ? null : flag.getMethod().getName(), parameters, false, input);
+    }
+}
