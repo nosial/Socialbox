@@ -13,7 +13,7 @@ public enum InboxMessageType implements NamedEnumInterface
     UNKNOWN("unknown", FunctionSet.UNKNOWN, InboxCategory.UNKNOWN),
 
     /**
-     * Plain mail: a subject, text and HTML parts and attachments.
+     * Mail, with a subject, a Rich markup body and attachments.
      */
     MAIL("inbox.mail", FunctionSet.INBOX, InboxCategory.MESSAGE),
 
@@ -71,9 +71,29 @@ public enum InboxMessageType implements NamedEnumInterface
     CHAT_REQUEST("chats.request", FunctionSet.CHATS, InboxCategory.INVITATION),
 
     /**
-     * A trust grant handed to the account it trusts (section 14); the grantee keeps it and presents it.
+     * A trust grant handed to the account it trusts; the grantee keeps it and presents it.
      */
-    CONTACT_GRANT("core.grant", FunctionSet.CORE, InboxCategory.SYSTEM);
+    CONTACT_GRANT("core.grant", FunctionSet.CORE, InboxCategory.SYSTEM),
+
+    /**
+     * The sender's account moved; the content is its log, ending in the move.
+     */
+    ACCOUNT_MOVED("core.moved", FunctionSet.CORE, InboxCategory.SYSTEM),
+
+    /**
+     * Asks a moved account's keeper device to host one of its files again.
+     */
+    FILE_REQUEST("files.request", FunctionSet.FILES, InboxCategory.SYSTEM),
+
+    /**
+     * A board's owner moved it to another origin.
+     */
+    BOARD_MOVED("boards.moved", FunctionSet.BOARDS, InboxCategory.SYSTEM),
+
+    /**
+     * A group chat's owner moved it to another origin.
+     */
+    CHAT_MOVED("chats.moved", FunctionSet.CHATS, InboxCategory.SYSTEM);
 
     private final String name;
     private final FunctionSet functionSet;
