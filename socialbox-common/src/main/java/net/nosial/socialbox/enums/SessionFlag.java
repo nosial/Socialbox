@@ -147,11 +147,19 @@ public enum SessionFlag implements NamedEnumInterface
      * The device works briefly (a proof of work the server checks in microseconds), which servers under pressure ask of
      * new accounts so they cannot be made in bulk. Clients answer it without asking the user.
      */
-    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethod.VERIFICATION_SOLVE_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work",
-            "Your device works for a moment to show it is not making accounts in bulk"),
+    VER_PROOF_OF_WORK(Category.REGISTRATION, StandardMethod.VERIFICATION_SOLVE_PROOF_OF_WORK, null, InputType.NONE, "solution", "Proof of work", "Your device works for a moment to show it is not making accounts in bulk"),
 
-    LOG_SESSION(Category.AUTHENTICATION, StandardMethod.ACCOUNTS_APPEND_LOG, null, InputType.NONE, "entries", "Add this session",
-            "Sign this session into your account with your identity");
+    /**
+     * Authentication step that adds the current session to the user's account.
+     */
+    LOG_SESSION(Category.AUTHENTICATION, StandardMethod.ACCOUNTS_APPEND_LOG, null, InputType.NONE, "entries", "Add this session", "Sign this session into your account with your identity"),
+
+    /**
+     * Registration session flag for importing an account log during account migration.
+     * Indicates that the associated standard account import method is used to bring
+     * the account's history to this server.
+     */
+    LOG_IMPORT(Category.REGISTRATION, StandardMethod.ACCOUNTS_IMPORT_LOG, null, InputType.NONE, "entries", "Move your account here", "Bring your account's history to this server");
 
     private final Category category;
     private final StandardMethod method;
