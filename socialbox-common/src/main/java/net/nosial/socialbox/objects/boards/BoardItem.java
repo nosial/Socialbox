@@ -1,5 +1,7 @@
 package net.nosial.socialbox.objects.boards;
 
+import net.nosial.socialbox.classes.Markup;
+import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
@@ -62,9 +64,15 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
      * @param content The content, null for deletions.
      * @param session The author's session key pair.
      * @return The item.
+     * @throws IllegalArgumentException If the text is no valid Rich markup (section 2.9).
      */
     public static BoardItem create(BoardAddress board, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, BoardContent content, SigningKeyPair session)
     {
+        if(content != null && !Markup.isValid(content.text(), TextFormat.RICH, content.items()))
+        {
+            throw new IllegalArgumentException("The text is no valid Rich markup");
+        }
+
         UUID itemUuid = Uuids.generate();
         byte[] hash = Cryptography.hash(encode(content));
         long time = System.currentTimeMillis();
