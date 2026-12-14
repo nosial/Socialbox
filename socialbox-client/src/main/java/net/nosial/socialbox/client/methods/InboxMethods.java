@@ -2,6 +2,7 @@ package net.nosial.socialbox.client.methods;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.FolderTree;
+import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
@@ -29,6 +30,7 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.inbox.SharedCategory;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -113,7 +115,7 @@ public final class InboxMethods extends AbstractMethods
      */
     public List<DeliveryResult> send(List<Delivery> deliveries)
     {
-        return this.checkReceipts(List.of(this.call(StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class)));
+        return this.checkReceipts(List.of(this.client.outbox().call(this.client, StandardMethod.INBOX_SEND, parameters("deliveries", deliveries), DeliveryResult[].class)));
     }
 
     /**
@@ -228,11 +230,18 @@ public final class InboxMethods extends AbstractMethods
      * @param draft The message.
      * @return The outcome.
      * @throws SocialboxException If a recipient's keys no longer match the contact pin.
-     * @throws IllegalArgumentException If the draft has no recipient, too many, or attachments hosted elsewhere.
+     * @throws IllegalArgumentException If the draft has no recipient, too many, attachments hosted elsewhere, or a text that
+     *                                  is no valid markup of its format (Rich for mail, Basic otherwise).
      */
     public SendResult send(MailDraft draft)
     {
         PeerAddress self = this.client.requireAddress();
+        TextFormat format = draft.type() == InboxMessageType.MAIL ? TextFormat.RICH : TextFormat.BASIC;
+        if(!Markup.isValid(draft.text(), format, draft.items()))
+        {
+            throw new IllegalArgumentException("The text is no valid " + (format == TextFormat.RICH ? "Rich" : "Basic") + " markup");
+        }
+
         Set<PeerAddress> recipients = new LinkedHashSet<>();
         recipients.addAll(draft.to());
         recipients.addAll(draft.cc());
@@ -269,8 +278,8 @@ public final class InboxMethods extends AbstractMethods
         long now = System.currentTimeMillis();
         UUID messageUuid = Uuids.generate();
         UUID threadUuid = draft.threadUuid() == null ? messageUuid : draft.threadUuid();
-        Map<String, Object> content = draft.type() == InboxMessageType.MAIL ? Codec.toMap(new MailContent(draft.text(), draft.html())) : draft.content();
-        MessageSummary summary = new MessageSummary(draft.type(), self, draft.subject(), now, snippet(draft.text()), draft.items().size(), threadUuid, messageUuid, SharedCategory.of(draft.items()));
+        Map<String, Object> content = draft.type() == InboxMessageType.MAIL ? Codec.toMap(new MailContent(draft.text())) : draft.content();
+        MessageSummary summary = new MessageSummary(draft.type(), self, draft.subject(), now, snippet(Markup.plainText(draft.text(), format)), draft.items().size(), threadUuid, messageUuid, SharedCategory.of(draft.items()));
         List<Delivery> deliveries = new ArrayList<>();
         for(PeerAddress recipient : recipients)
         {
@@ -309,6 +318,21 @@ public final class InboxMethods extends AbstractMethods
         catch(SocialboxException e)
         {
             Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, "The message was sent, but its state could not be recorded", e);
+        }
+
+        if(draft.type() != InboxMessageType.CONTACT_GRANT)
+        {
+            for(PeerAddress recipient : others)
+            {
+                try
+                {
+                    this.client.contacts().ensureReach(recipient);
+                }
+                catch(SocialboxException e)
+                {
+                    Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, "The message was sent, but " + recipient + " was not given a reach pass", e);
+                }
+            }
         }
 
         return new SendResult(messageUuid, ownUuid, toOthers);
@@ -380,7 +404,7 @@ public final class InboxMethods extends AbstractMethods
             content.put("note", note);
         }
 
-        return this.send(new MailDraft(InboxMessageType.SHARE, recipients, null, null, null, note, null, content, items, null, null, null, null));
+        return this.send(new MailDraft(InboxMessageType.SHARE, recipients, null, null, null, note, content, items, null, null, null, null));
     }
 
     /**
@@ -418,8 +442,9 @@ public final class InboxMethods extends AbstractMethods
             throw new SocialboxException(StandardError.RECIPIENT_NOT_FOUND, recipient + " cannot receive mail yet");
         }
 
-        return InboxCryptography.seal(self, this.client.getIdentityKeyPair(), recipient, generation.encryptionKey(), generation.number(), summary, message,
-                this.client.transparency().witness(recipient, state));
+        Delivery delivery = InboxCryptography.seal(self, this.client.getIdentityKeyPair(), recipient, generation.encryptionKey(), generation.number(), summary,
+                message, this.client.transparency().witness(recipient, state));
+        return recipient.equals(self) ? delivery : delivery.withPass(this.client.contacts().reachPass(recipient));
     }
 
     /**
@@ -510,6 +535,22 @@ public final class InboxMethods extends AbstractMethods
             if(!grants.isEmpty())
             {
                 this.client.contacts().receiveGrants(grants);
+                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+            }
+
+            List<MailboxEntry> moves = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
+                    InboxMessageType.ACCOUNT_MOVED && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+            if(!moves.isEmpty())
+            {
+                this.client.contacts().receiveMoves(moves);
+                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+            }
+
+            List<MailboxEntry> requests = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
+                    InboxMessageType.FILE_REQUEST && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+            if(!requests.isEmpty())
+            {
+                this.client.files().answerRequests(requests);
                 changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
             }
 
@@ -751,6 +792,11 @@ public final class InboxMethods extends AbstractMethods
             throw new CryptographyException("The message does not match what its sender signed");
         }
 
+        if(entry.item().passUuid() != null && !sender.equals(self) && this.client.contacts().takeMisusedPass(entry.item().passUuid(), sender))
+        {
+            throw new CryptographyException("The message came with a contact pass given to someone else");
+        }
+
         long maxAliases = ProtocolConstant.MAX_ALIASES.getValue();
         if(message.aliases().size() > maxAliases || message.aliases().stream().anyMatch(alias -> alias == null || !alias.isWellFormed()))
         {
@@ -773,8 +819,15 @@ public final class InboxMethods extends AbstractMethods
         MailContent mail = message.type() == InboxMessageType.MAIL ? Codec.convert(message.content(), MailContent.class) : null;
         if(message.type() == InboxMessageType.MAIL && !sender.equals(self) && !sender.isHost() && entry.verification().isVerified() && !isKept(entry))
         {
-            // Opening mail someone wrote to the user is a direct interaction, so they join the address book
             this.client.contacts().remember(sender);
+            try
+            {
+                this.client.contacts().ensureReach(sender);
+            }
+            catch(SocialboxException e)
+            {
+                Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, sender + " was not given a reach pass", e);
+            }
         }
 
         return new OpenedMessage(entry, message, mail, attachments, items);
@@ -1149,9 +1202,9 @@ public final class InboxMethods extends AbstractMethods
             return invalid("Not signed by a session of " + stamp.sender(), stamp.signer());
         }
 
-        if(session.revoked() > 0 && session.revoked() <= item.received())
+        if(!session.vouchesFor(stamp.time(), System.currentTimeMillis()))
         {
-            return invalid("Signed by a session revoked before the message arrived", stamp.signer());
+            return invalid(session.compromised() ? "Signed by a compromised session" : "Signed by a session revoked before the signed time", stamp.signer());
         }
 
         String disagreement;
@@ -1166,7 +1219,7 @@ public final class InboxMethods extends AbstractMethods
 
         if(disagreement != null)
         {
-            return new MessageVerification(MessageVerification.Status.FORKED, disagreement, stamp.signer(), state.getSeq());
+            return new MessageVerification(MessageVerification.Status.WITNESS_INVALID, disagreement, stamp.signer(), state.getSeq());
         }
 
         if(!stamp.sender().equals(self) && this.client.contacts().isKeyChanged(stamp.sender()))
