@@ -142,7 +142,9 @@ public final class Pictures
     }
 
     /**
-     * Checks what a picture decoded to against the information of the server hosting it.
+     * Checks what a picture decoded to against the information of the server hosting it, as a viewer does. Pixels over
+     * all frames stay within the smaller of the server's limit and the protocol default, so a server's word never makes
+     * a viewer decode more. A viewer may still show the first frame of a larger one.
      *
      * @param frames The frames (1 for a still).
      * @param duration One loop's duration in milliseconds (0 for a still).
@@ -154,7 +156,19 @@ public final class Pictures
     public static PictureProblem checkAnimation(long frames, long duration, long width, long height, ServerInfo host)
     {
         return checkAnimation(frames, duration, width, height, host.getProperty(ServerProperty.MAX_PICTURE_FRAMES),
-                host.getProperty(ServerProperty.MAX_PICTURE_DURATION), host.getProperty(ServerProperty.MAX_PICTURE_PIXELS));
+                host.getProperty(ServerProperty.MAX_PICTURE_DURATION), viewerLimit(host, ServerProperty.MAX_PICTURE_PIXELS));
+    }
+
+    /**
+     * Returns the limit a viewer should apply for the specified server property, capped at the protocol default.
+     *
+     * @param host The hosting server's information.
+     * @param property The server property whose limit is being read.
+     * @return The smaller of the server's advertised property value and the property's default value.
+     */
+    private static long viewerLimit(ServerInfo host, ServerProperty property)
+    {
+        return Math.min(host.getProperty(property), property.getDefault());
     }
 
     /**
