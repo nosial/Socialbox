@@ -220,7 +220,7 @@ public final class RelationshipLog
      */
     private void requireSigned(AccountState state, RelationshipEntry entry)
     {
-        AccountSession session = state == null || !this.address.equals(state.getAddress()) ? null : state.getSession(entry.signer());
+        AccountSession session = state == null || !this.address.equals(state.getOrigin()) ? null : state.getSession(entry.signer());
         if(session == null || session.added() > entry.time() || !isWithinRevocation(session, entry) || !entry.verifySignature())
         {
             throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("Entry %d of the %s of %s is not signed by one of its sessions",
