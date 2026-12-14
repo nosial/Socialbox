@@ -9,6 +9,7 @@ import net.nosial.socialbox.client.methods.NotificationsMethods;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.InformationFieldName;
+import net.nosial.socialbox.enums.PrivacyState;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -111,7 +112,8 @@ public abstract class SocialboxTestCase
     }
 
     /**
-     * Registers a new user.
+     * Registers a new user that anyone may find, with a public display name, which most tests rely on. Tests of
+     * privacy use {@link #registerHidden(String, String)}.
      *
      * @param prefix A readable username prefix.
      * @param domain The home domain.
@@ -119,6 +121,35 @@ public abstract class SocialboxTestCase
      * @return The registered user.
      */
     protected TestUser register(String prefix, String domain, TransportType transport)
+    {
+        TestUser user = this.registerHidden(prefix, domain, transport);
+        user.client().settings().setDiscoverable(true);
+        user.client().settings().updateInformationPrivacy(InformationFieldName.DISPLAY_NAME, PrivacyState.PUBLIC);
+        return user;
+    }
+
+    /**
+     * Registers a new user over TCP with the defaults every account starts with: nobody finds it without a reach pass,
+     * and its display name is for its contacts.
+     *
+     * @param prefix A readable username prefix.
+     * @param domain The home domain.
+     * @return The registered user.
+     */
+    protected TestUser registerHidden(String prefix, String domain)
+    {
+        return this.registerHidden(prefix, domain, TransportType.TCP);
+    }
+
+    /**
+     * Registers a new user with the defaults every account starts with.
+     *
+     * @param prefix A readable username prefix.
+     * @param domain The home domain.
+     * @param transport The transport.
+     * @return The registered user.
+     */
+    protected TestUser registerHidden(String prefix, String domain, TransportType transport)
     {
         IdentityFile identity = IdentityFile.generate(randomAddress(prefix, domain));
         SocialboxClient client = this.track(SocialboxClient.builder()
