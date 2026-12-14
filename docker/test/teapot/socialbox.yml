@@ -53,8 +53,8 @@ rate_limits:
 
 p2p:
   stun_urls:
-    - "stun:coturn:3478"
+    - "stun:10.250.250.10:3478"
   turn_urls:
-    - "turn:coturn:3478?transport=udp"
-    - "turn:coturn:3478?transport=tcp"
+    - "turn:10.250.250.10:3478?transport=udp"
+    - "turn:10.250.250.10:3478?transport=tcp"
   turn_secret: "socialbox-test-turn-secret"
