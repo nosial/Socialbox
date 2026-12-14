@@ -7,6 +7,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.DirectChatResult;
 import net.nosial.socialbox.objects.chats.DirectDelivery;
 import net.nosial.socialbox.objects.chats.DirectSignal;
+import net.nosial.socialbox.objects.p2p.P2pDelivery;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.inbox.Delivery;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
@@ -60,6 +61,18 @@ public final class HostMethods extends AbstractMethods
     public boolean chatsDeliverSignal(List<DirectSignal> signals)
     {
         Boolean taken = this.call(StandardMethod.CHATS_DELIVER_SIGNAL, parameters("signals", signals), Boolean.class);
+        return Boolean.TRUE.equals(taken);
+    }
+
+    /**
+     * Hands direct chats' call envelopes for accounts of the receiving server to it.
+     *
+     * @param deliveries The envelopes, at most {@link P2pDelivery#MAX_PER_CALL}.
+     * @return True once handed over (also when recipients drop them).
+     */
+    public boolean p2pDeliverSignals(List<P2pDelivery> deliveries)
+    {
+        Boolean taken = this.call(StandardMethod.P2P_DELIVER_SIGNALS, parameters("deliveries", deliveries), Boolean.class);
         return Boolean.TRUE.equals(taken);
     }
 
