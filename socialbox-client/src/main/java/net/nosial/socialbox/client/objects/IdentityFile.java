@@ -38,12 +38,11 @@ import java.util.List;
  * @param crypto The home domain's algorithms when exported, null if unknown.
  * @param hostKeys The home domain's host keys when exported, empty if unknown.
  * @param logHead The account log head when exported, null if unknown.
+ * @param origin The address the account was created with, which its key derivations bind; the address when it never moved.
  */
-public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys, AccountLogHead logHead)
+public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys,
+                           AccountLogHead logHead, PeerAddress origin)
 {
-    /**
-     * The extension of exported account key files.
-     */
     public static final String EXTENSION = SocialboxFileFormat.AUTHKEY_EXTENSION;
 
     /**
@@ -52,6 +51,27 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
     public IdentityFile
     {
         hostKeys = hostKeys == null ? List.of() : List.copyOf(hostKeys);
+        origin = origin == null ? address : origin;
+    }
+
+    /**
+     * Creates the identity of an account that never moved.
+     */
+    public IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys,
+                        AccountLogHead logHead)
+    {
+        this(address, accountKeyPair, created, rotated, crypto, hostKeys, logHead, null);
+    }
+
+    /**
+     * Returns the identity after the account moved to another address (section 5.9). The origin stays.
+     *
+     * @param newAddress The new address.
+     * @return The copy.
+     */
+    public IdentityFile movedTo(PeerAddress newAddress)
+    {
+        return new IdentityFile(newAddress, this.accountKeyPair, this.created, this.rotated, null, List.of(), null, this.origin);
     }
 
     /**
@@ -114,7 +134,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public IdentityFile withVerification(CryptographyParameters crypto, List<HostKey> hostKeys, AccountLogHead logHead)
     {
-        return new IdentityFile(this.address, this.accountKeyPair, this.created, this.rotated, crypto, hostKeys, logHead);
+        return new IdentityFile(this.address, this.accountKeyPair, this.created, this.rotated, crypto, hostKeys, logHead, this.origin);
     }
 
     /**
@@ -125,7 +145,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public IdentityFile next()
     {
-        return new IdentityFile(this.address, SigningKeyPair.generate(), this.created, System.currentTimeMillis(), this.crypto, this.hostKeys, null);
+        return new IdentityFile(this.address, SigningKeyPair.generate(), this.created, System.currentTimeMillis(), this.crypto, this.hostKeys, null, this.origin);
     }
 
     /**
@@ -142,13 +162,13 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
 
     /**
      * Creates the first entry of the account's log, which sets the account key. Sent in the hello so a new account can
-     * be registered.
+     * be registered; for a moved account it names the origin, which asks the server to take the account in.
      *
      * @return The signed entry.
      */
     public AccountLogEntry genesis()
     {
-        return AccountLogEntry.genesis(this.address, this.accountKeyPair, this.accountKexKeyPair().publicKey());
+        return AccountLogEntry.genesis(this.origin, this.accountKeyPair, this.accountKexKeyPair().publicKey());
     }
 
     /**
@@ -175,7 +195,26 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public AccountLogEntry revokeSession(AccountState head, TypedKey sessionKey, RelationshipHead blocksHead, RelationshipHead revocationsHead)
     {
-        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0, this.accountKeyPair);
+        return this.revokeSession(head, sessionKey, blocksHead, revocationsHead, false);
+    }
+
+    /**
+     * Signs an entry that revokes one of the account's sessions, saying whether the session was taken. A retired
+     * session's signatures still count when dated before the revocation, and a compromised one's count only where devices
+     * stored them before.
+     *
+     * @param head The account log so far.
+     * @param sessionKey The signing key of the session to revoke.
+     * @param blocksHead The account's block list head now, null if empty.
+     * @param revocationsHead The account's grant revocation list head now, null if empty.
+     * @param compromised Whether the user believes the session was taken.
+     * @return The signed entry.
+     */
+    public AccountLogEntry revokeSession(AccountState head, TypedKey sessionKey, RelationshipHead blocksHead, RelationshipHead revocationsHead,
+                                         boolean compromised)
+    {
+        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0,
+                compromised, this.accountKeyPair);
     }
 
     /**
@@ -186,7 +225,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public KeyExchangeKeyPair accountKexKeyPair()
     {
-        return SyncCryptography.accountKexKeyPair(this.address, this.accountKeyPair);
+        return SyncCryptography.accountKexKeyPair(this.origin, this.accountKeyPair);
     }
 
     /**
@@ -219,7 +258,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     private Data toData()
     {
-        return new Data(this.address, this.accountKeyPair.toPrivateString(), this.created, this.rotated, this.crypto, this.hostKeys, this.logHead);
+        return new Data(this.address, this.accountKeyPair.toPrivateString(), this.created, this.rotated, this.crypto, this.hostKeys, this.logHead, this.origin);
     }
 
     /**
@@ -230,7 +269,8 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     private static IdentityFile fromData(Data data)
     {
-        return new IdentityFile(data.address(), SigningKeyPair.fromPrivateString(data.accountKey()), data.created(), data.rotated(), data.crypto(), data.hostKeys(), data.logHead());
+        return new IdentityFile(data.address(), SigningKeyPair.fromPrivateString(data.accountKey()), data.created(), data.rotated(), data.crypto(), data.hostKeys(), data.logHead(),
+                data.origin());
     }
 
     /**
@@ -243,8 +283,10 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      * @param crypto The home domain's algorithms, may be null.
      * @param hostKeys The home domain's host keys, may be null.
      * @param logHead The account log head when exported, may be null.
+     * @param origin The address the account was created with, null when it never moved.
      */
-    public record Data(PeerAddress address, String accountKey, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys, AccountLogHead logHead)
+    public record Data(PeerAddress address, String accountKey, long created, long rotated, CryptographyParameters crypto, List<HostKey> hostKeys, AccountLogHead logHead,
+                       PeerAddress origin)
     {
     }
 }
