@@ -25,6 +25,14 @@ import org.junit.jupiter.api.function.Executable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -220,6 +228,74 @@ public abstract class SocialboxTestCase
     protected static void assertCryptography(Executable executable)
     {
         ErrorAssert.assertCryptography(executable);
+    }
+
+    /**
+     * Runs tasks at the same moment on virtual threads, so their requests overlap on the servers, and waits for all of
+     * them. Tasks may share a client, which pipelines concurrent calls over its one session. The first failure fails the
+     * test as itself, so a failed assertion in a task reads the same as one in the test.
+     *
+     * @param tasks How many tasks.
+     * @param task The task, given its index from 0.
+     * @param <T> The result type.
+     * @return The results, in index order.
+     * @throws AssertionError If the tasks do not all finish within a minute.
+     */
+    protected static <T> List<T> parallel(int tasks, IntFunction<T> task)
+    {
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<T>> futures = new ArrayList<>(tasks);
+        try(ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
+        {
+            for(int i = 0; i < tasks; i++)
+            {
+                int index = i;
+                futures.add(executor.submit(() ->
+                {
+                    start.await();
+                    return task.apply(index);
+                }));
+            }
+
+            start.countDown();
+            List<T> results = new ArrayList<>(tasks);
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+            for(Future<T> future : futures)
+            {
+                try
+                {
+                    results.add(future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS));
+                }
+                catch(ExecutionException e)
+                {
+                    futures.forEach(other -> other.cancel(true));
+                    if(e.getCause() instanceof RuntimeException runtime)
+                    {
+                        throw runtime;
+                    }
+
+                    if(e.getCause() instanceof Error error)
+                    {
+                        throw error;
+                    }
+
+                    throw new AssertionError(e.getCause());
+                }
+                catch(TimeoutException e)
+                {
+                    futures.forEach(other -> other.cancel(true));
+                    throw new AssertionError("Parallel tasks did not finish within a minute", e);
+                }
+                catch(InterruptedException e)
+                {
+                    futures.forEach(other -> other.cancel(true));
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("Interrupted while waiting for parallel tasks", e);
+                }
+            }
+
+            return results;
+        }
     }
 
     /**
