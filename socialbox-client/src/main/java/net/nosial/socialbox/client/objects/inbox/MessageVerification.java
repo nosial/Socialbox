@@ -39,11 +39,17 @@ public record MessageVerification(Status status, String reason, TypedKey signer,
         KEY_CHANGED,
 
         /**
-         * The sender's and this account's views disagree, a server showed the two of them different account logs, or a
-         * domain showed them different transparency histories. The message may be genuine, but someone in between is
-         * lying, and clients say so.
+         * This account holds evidence that a server showed it two account logs, or a domain two transparency histories,
+         * that cannot both be true. Only signed data this device fetched itself counts, never what a sender claims.
          */
         FORKED,
+
+        /**
+         * What the sender says it saw (its witness) disagrees with what this account sees, and nothing proves which side
+         * lies. Either the sender or a server in between does, so clients show it against the sender and never blame a
+         * server for it
+         */
+        WITNESS_INVALID,
 
         /**
          * The sender's log could not be fetched right now; try again later.
