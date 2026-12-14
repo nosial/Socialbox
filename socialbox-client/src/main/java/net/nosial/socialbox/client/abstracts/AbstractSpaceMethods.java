@@ -309,6 +309,31 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
+     * Returns the session of a private space this account follows, for the function sets that reach the space's origin
+     * with its proofs and keys too (p2p calls).
+     *
+     * @param space The private space.
+     * @return The session.
+     * @throws SocialboxException With NOT_FOUND if the account does not follow the space as a member.
+     */
+    public PrivateSpaceSession<R> privateSessionOf(A space)
+    {
+        return this.privateSession(space);
+    }
+
+    /**
+     * Returns a private space's governance, replayed from its sealed records and checked, for the function sets that
+     * decide with it (p2p calls).
+     *
+     * @param space The private space.
+     * @return The state.
+     */
+    public SpaceStateInterface privateGovernanceOf(A space)
+    {
+        return this.privateState(space);
+    }
+
+    /**
      * Forgets a space this account no longer follows, its subscription, session and replay.
      *
      * @param space The space.
@@ -363,7 +388,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             content.put("note", note);
         }
 
-        this.client.inbox().send(new MailDraft(type, List.of(member), null, null, "Request to join " + space, note, null, content, null, null, null,
+        this.client.inbox().send(new MailDraft(type, List.of(member), null, null, "Request to join " + space, note, content, null, null, null,
                 null, null));
     }
 
@@ -690,7 +715,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
                 ownerSecret, invitedAdmin ? List.copyOf(invitation.permissions()) : null);
         String title = state.getSettings() == null ? space.toString() : state.getSettings().title();
         return this.client.inbox().send(new MailDraft(type, List.of(account), null, null, (type == this.inviteType() ? "Invitation to " : "New keys of ")
-                + title, null, null, Codec.toMap(invite), null, null, null, null, null));
+                + title, null, Codec.toMap(invite), null, null, null, null, null));
     }
 
     /**
