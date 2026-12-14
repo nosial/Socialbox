@@ -226,6 +226,6 @@ public class InboxCryptographyTest
     private static MessageSummary summary(Message message)
     {
         return new MessageSummary(message.type(), message.from(), message.subject(), message.time(), "Hello", message.attachments().size(),
-                message.threadUuid(), message.messageUuid(), null);
+                message.threadUuid(), message.messageUuid(), null, null);
     }
 }
