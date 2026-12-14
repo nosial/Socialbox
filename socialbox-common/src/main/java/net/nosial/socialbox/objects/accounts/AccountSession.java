@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -17,9 +18,10 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  * @param blocksHead The block list head its revocation named, null while active or if the list was empty: entries it
  *                   signed are valid only up to there.
  * @param revocationsHead The grant revocation list head its revocation named, likewise.
+ * @param compromised Whether its revocation said the session was taken.
  */
 public record AccountSession(TypedKey signingKey, TypedKey kexKey, long added, long revoked, SessionStatus status, RelationshipHead blocksHead,
-                             RelationshipHead revocationsHead)
+                             RelationshipHead revocationsHead, boolean compromised)
 {
     /**
      * Returns whether the session is active (added and not revoked).
@@ -29,5 +31,30 @@ public record AccountSession(TypedKey signingKey, TypedKey kexKey, long added, l
     public boolean isActive()
     {
         return this.status == SessionStatus.ACTIVE;
+    }
+
+    /**
+     * Returns whether this session vouches for something it signed. A session signs nothing dated before
+     * the log added it. A retired session's signatures count when dated at or before its revocation. The signed time
+     * is the signer's word, so a compromised session's count only where the verifier stored the object before the
+     * revocation, by its own clock.
+     *
+     * @param time The signed time (ms).
+     * @param arrival When this verifier first stored the object, by its own clock (ms); now for an object it sees now.
+     * @return True if the signature counts.
+     */
+    public boolean vouchesFor(long time, long arrival)
+    {
+        if(this.added > time + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
+        {
+            return false;
+        }
+
+        if(this.isActive())
+        {
+            return true;
+        }
+
+        return this.compromised ? arrival < this.revoked : time <= this.revoked;
     }
 }
