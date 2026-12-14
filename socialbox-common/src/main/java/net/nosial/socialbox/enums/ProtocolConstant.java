@@ -61,6 +61,11 @@ public enum ProtocolConstant implements LimitInterface
     INBOX_MAX_SUMMARY_SIZE(16L * 1024 + Cryptography.SEAL_OVERHEAD),
 
     /**
+     * Characters of the note a contact request carries.
+     */
+    CONTACT_REQUEST_MAX_NOTE(500),
+
+    /**
      * Characters of a space's title (a board's or a group chat's settings).
      */
     SPACE_MAX_TITLE(300),
