@@ -71,7 +71,14 @@ public enum FunctionSet implements NamedEnumInterface
      * hosted spaces and reports. Only local sessions of administrators may use it, and servers advertise it only to
      * them, never in their server information.
      */
-    MANAGEMENT("management", 8);
+    MANAGEMENT("management", 8),
+
+    /**
+     * Direct connections between devices. Servers help the devices of a direct chat, a group chat or a board find and
+     * ring each other and run group calls, and the devices connect over WebRTC, so the media never passes through a
+     * server that could read it.
+     */
+    P2P("p2p", 9);
 
     private final String name;
     private final int index;
