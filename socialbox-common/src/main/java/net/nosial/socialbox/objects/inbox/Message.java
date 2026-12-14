@@ -13,7 +13,7 @@ import java.util.UUID;
 
 /**
  * A message, sealed as the body of every delivery of it. Its fields are those of mail; {@code content} holds what its
- * type defines ({@code text} and {@code html} for {@code inbox.mail}, an invitation for a chat invite, ...), so new
+ * type defines ({@code text} for {@code inbox.mail}, an invitation for a chat invite, ...), so new
  * types need no new envelope. Bcc recipients are never listed in {@code to} or {@code cc}: each Bcc recipient's own
  * copy lists only that recipient in {@code bcc}, and the sender's own copy lists all of them.
  *
