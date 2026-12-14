@@ -498,7 +498,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardItemView addFile(BoardAddress board, Path file, String title, String text)
     {
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, List.of(file)));
+        BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, List.of(file)));
         return this.submit(board, BoardItem.create(board, BoardItemType.FILE, null, null, this.self(), content, this.session()), content);
     }
 
@@ -555,7 +555,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardItemView post(BoardAddress board, String title, String text, List<Path> media)
     {
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, media));
+        BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, media));
         return this.submit(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
     }
 
@@ -582,7 +582,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardItemView comment(BoardAddress board, BoardItemView parent, String text)
     {
-        BoardContent content = BoardContent.of(null, text, null, null);
+        BoardContent content = BoardContent.of(null, text, null);
         UUID root = parent.item().rootUuid() == null ? parent.item().itemUuid() : parent.item().rootUuid();
         return this.submit(board, BoardItem.create(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, this.self(), content, this.session()), content);
     }
@@ -934,7 +934,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardItem postPrivate(BoardAddress board, String title, String text, List<Path> media)
     {
         PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        BoardContent content = BoardContent.of(title, text, null, this.uploadMedia(board, media));
+        BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, media));
         return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
     }
 
@@ -948,7 +948,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardItem commentPrivate(BoardAddress board, BoardItemView parent, String text)
     {
-        BoardContent content = BoardContent.of(null, text, null, null);
+        BoardContent content = BoardContent.of(null, text, null);
         UUID root = parent.item().rootUuid() == null ? parent.item().itemUuid() : parent.item().rootUuid();
         return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, this.self(), content, this.session()), content);
     }
