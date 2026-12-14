@@ -3,10 +3,6 @@ package net.nosial.socialbox.enums.bots;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-/**
- * What a bot may do (bots function set). A bot has a feature only when its server allows it and its owner enables
- * it; its server enforces them on the bot's sessions, and everyone sees them when resolving the bot.
- */
 public enum BotFeature implements NamedEnumInterface
 {
     /**
@@ -58,5 +54,10 @@ public enum BotFeature implements NamedEnumInterface
     /**
      * Speaks for identities of other networks (aliases).
      */
-    ALIASES;
+    ALIASES,
+
+    /**
+     * Takes part in calls and data tunnels (p2p), where it may already write.
+     */
+    CALLS;
 }
