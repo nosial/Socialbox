@@ -251,12 +251,21 @@ public final class SocialboxBot implements AutoCloseable
      * @param text The text, may be null.
      * @return The post as served.
      */
-    public BoardItemView postAs(BoardAddress board,
-                                                                    Alias alias, String title, String text)
+    public BoardItemView postAs(BoardAddress board, Alias alias, String title, String text)
     {
-        return this.client.boards().post(board, BoardContent.of(title, text, null, null).withAlias(alias));
+        return this.client.boards().post(board, BoardContent.of(title, text, null).withAlias(alias));
     }
 
+    /**
+     * Signs in the bot, creates the client connection, and starts following update streams.
+     *
+     * If a history directory is configured, opens persistent history and resumes following updates
+     * from the stored cursors so missed updates can be processed after a restart. Otherwise, follows
+     * the bot's current streams directly. After the stream is started, follows group chats and handles
+     * any mail or direct messages that may have arrived before live updates began.
+     *
+     * @throws UncheckedIOException if persistent history cannot be opened or followed
+     */
     private void connect()
     {
         SocialboxClient.Builder builder = SocialboxClient.builder().bot(this.key);
@@ -309,6 +318,17 @@ public final class SocialboxBot implements AutoCloseable
         this.handleDirect();
     }
 
+    /**
+     * Keeps the bot's background connection healthy while it is running.
+     *
+     * If the bot is not running, this method returns without doing anything. When the
+     * client transport is no longer connected, the current connection resources are
+     * closed and a new connection is established. If the client is still connected,
+     * the bot refreshes its followed group streams.
+     *
+     * Connection maintenance failures reported by Socialbox are logged as warnings
+     * and are not propagated.
+     */
     private void maintain()
     {
         if(!this.running)
@@ -333,6 +353,9 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
+    /**
+     *
+     */
     private void followGroups()
     {
         List<ChatAddress> groups = this.client.chats().listSubscriptions().stream().map(subscription -> subscription.chat()).filter(chat -> !chat.isPrivate())
@@ -360,6 +383,14 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
+    /**
+     * Handles an update page from a followed stream.
+     *
+     * Processes inbox updates as mail, direct updates as direct messages, and chat stream updates as live chat
+     * changes. Runtime failures while handling the page are logged and not propagated.
+     *
+     * @param page The update page to handle.
+     */
     private void onPage(UpdatePage page)
     {
         try
@@ -390,8 +421,17 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
-    // Mail
-
+    /**
+     * Synchronizes the inbox and handles newly arrived, verified mail messages.
+     *
+     * Messages from the bot itself, messages without summaries, unverified messages, and messages already seen by this
+     * bot instance are ignored. Each accepted message is opened and dispatched to the configured mail handling logic.
+     * Runtime failures during message handling are logged and cause the message to be retried on later passes up to the
+     * configured maximum attempt count.
+     *
+     * Acknowledges inbox progress only through messages that were handled or skipped successfully, preserving failed
+     * messages on the server while they remain eligible for retry.
+     */
     private synchronized void handleMail()
     {
         List<MailboxEntry> arrived = this.client.inbox().sync();
@@ -431,6 +471,16 @@ public final class SocialboxBot implements AutoCloseable
         this.client.inbox().ack(Math.min(this.client.inbox().getCursor(), hold));
     }
 
+    /**
+     * Dispatches an opened inbox message to the appropriate handling path based on its message type.
+     *
+     * Processes chat invitations by accepting open invitations that satisfy the configured acceptance
+     * predicate, processes notification responses only when they match a previously sent message
+     * recipient, and processes mail messages by dispatching recognized commands or forwarding
+     * non-command mail to the configured mail handler.
+     *
+     * @param message the opened message to inspect and dispatch
+     */
     private void dispatchMail(OpenedMessage message)
     {
         InboxMessageType type = message.message().type();
@@ -487,8 +537,17 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
-    // Chats
-
+    /**
+     * Synchronizes direct chat messages and dispatches newly received, visible messages.
+     *
+     * Retrieves pending direct chat updates from the client, groups messages by direct chat UUID,
+     * ignores messages authored by the local client, and refreshes each affected direct chat view.
+     * Only messages that are present in the refreshed view, not marked as deleted, have non-null
+     * content, and have not already been processed are dispatched.
+     *
+     * This method is synchronized to prevent concurrent direct-message synchronization and duplicate
+     * dispatch processing.
+     */
     private synchronized void handleDirect()
     {
         List<ChatMessage> applied = this.client.chats().syncDirect();
@@ -518,6 +577,14 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
+    /**
+     * Handles a live chat update by routing direct chat updates to the direct handler and dispatching new channel messages.
+     *
+     * Filters out messages with no content, deleted messages, messages authored by the current client, and messages that have
+     * already been processed.
+     *
+     * @param live the live chat update containing the chat identifier and message views to process
+     */
     private void onLive(ChatLive live)
     {
         if(live.chat() == null || !live.chat().startsWith("#"))
@@ -539,6 +606,13 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
+    /**
+     * Dispatches an incoming message by first attempting to parse and execute it as a command.
+     * If the message is addressed to another bot, it is ignored. Otherwise, the message is
+     * forwarded to the appropriate direct or chat message handler when one is configured.
+     *
+     * @param message the incoming message to process
+     */
     private void dispatchMessage(Message message)
     {
         Command command = Command.parse(this, message.text(), message.sender(), message::reply);
@@ -560,6 +634,13 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
+    /**
+     * Dispatches the specified command to the handler registered for its name.
+     * If no matching handler is found, the unknown-command handler is used.
+     * If the resolved handler is null, no action is performed.
+     *
+     * @param command the command to dispatch
+     */
     private void dispatchCommand(Command command)
     {
         Consumer<Command> handler = this.commands.getOrDefault(command.name(), this.onUnknownCommand);
@@ -569,8 +650,11 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
-    // Closing
-
+    /**
+     * Closes the active connection resources associated with this instance.
+     *
+     * Attempts to close the stream, history, and client when they are available.
+     * Any {@link IOException} thrown*/
     private void closeConnection()
     {
         if(this.stream != null)
@@ -596,9 +680,6 @@ public final class SocialboxBot implements AutoCloseable
         }
     }
 
-    /**
-     * Stops the bot and signs it out of this connection (its session stays valid).
-     */
     @Override
     public synchronized void close()
     {
@@ -606,8 +687,6 @@ public final class SocialboxBot implements AutoCloseable
         this.scheduler.shutdownNow();
         this.closeConnection();
     }
-
-    // What handlers receive
 
     /**
      * Mail someone sent the bot.
@@ -828,8 +907,6 @@ public final class SocialboxBot implements AutoCloseable
             this.bot.client.inbox().send(MailDraft.replyTo(this.message.message(), this.bot.getAddress(), false, "RE: ", text));
         }
     }
-
-    // Building
 
     /**
      * Builds a bot.
