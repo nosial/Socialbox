@@ -167,7 +167,7 @@ public final class MovingMethods extends AbstractMethods
                 .connect();
         for(TypedKey key : revoke)
         {
-            moved.revokeSession(identity, key);
+            moved.revokeSession(identity, key, true);
         }
 
         // The new server holds no key boxes of the history, so a generation gives it some
