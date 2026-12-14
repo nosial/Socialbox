@@ -16,6 +16,10 @@ import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -56,6 +60,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
@@ -65,9 +70,9 @@ public final class FilesMethods extends AbstractMethods
     private static final long MAX_IN_MEMORY = 64L * 1024 * 1024;
     public static final String ENTRIES = FunctionSet.FILES.collection("entries");
     public static final String FOLDERS = FunctionSet.FILES.collection("folders");
-    private static final int PARALLEL_CHUNKS = 4;
     private static final int MAX_ATTEMPTS = 5;
     private volatile DataTransferClient data;
+    private volatile Function<FileEntry, Path> keeper;
 
     /**
      * Creates the method group.
@@ -400,7 +405,7 @@ public final class FilesMethods extends AbstractMethods
             while(!missing.isEmpty())
             {
                 List<Future<?>> futures = new ArrayList<>();
-                Semaphore slots = new Semaphore(PARALLEL_CHUNKS);
+                Semaphore slots = new Semaphore(data.maxTransfers());
                 for(long index : missing)
                 {
                     slots.acquireUninterruptibly();
@@ -465,7 +470,129 @@ public final class FilesMethods extends AbstractMethods
      */
     public void download(FileReference reference, Path target, TransferListenerInterface listener)
     {
-        this.download(this.client.forDomain(reference.host()).files(), reference, target, () -> null, listener);
+        String host = this.client.contacts().currentHost(reference);
+        try
+        {
+            this.download(this.client.forDomain(host).files(), reference, target, () -> null, listener);
+        }
+        catch(SocialboxException e)
+        {
+            if(e.is(StandardError.NOT_FOUND) && !host.equals(reference.host()))
+            {
+                this.request(reference);
+            }
+
+            throw e;
+        }
+    }
+
+    /**
+     * Asks the owner of a file whose account moved to host it again ({@code files.request}). Its keeper device answers
+     * by hosting the file at the owner's new server and granting it to this account.
+     *
+     * @param reference The file.
+     */
+    public void request(FileReference reference)
+    {
+        if(!(reference.address() instanceof PeerAddress owner))
+        {
+            return;
+        }
+
+        this.client.inbox().send(new MailDraft(InboxMessageType.FILE_REQUEST, List.of(this.client.contacts().currentAddress(owner)), null, null, null,
+                null, Map.of("file_uuid", reference.fileUuid().toString()), null, null, null, null, null));
+    }
+
+    /**
+     * Makes this device a keeper: it answers {@code files.request} messages for the account's own
+     * files by hosting them again from local copies. Chunks sealed again with the file's key and uuid open with the
+     * references peers hold, so nothing else has to change.
+     *
+     * @param source Finds the local copy of a file, null when this device has none; null to stop keeping.
+     */
+    public void setKeeper(Function<FileEntry, Path> source)
+    {
+        this.keeper = source;
+    }
+
+    /**
+     * Hosts a file this account owned before moving here again, under its uuid, from a local copy.
+     *
+     * @param reference The file's reference.
+     * @param source The local copy of its contents.
+     */
+    public void rehost(FileReference reference, Path source)
+    {
+        int chunkSize = reference.chunkSize();
+        FileUpload upload = this.call(StandardMethod.FILES_REHOST, parameters("file_uuid", reference.fileUuid(), "chunk_size", chunkSize, "chunk_count",
+                FileCryptography.chunkCount(reference.size(), chunkSize), "final_size", FileCryptography.finalChunkSealedSize(reference.size(), chunkSize)),
+                FileUpload.class);
+        this.transferChunks(reference, source, upload, null);
+        this.complete(reference.fileUuid());
+    }
+
+    /**
+     * Answers {@code files.request} messages when this device is a keeper: a file of this account's own files that a
+     * contact asks for is hosted again and granted to it. Answered messages leave the mailbox.
+     *
+     * @param entries The mailbox entries to look at.
+     * @return The files hosted again.
+     */
+    public List<UUID> answerRequests(List<MailboxEntry> entries)
+    {
+        Function<FileEntry, Path> source = this.keeper;
+        List<UUID> hosted = new ArrayList<>();
+        List<MailboxEntry> done = new ArrayList<>();
+        for(MailboxEntry entry : entries)
+        {
+            if(source == null || entry.summary() == null || entry.summary().type() != InboxMessageType.FILE_REQUEST || entry.stamp() == null ||
+                    !entry.verification().isVerified())
+            {
+                continue;
+            }
+
+            try
+            {
+                OpenedMessage message = this.client.inbox().open(entry);
+                PeerAddress requester = message.message().from();
+                UUID fileUuid = UUID.fromString(String.valueOf(message.message().content().get("file_uuid")));
+                done.add(entry);
+                // shortcut: any contact may ask, not only the peers the file was shared with; tighten to the file's past
+                // grants once the keeper keeps them
+                FileEntry file = this.listEntries().stream().filter(candidate -> candidate.reference().fileUuid().equals(fileUuid)).findFirst().orElse(null);
+                Path copy = file == null || this.client.contacts().get(requester) == null ? null : source.apply(file);
+                if(copy == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    this.rehost(file.reference(), copy);
+                }
+                catch(SocialboxException e)
+                {
+                    if(!e.is(StandardError.CONFLICT))
+                    {
+                        throw e;
+                    }
+                }
+
+                this.grant(fileUuid, List.of(requester));
+                hosted.add(fileUuid);
+            }
+            catch(SocialboxException | IllegalArgumentException | CryptographyException | UncheckedIOException e)
+            {
+                // Left for the requester to ask again
+            }
+        }
+
+        if(!done.isEmpty())
+        {
+            this.client.inbox().deleteForGood(done);
+        }
+
+        return hosted;
     }
 
     /**
@@ -594,7 +721,7 @@ public final class FilesMethods extends AbstractMethods
             ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
         {
             List<Future<?>> futures = new ArrayList<>();
-            Semaphore slots = new Semaphore(PARALLEL_CHUNKS);
+            Semaphore slots = new Semaphore(data.maxTransfers());
             for(long chunk = 0; chunk < chunkCount; chunk++)
             {
                 long index = chunk;
@@ -659,7 +786,7 @@ public final class FilesMethods extends AbstractMethods
      */
     public byte[] downloadBytes(FileReference reference)
     {
-        return this.downloadBytes(this.client.forDomain(reference.host()).files(), reference, () -> null);
+        return this.downloadBytes(this.client.forDomain(this.client.contacts().currentHost(reference)).files(), reference, () -> null);
     }
 
     /**
