@@ -14,6 +14,9 @@ import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.InformationField;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.objects.contacts.ReachPass;
+import net.nosial.socialbox.objects.contacts.ReachSettings;
 import net.nosial.socialbox.objects.sync.RootLink;
 
 import java.util.List;
@@ -28,6 +31,53 @@ public final class SettingsMethods extends AbstractMethods
     public SettingsMethods(SocialboxClient client)
     {
         super(client);
+    }
+
+    private volatile ReachSettings reach;
+
+    /**
+     * Returns whether this account can be found by anyone, and the key its reach passes are made with.
+     * Asked once, then kept until this client changes it.
+     *
+     * @return The settings.
+     */
+    public ReachSettings getReach()
+    {
+        ReachSettings current = this.reach;
+        if(current == null)
+        {
+            current = this.call(StandardMethod.SETTINGS_GET_REACH, parameters(), ReachSettings.class);
+            this.reach = current;
+        }
+
+        return current;
+    }
+
+    /**
+     * Sets whether anyone may find this account and write to it without a pass. Off by default: then only the
+     * account's contacts and those it shared a contact link with find it.
+     *
+     * @param discoverable Whether it can be found by anyone.
+     * @return True on success.
+     */
+    public boolean setDiscoverable(boolean discoverable)
+    {
+        this.reach = null;
+        return this.callBoolean(StandardMethod.SETTINGS_SET_REACH, parameters("discoverable", discoverable));
+    }
+
+    /**
+     * Replaces this account's reach key, which ends every pass made with the old one at once: every contact grant and
+     * every contact link. An account that moved sets the key it had instead, so the passes its contacts hold keep
+     * working
+     *
+     * @param key The key, 32 bytes, null for a new random one.
+     * @return True on success.
+     */
+    public boolean setReachKey(byte[] key)
+    {
+        this.reach = null;
+        return this.callBoolean(StandardMethod.SETTINGS_SET_REACH, parameters("key", key == null ? Cryptography.randomBytes(ReachPass.LENGTH) : key));
     }
 
     /**
@@ -251,6 +301,20 @@ public final class SettingsMethods extends AbstractMethods
     public AccountLogHead revokeSession(IdentityFile identity, TypedKey sessionKey)
     {
         return this.client.revokeSession(identity, sessionKey);
+    }
+
+    /**
+     * Revokes one of the account's sessions as retired or compromised, starting a new generation without
+     * it.
+     *
+     * @param identity The account's identity.
+     * @param sessionKey The signing key of the session to revoke.
+     * @param compromised Whether the user believes the session was taken.
+     * @return The new head.
+     */
+    public AccountLogHead revokeSession(IdentityFile identity, TypedKey sessionKey, boolean compromised)
+    {
+        return this.client.revokeSession(identity, sessionKey, compromised);
     }
 
     /**
