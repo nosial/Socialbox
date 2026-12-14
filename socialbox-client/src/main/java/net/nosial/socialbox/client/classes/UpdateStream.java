@@ -58,7 +58,7 @@ public final class UpdateStream implements AutoCloseable
 
     /**
      * Returns the account's own streams a server runs. These are the journal and sync store always, and the mailbox and
-     * direct chats when it runs the inbox and chats.
+     * direct chats when it runs the inbox and chats, and its call signals when it runs p2p.
      *
      * @param client The connected client.
      * @return The stream names.
@@ -74,6 +74,11 @@ public final class UpdateStream implements AutoCloseable
         if(client.getServer().information().supports(FunctionSet.CHATS))
         {
             streams.add(UpdateStreams.DIRECT);
+        }
+
+        if(client.getServer().information().supports(FunctionSet.P2P))
+        {
+            streams.add(UpdateStreams.P2P);
         }
 
         return streams;
