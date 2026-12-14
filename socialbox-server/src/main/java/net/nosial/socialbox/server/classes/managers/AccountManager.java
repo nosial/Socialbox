@@ -1,0 +1,267 @@
+package net.nosial.socialbox.server.classes.managers;
+
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.objects.contacts.ReachPass;
+import com.github.benmanes.caffeine.cache.Cache;
+import net.nosial.socialbox.objects.Page;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.server.enums.AccountStatus;
+import net.nosial.socialbox.enums.PeerFlag;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.server.classes.Caches;
+import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.objects.AccountRow;
+
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+public final class AccountManager
+{
+    private static final Cache<UUID, Optional<AccountRow>> CACHE = Caches.create();
+    private static final Cache<String, Optional<UUID>> USERNAME_CACHE = Caches.create();
+
+
+    /**
+     * Creates a pending account.
+     *
+     * @param username The username.
+     * @param accountKey The account public key.
+     * @param registrationKey The session key registering it, the only one that may continue the registration; null
+     *                        for accounts made without a registration session.
+     * @return The new account.
+     */
+    public static AccountRow createAccount(String username, TypedKey accountKey, TypedKey registrationKey)
+    {
+        // Usernames are stored folded to lower case, as addresses compare them
+        username = username.toLowerCase(Locale.ROOT);
+        UUID uuid = Uuids.generate();
+        long now = System.currentTimeMillis();
+        // Bots are recognizable by their username alone; the flag repeats it for listings
+        String flags = PeerAddress.isBotUsername(username) ? PeerFlag.BOT.name() : "";
+        // Nobody finds an account it did not show itself to (section 14.3a), except a bot, which exists to be found
+        DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
+                AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username), Cryptography.randomBytes(ReachPass.LENGTH));
+        return getAccount(uuid);
+    }
+
+    /**
+     * Returns whether a session key may continue an account's pending registration, which only the key that started
+     * it may.
+     *
+     * @param uuid The account.
+     * @param sessionKey The session's identity key.
+     * @return True if it is the registering key.
+     */
+    public static boolean isRegistrationKey(UUID uuid, TypedKey sessionKey)
+    {
+        String stored = DatabaseConnection.queryOne("SELECT registration_key FROM accounts WHERE uuid=?", resultSet -> resultSet.getString("registration_key"),
+                uuid.toString());
+        return stored != null && sessionKey != null && TypedKey.parse(stored).equals(sessionKey);
+    }
+
+    /**
+     * Returns an account.
+     *
+     * @param uuid The account identifier.
+     * @return The account, or null if it does not exist.
+     */
+    public static AccountRow getAccount(UUID uuid)
+    {
+        // Loaded atomically per key, so an update's invalidation waits for a running load, so no stale row is cached
+        return CACHE.get(uuid, key -> Optional.ofNullable(DatabaseConnection.queryOne("SELECT * FROM accounts WHERE uuid=?", AccountRow::fromResultSet,
+                key.toString()))).orElse(null);
+    }
+
+    /**
+     * Returns an account by username.
+     *
+     * @param username The username.
+     * @return The account, or null if it does not exist.
+     */
+    public static AccountRow getAccountByUsername(String username)
+    {
+        // Usernames are stored folded to lower case
+        username = username.toLowerCase(Locale.ROOT);
+        // Only existing accounts are cached, because a missing name may be registered at any moment
+        UUID uuid = USERNAME_CACHE.get(username, key -> Optional.ofNullable(DatabaseConnection.queryOne("SELECT uuid FROM accounts WHERE username=?",
+                resultSet -> UUID.fromString(resultSet.getString("uuid")), key))).orElse(null);
+        if(uuid == null)
+        {
+            USERNAME_CACHE.invalidate(username);
+            return null;
+        }
+
+        AccountRow peer = getAccount(uuid);
+        if(peer == null)
+        {
+            USERNAME_CACHE.invalidate(username);
+        }
+
+        return peer;
+    }
+
+    /**
+     * Changes an account's status.
+     *
+     * @param uuid The account identifier.
+     * @param status The new status.
+     */
+    public static void updateStatus(UUID uuid, AccountStatus status)
+    {
+        try
+        {
+            // Only a pending registration can be continued, so its key is dropped once the account leaves that state
+            DatabaseConnection.update("UPDATE accounts SET status=?, registration_key=IF(?, registration_key, NULL), updated=? WHERE uuid=?", status,
+                    status == AccountStatus.PENDING, System.currentTimeMillis(), uuid.toString());
+        }
+        finally
+        {
+            CACHE.invalidate(uuid);
+        }
+    }
+
+    /**
+     * Changes whether an account can be found by anyone, or its reach key, which ends every pass made with the old one.
+     *
+     * @param uuid The account identifier.
+     * @param reachKey The new reach key, null to keep it.
+     * @param discoverable Whether it can be found by anyone, null to keep it.
+     */
+    public static void updateReach(UUID uuid, byte[] reachKey, Boolean discoverable)
+    {
+        try
+        {
+            DatabaseConnection.update("UPDATE accounts SET reach_key=COALESCE(?, reach_key), discoverable=COALESCE(?, discoverable), updated=? WHERE uuid=?",
+                    reachKey, discoverable, System.currentTimeMillis(), uuid.toString());
+        }
+        finally
+        {
+            CACHE.invalidate(uuid);
+        }
+    }
+
+    /**
+     * Changes an account's key after its account log rotated it.
+     *
+     * @param uuid The account identifier.
+     * @param accountKey The new account key.
+     */
+    public static void updateAccountKey(UUID uuid, TypedKey accountKey)
+    {
+        try
+        {
+            DatabaseConnection.update("UPDATE accounts SET account_key=?, updated=? WHERE uuid=?", accountKey.toString(), System.currentTimeMillis(), uuid.toString());
+        }
+        finally
+        {
+            CACHE.invalidate(uuid);
+        }
+    }
+
+    /**
+     * Sets or clears a stored peer flag of an account. The administrator flag is never stored, because it comes from
+     * the configuration alone.
+     *
+     * @param uuid The account identifier.
+     * @param flag The flag.
+     * @param set Whether to set it.
+     * @return True if the flags changed.
+     */
+    public static boolean setFlag(UUID uuid, PeerFlag flag, boolean set)
+    {
+        AccountRow account = getAccount(uuid);
+        if(account == null || flag == PeerFlag.ADMINISTRATOR || account.flags().contains(flag) == set)
+        {
+            return false;
+        }
+
+        Set<PeerFlag> flags = EnumSet.noneOf(PeerFlag.class);
+        flags.addAll(account.flags());
+        flags.remove(PeerFlag.ADMINISTRATOR);
+        if(set)
+        {
+            flags.add(flag);
+        }
+        else
+        {
+            flags.remove(flag);
+        }
+
+        try
+        {
+            DatabaseConnection.update("UPDATE accounts SET flags=?, updated=? WHERE uuid=?", flags.stream().map(Enum::name).collect(Collectors.joining(",")),
+                    System.currentTimeMillis(), uuid.toString());
+        }
+        finally
+        {
+            CACHE.invalidate(uuid);
+        }
+
+        return true;
+    }
+
+    /**
+     * Lists the accounts that finished registering, newest first.
+     *
+     * @param query Text the username starts with, may be null.
+     * @param status Only accounts of this status, null for active and disabled ones.
+     * @param page The page, from 1.
+     * @param size The page size.
+     * @return The page.
+     */
+    public static Page<AccountRow> list(String query, AccountStatus status, int page, int size)
+    {
+        String prefix = query == null ? "" : query.strip().toLowerCase(Locale.ROOT).replace("%", "").replace("_", "\\_");
+        List<AccountRow> rows = DatabaseConnection.query("SELECT * FROM accounts WHERE status<>? AND (? IS NULL OR status=?) AND username LIKE ? " +
+                        "ORDER BY created DESC, uuid LIMIT ? OFFSET ?", AccountRow::fromResultSet, AccountStatus.PENDING, status, status, prefix + "%",
+                size + 1, (long) (page - 1) * size);
+        return Page.of(rows, page, size);
+    }
+
+    /**
+     * Counts the accounts of each status.
+     *
+     * @return The counts, 0 for a status without accounts.
+     */
+    public static Map<AccountStatus, Long> countByStatus()
+    {
+        Map<AccountStatus, Long> counts = new EnumMap<>(AccountStatus.class);
+        for(AccountStatus status : AccountStatus.values())
+        {
+            counts.put(status, 0L);
+        }
+
+        DatabaseConnection.query("SELECT status, COUNT(*) AS accounts FROM accounts GROUP BY status", resultSet ->
+                counts.put(AccountStatus.valueOf(resultSet.getString("status")), resultSet.getLong("accounts")));
+        return counts;
+    }
+
+    /**
+     * Deletes an account and everything that belongs to it.
+     *
+     * @param uuid The account identifier.
+     */
+    public static void deleteAccount(UUID uuid)
+    {
+        try
+        {
+            // Its files go with it (by the foreign key), and so does any picture one of them was
+            PictureManager.forgetOwner(uuid);
+            DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid.toString());
+        }
+        finally
+        {
+            CACHE.invalidate(uuid);
+            USERNAME_CACHE.asMap().values().removeIf(cached -> cached.isPresent() && cached.get().equals(uuid));
+        }
+    }
+}
