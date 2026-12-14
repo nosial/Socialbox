@@ -2,10 +2,6 @@ package net.nosial.socialbox.enums.contacts;
 
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-/**
- * What a trust grant lets its grantee do (section 14). Grants carry scopes by name, so a scope a client does not know
- * is kept, signed, and simply not acted on.
- */
 public enum TrustScope implements NamedEnumInterface
 {
     /**
@@ -16,5 +12,11 @@ public enum TrustScope implements NamedEnumInterface
     /**
      * The grantee may open direct chats with the grantor without an invitation to accept, one per alias (bots).
      */
-    CHATS
+    CHATS,
+
+    /**
+     * The grant carries a contact reach pass, so the grantee may find the grantor, see its CONTACTS fields and write to
+     * it while the grantor is not discoverable.
+     */
+    REACH
 }
