@@ -6,3 +6,5 @@ create table if not exists database_metadata
     )
     comment 'Key and value metadata of the database, such as the schema version';
 
+
+create sequence if not exists space_ids comment 'The internal ids of boards, public chats and private spaces, which their child rows key on';
