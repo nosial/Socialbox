@@ -20,6 +20,8 @@ import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.objects.accounts.FactorAuthorization;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.contacts.GrantCheck;
+import net.nosial.socialbox.objects.contacts.ReachPass;
+import net.nosial.socialbox.objects.contacts.ReachSettings;
 import net.nosial.socialbox.objects.contacts.RelationshipEntry;
 import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.contacts.RelationshipPage;
@@ -65,6 +67,22 @@ public final class CoreMethods
      * The parameters of {@code documentsAcceptTermsOfService}, which takes none.
      */
     public record DocumentsAcceptTermsOfService() implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code accountsImportLog}: a page of the log of an account moving to this server,
+     * following what was taken in so far, from the genesis on.
+     *
+     * @param entries The entries.
+     * @param boxes The key boxes of a generation the page ends with, may be absent.
+     * @param link The root chain link of that generation, may be absent.
+     */
+    public record AccountsImportLog(
+            @Param(value = "entries", maxItems = AccountsAppendLog.MAX_ENTRIES) List<AccountLogEntry> entries,
+            @Param(value = "boxes", required = false, maxItems = AccountLogEntry.MAX_MEMBERS + 1) List<KeyBox> boxes,
+            @Param(value = "link", required = false) RootLink link)
+            implements MethodParametersInterface<AccountLogHead>
     {
     }
 
@@ -142,9 +160,15 @@ public final class CoreMethods
      *
      * @param peer The account.
      * @param after The seq after which to start, absent for the whole log.
+     * @param pass A reach pass of the account, needed while it is not discoverable (section 14.3a), may be absent.
+     * @param known A head of the account's log the caller holds already, which serves as well as a pass, may be absent.
+     * @param sessionKey A session key the account's log lists, which serves as well as a pass, may be absent.
      */
     public record AccountsGetLog(@Param("peer") PeerAddress peer,
-                                          @Param(value = "after", required = false, min = -1) Long after)
+                                 @Param(value = "after", required = false, min = -1) Long after,
+                                 @Param(value = "pass", required = false) ReachPass pass,
+                                 @Param(value = "known", required = false) AccountLogHead known,
+                                 @Param(value = "session_key", required = false) TypedKey sessionKey)
             implements MethodParametersInterface<List<AccountLogEntry>>
     {
     }
@@ -197,9 +221,14 @@ public final class CoreMethods
      * @param peer The account.
      * @param sessionKey A session key of the account to ask about. The standing then says SESSION_EXPIRED once this
      *                   server no longer serves that session.
+     *                   A key the account's log lists serves as well as a pass.
+     * @param pass A reach pass of the account, needed while it is not discoverable, may be absent.
+     * @param known A head of the account's log the caller holds already, which serves as well as a pass, may be absent.
      */
     public record AccountsGetStanding(@Param("peer") PeerAddress peer,
-                                        @Param(value = "session_key", required = false) TypedKey sessionKey)
+                                      @Param(value = "session_key", required = false) TypedKey sessionKey,
+                                      @Param(value = "pass", required = false) ReachPass pass,
+                                      @Param(value = "known", required = false) AccountLogHead known)
             implements MethodParametersInterface<Standing>
     {
     }
@@ -291,8 +320,9 @@ public final class CoreMethods
      * The parameters of {@code peersResolve}.
      *
      * @param peer The peer to resolve.
+     * @param pass A reach pass of the peer, needed while it is not discoverable, may be absent.
      */
-    public record PeersResolve(@Param("peer") PeerAddress peer) implements MethodParametersInterface<Peer>
+    public record PeersResolve(@Param("peer") PeerAddress peer, @Param(value = "pass", required = false) ReachPass pass) implements MethodParametersInterface<Peer>
     {
     }
 
@@ -300,8 +330,10 @@ public final class CoreMethods
      * The parameters of {@code peersResolveMany}.
      *
      * @param peers The peers, at most 100.
+     * @param passes Their reach passes, by position, an empty pass for none; may be absent.
      */
-    public record PeersResolveMany(@Param(value = "peers", maxItems = 100) List<PeerAddress> peers)
+    public record PeersResolveMany(@Param(value = "peers", maxItems = 100) List<PeerAddress> peers,
+                                   @Param(value = "passes", required = false, maxItems = 100) List<ReachPass> passes)
             implements MethodParametersInterface<List<Peer>>
     {
     }
@@ -418,6 +450,25 @@ public final class CoreMethods
     public record SettingsSetPassword(@Param("password") String password,
                                       @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code settingsGetReach}, which takes none.
+     */
+    public record SettingsGetReach() implements MethodParametersInterface<ReachSettings>
+    {
+    }
+
+    /**
+     * The parameters of {@code settingsSetReach}.
+     *
+     * @param key A new reach key of 32 bytes, which ends every pass made with the old one, may be absent. An account
+     *            moving keeps its passes by setting the key it had.
+     * @param discoverable Whether anyone may resolve the account and write to it without a pass, may be absent.
+     */
+    public record SettingsSetReach(@Param(value = "key", required = false, maxLength = ReachPass.LENGTH) byte[] key,
+                                   @Param(value = "discoverable", required = false) Boolean discoverable) implements MethodParametersInterface<Boolean>
     {
     }
 
@@ -658,9 +709,13 @@ public final class CoreMethods
      *
      * @param peer The account, of this server.
      * @param knownSize The history size the caller last saw of this domain, absent for none.
+     * @param pass A reach pass of the account, needed while it is not discoverable, may be absent.
+     * @param known A head of the account's log the caller holds already, which serves as well as a pass, may be absent.
      */
     public record TransparencyGetProof(@Param("peer") PeerAddress peer,
-                                       @Param(value = "known_size", required = false, min = 0) Long knownSize)
+                                       @Param(value = "known_size", required = false, min = 0) Long knownSize,
+                                       @Param(value = "pass", required = false) ReachPass pass,
+                                       @Param(value = "known", required = false) AccountLogHead known)
             implements MethodParametersInterface<TransparencyProof>
     {
     }
