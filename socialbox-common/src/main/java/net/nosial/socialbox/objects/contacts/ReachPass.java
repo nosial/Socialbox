@@ -51,7 +51,7 @@ public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGr
      */
     public static byte[] token(byte[] reachKey, ReachPassType type, UUID passUuid)
     {
-        return Cryptography.hmac(reachKey, LpWriter.label(DomainLabel.REACH_PASS).str(type.name()).uuid(passUuid).toByteArray());
+        return Cryptography.hmac(reachKey, LpWriter.label(DomainLabel.REACH_PASS).str(type.getName()).uuid(passUuid).toByteArray());
     }
 
     /**
