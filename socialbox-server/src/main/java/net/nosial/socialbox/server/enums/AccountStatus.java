@@ -18,7 +18,12 @@ public enum AccountStatus implements NamedEnumInterface
     /**
      * Disabled by the server, cannot create sessions
      */
-    DISABLED;
+    DISABLED,
+
+    /**
+     * Moved to another domain. The log stays served, the username is never registered again and no session signs in.
+     */
+    MOVED;
 
     /**
      * Returns the standing status of the account, an indicator based off the internal account status
@@ -32,6 +37,7 @@ public enum AccountStatus implements NamedEnumInterface
             case PENDING -> StandingStatus.NOT_FOUND;
             case ACTIVE -> StandingStatus.ACTIVE;
             case DISABLED -> StandingStatus.DISABLED;
+            case MOVED -> StandingStatus.NOT_FOUND;
         };
     }
 }
