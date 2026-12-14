@@ -23,30 +23,13 @@ import java.util.UUID;
  */
 public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, String state, boolean initiator, long created, Alias alias)
 {
-    /**
-     * A chat waiting for the peer's answer.
-     */
     public static final String PENDING = "pending";
-
-    /**
-     * A chat both accounts take part in.
-     */
     public static final String ACTIVE = "active";
-
-    /**
-     * A chat the peer declined.
-     */
     public static final String DECLINED = "declined";
-
-    /**
-     * A chat this account closed.
-     */
     public static final String CLOSED = "closed";
-
-    /**
-     * The most keys kept for one epoch. Both accounts, or two devices of one, may rekey to the same epoch at once.
-     */
     public static final int MAX_EPOCH_KEYS = 8;
+    public static final long REKEY_AFTER_MILLIS = 7L * 24 * 60 * 60 * 1000;
+    public static final int REKEY_AFTER_EVENTS = 100;
 
     /**
      * Normalizes the keys, ordered by epoch and then by key bytes (unsigned), without repeats.
@@ -98,7 +81,21 @@ public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, 
     public DirectKey current()
     {
         long epoch = this.keys.getLast().epoch();
-        return new DirectKey(epoch, this.key(epoch));
+        byte[] chosen = this.key(epoch);
+        return this.keys.stream().filter(key -> key.epoch() == epoch && Arrays.equals(key.key(), chosen)).findFirst()
+                .orElse(new DirectKey(epoch, chosen, 0));
+    }
+
+    /**
+     * Returns whether the current key is older than the rekey policy allows. Sealed events are counted by the caller.
+     *
+     * @param now The time, in ms.
+     * @return True if the chat is due for a rekey.
+     */
+    public boolean keyExpired(long now)
+    {
+        DirectKey current = this.current();
+        return current.taken() > 0 && now - current.taken() >= REKEY_AFTER_MILLIS;
     }
 
     /**
@@ -173,8 +170,19 @@ public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, 
      *
      * @param epoch The epoch, from 1.
      * @param key The 32 byte key.
+     * @param taken When this account's devices took the key, 0 when unknown (records written before it was kept).
      */
-    public record DirectKey(long epoch, byte[] key)
+    public record DirectKey(long epoch, byte[] key, long taken)
     {
+        /**
+         * Creates a key taken now.
+         *
+         * @param epoch The epoch, from 1.
+         * @param key The 32 byte key.
+         */
+        public DirectKey(long epoch, byte[] key)
+        {
+            this(epoch, key, System.currentTimeMillis());
+        }
     }
 }
