@@ -11,6 +11,7 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.classes.KeyRing;
+import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -22,6 +23,7 @@ import net.nosial.socialbox.objects.sync.SyncRecord;
 import net.nosial.socialbox.objects.sync.SyncWrite;
 import com.fasterxml.jackson.core.type.TypeReference;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -40,6 +42,8 @@ public final class SyncMethods extends AbstractMethods
     public static final String SESSIONS = FunctionSet.CORE.collection("sessions");
     public static final String SETTINGS = FunctionSet.CORE.collection("settings");
     private static final int MAX_ATTEMPTS = 24;
+    private static final int RESTORE_BATCH = 64;
+    private static final String REPLICA = "sync-replica";
     private static final long FRESHNESS = 2_000;
     private static final HexFormat HEX = HexFormat.of();
 
@@ -116,7 +120,7 @@ public final class SyncMethods extends AbstractMethods
         synchronized(this.lock)
         {
             KeyRing ring = this.client.requireKeyRing();
-            PeerAddress address = this.client.requireAddress();
+            PeerAddress address = this.client.requireOrigin();
             byte[] indexKey = ring.indexKey();
             while(true)
             {
@@ -153,7 +157,131 @@ public final class SyncMethods extends AbstractMethods
             this.records.values().stream().filter(cached -> cached.entry().collection().equals(TransparencyMethods.HEADS) && !cached.entry().isHead())
                     .forEach(cached -> heads.put(cached.entry().name(), cached.entry().value()));
             this.client.transparency().onSynced(heads);
+            this.keep();
         }
+    }
+
+    /**
+     * The account's sync store as this device holds it, so no server holds the only copy (core section 5.9).
+     *
+     * @param collections Every live record's value, by collection and name.
+     * @param heads The head counter of each collection.
+     */
+    public record Replica(Map<String, Map<String, byte[]>> collections, Map<String, Long> heads)
+    {
+    }
+
+    /**
+     * Returns the sync store as this device last pulled it.
+     *
+     * @return The replica.
+     */
+    public Replica replica()
+    {
+        synchronized(this.lock)
+        {
+            Map<String, Map<String, byte[]>> collections = new HashMap<>();
+            Map<String, Long> heads = new HashMap<>();
+            for(Cached cached : this.records.values())
+            {
+                if(cached.entry().isHead())
+                {
+                    heads.put(cached.entry().collection(), Head.decode(cached.entry().value()).head());
+                }
+                else
+                {
+                    collections.computeIfAbsent(cached.entry().collection(), key -> new HashMap<>()).put(cached.entry().name(), cached.entry().value().clone());
+                }
+            }
+
+            return new Replica(collections, heads);
+        }
+    }
+
+    /**
+     * Returns the replica this device saved in its local history, for when the server is gone.
+     *
+     * @return The replica, null if none was saved or no history is open.
+     * @throws IOException If the saved replica cannot be read.
+     */
+    public Replica loadReplica() throws IOException
+    {
+        LocalHistory history = this.client.getHistory();
+        return history == null || !history.isUnlocked() ? null : history.loadState(REPLICA, Replica.class);
+    }
+
+    /**
+     * Saves the replica beside the local history, when one is open.
+     */
+    private void keep()
+    {
+        LocalHistory history = this.client.getHistory();
+        if(history == null || !history.isUnlocked())
+        {
+            return;
+        }
+
+        try
+        {
+            // shortcut: the whole store is written again after each pull that ran; write only changed collections if it grows large
+            history.saveState(REPLICA, this.replica());
+        }
+        catch(IOException e)
+        {
+            // The server still holds the store; the next pull tries again
+        }
+    }
+
+    /**
+     * Writes a replica into the empty store of a server the account moved to. Every record is written
+     * at revision 1, and each collection's head counter continues from the replica's, so the pins of the account's
+     * other devices still check.
+     *
+     * @param replica The replica.
+     * @throws SocialboxException With SYNC_CONFLICT if the store is not empty.
+     */
+    public void restore(Replica replica)
+    {
+        synchronized(this.lock)
+        {
+            KeyRing ring = this.client.requireKeyRing();
+            PeerAddress origin = this.client.requireOrigin();
+            byte[] indexKey = ring.indexKey();
+            long generation = ring.getGeneration();
+            byte[] syncKey = ring.syncKey(generation);
+            for(Map.Entry<String, Map<String, byte[]>> collection : replica.collections().entrySet())
+            {
+                byte[] digest = new byte[32];
+                List<SyncWrite> writes = new ArrayList<>();
+                for(Map.Entry<String, byte[]> record : collection.getValue().entrySet())
+                {
+                    byte[] recordId = SyncCryptography.recordId(indexKey, collection.getKey(), record.getKey());
+                    digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, recordId, 1));
+                    writes.add(new SyncWrite(recordId, 0, generation, SyncCryptography.sealRecord(syncKey, origin, recordId, 1, generation,
+                            new SyncEntry(collection.getKey(), record.getKey(), record.getValue()))));
+                    if(writes.size() == RESTORE_BATCH)
+                    {
+                        this.put(writes);
+                        writes = new ArrayList<>();
+                    }
+                }
+
+                // The head goes last, so the collection checks only once all of it is in
+                long counter = replica.heads().getOrDefault(collection.getKey(), 0L) + 1;
+                byte[] headId = SyncCryptography.recordId(indexKey, collection.getKey(), "");
+                Head head = new Head(counter, collection.getValue().size(), digest);
+                writes.add(new SyncWrite(headId, 0, generation, SyncCryptography.sealRecord(syncKey, origin, headId, 1, generation,
+                        new SyncEntry(collection.getKey(), "", head.encode()))));
+                this.put(writes);
+            }
+
+            this.records.clear();
+            this.tombstones.clear();
+            this.cursor = 0;
+            this.stale = true;
+        }
+
+        this.pull();
     }
 
     /**
@@ -178,7 +306,7 @@ public final class SyncMethods extends AbstractMethods
      *
      * @param record The synchronization record to be applied. Contains the data, metadata, and revision info.
      * @param ring The key ring used to retrieve cryptographic keys for decryption and validation.
-     * @param address The peer address associated with the sync record.
+     * @param address The account's origin, which sync records bind (section 5.9).
      * @param indexKey A byte array representing the cryptographic index key used for integrity verification.
      * @throws VerificationException If the record fails integrity checks, decryption, or any verification process.
      */
@@ -354,7 +482,7 @@ public final class SyncMethods extends AbstractMethods
                 }
 
                 KeyRing ring = this.client.requireKeyRing();
-                PeerAddress address = this.client.requireAddress();
+                PeerAddress address = this.client.requireOrigin();
                 byte[] indexKey = ring.indexKey();
                 long generation = ring.getGeneration();
                 byte[] recordId = SyncCryptography.recordId(indexKey, collection, name);
@@ -492,7 +620,7 @@ public final class SyncMethods extends AbstractMethods
         if(!unknown.isEmpty())
         {
             KeyRing ring = this.client.requireKeyRing();
-            PeerAddress address = this.client.requireAddress();
+            PeerAddress address = this.client.requireOrigin();
             byte[] indexKey = ring.indexKey();
             for(SyncRecord record : this.get(unknown))
             {
