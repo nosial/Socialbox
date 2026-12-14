@@ -23,9 +23,11 @@ import java.util.UUID;
  * @param bot Whether the delivery says it is from a bot; the stamp\'s sender must agree.
  * @param forgotten With {@code deleted}: the server let the message go after the account's devices stored it (not a
  *                  deletion). A device that kept it keeps it; one that did not asks the account's other devices.
+ * @param passUuid The reach pass the delivery came with, null for none. The account's devices check that a
+ *                 contact pass is the sealed sender's own, and revoke one that someone else used.
  */
 public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
-                        long modseq, boolean deleted, InboxCategory category, boolean bot, boolean forgotten)
+                        long modseq, boolean deleted, InboxCategory category, boolean bot, boolean forgotten, UUID passUuid)
 {
     /**
      * Makes an item that was not forgotten.
@@ -46,6 +48,6 @@ public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, Seale
     public InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
                      long modseq, boolean deleted, InboxCategory category, boolean bot)
     {
-        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, category, bot, false);
+        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, category, bot, false, null);
     }
 }
