@@ -141,6 +141,7 @@ import net.nosial.socialbox.server.methods.files.FilesGetInfo;
 import net.nosial.socialbox.server.methods.files.FilesOpen;
 import net.nosial.socialbox.server.methods.files.FilesRevoke;
 import net.nosial.socialbox.server.methods.inbox.InboxDeliver;
+import net.nosial.socialbox.server.methods.inbox.InboxRequest;
 import net.nosial.socialbox.server.methods.inbox.InboxDelete;
 import net.nosial.socialbox.server.methods.inbox.InboxGet;
 import net.nosial.socialbox.server.methods.inbox.InboxListDeliveries;
@@ -270,6 +271,7 @@ public enum ServerMethod
     FILES_LIST_GRANTS(FilesListGrants.class),
     INBOX_SEND(InboxSend.class),
     INBOX_DELIVER(InboxDeliver.class),
+    INBOX_REQUEST(InboxRequest.class),
     INBOX_LIST(InboxList.class),
     INBOX_GET(InboxGet.class),
     INBOX_DELETE(InboxDelete.class),
