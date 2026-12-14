@@ -1,0 +1,61 @@
+package net.nosial.socialbox.server.classes.configuration;
+
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.server.classes.Configuration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * The {@code management} section. It names the administrators of this server and how
+ * strongly their sessions must have signed in. Only addresses of this server's own domain count, because no server can
+ * vouch for a session of another domain's account, so entries of other domains, bots, hosts and reserved names are
+ * ignored with a warning.
+ *
+ * @param administrators The usernames of the administrators, lowercase.
+ * @param requirePassword Whether an administrator's session must have signed in with the account's password.
+ * @param requireOtp Whether an administrator's session must have signed in with the account's one-time password.
+ */
+public record ManagementConfiguration(Set<String> administrators, boolean requirePassword, boolean requireOtp)
+{
+    private static final Logger log = LoggerFactory.getLogger(ManagementConfiguration.class);
+
+    /**
+     * Loads the section.
+     *
+     * @return The section.
+     */
+    public static ManagementConfiguration load()
+    {
+        return new ManagementConfiguration(parse(Configuration.getList("management.administrators"), Configuration.getInstanceConfiguration().domain()),
+                Configuration.getBoolean("management.require_password"), Configuration.getBoolean("management.require_otp"));
+    }
+
+    /**
+     * Parses the configured administrators, keeping only accounts this server can vouch for.
+     *
+     * @param entries The configured addresses.
+     * @param domain This server's domain.
+     * @return The usernames, lowercase.
+     */
+    public static Set<String> parse(Iterable<String> entries, String domain)
+    {
+        Set<String> usernames = new LinkedHashSet<>();
+        for(String entry : entries)
+        {
+            PeerAddress address = PeerAddress.isValid(entry.strip()) ? PeerAddress.parse(entry.strip()) : null;
+            if(address == null || !address.domain().equals(domain.toLowerCase(Locale.ROOT)) || address.isHost() || address.isBot() || address.isReserved())
+            {
+                log.warn("Ignoring management administrator '{}', which is not an account of {}", entry, domain);
+                continue;
+            }
+
+            usernames.add(address.username());
+        }
+
+        return Set.copyOf(usernames);
+    }
+}
