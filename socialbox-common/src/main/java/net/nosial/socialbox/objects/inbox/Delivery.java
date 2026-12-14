@@ -4,6 +4,7 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
 
 import java.util.UUID;
@@ -24,15 +25,34 @@ import java.util.UUID;
  *             stamp and checked against the sealed type by the recipient.
  * @param bot Whether the sender is a bot, in the clear so the recipient\'s server applies the account\'s bot setting;
  *            the sender\'s server checks it against the sender, and the recipient checks it against the signed stamp.
+ * @param pass A reach pass of the recipient, without its grant. A recipient that is not discoverable takes
+ *             mail from other accounts only with a contact or link pass of its own; the recipient\'s devices check that the
+ *             sealed sender holds it. Null for none.
  */
-public record Delivery(UUID deliveryUuid, PeerAddress recipient, long generation, SealedKey key, byte[] summary, byte[] body, InboxCategory category, boolean bot)
+public record Delivery(UUID deliveryUuid, PeerAddress recipient, long generation, SealedKey key, byte[] summary, byte[] body, InboxCategory category, boolean bot, ReachPass pass)
 {
+    public static final int SEALED_KEY_LENGTH = Cryptography.KEY_LENGTH + Cryptography.TAG_LENGTH;
 
     /**
-     * The length of a sealed message key: the 32 byte key and the AEAD tag.
+     * A delivery without a reach pass, for a discoverable recipient or the sender's own copy.
      */
-    public static final int SEALED_KEY_LENGTH = Cryptography.KEY_LENGTH +
-            Cryptography.TAG_LENGTH;
+    public Delivery(UUID deliveryUuid, PeerAddress recipient, long generation, SealedKey key, byte[] summary, byte[] body, InboxCategory category, boolean bot)
+    {
+        this(deliveryUuid, recipient, generation, key, summary, body, category, bot, null);
+    }
+
+    /**
+     * Returns the delivery with a reach pass of its recipient, without the pass's grant, since a delivery's sender stays
+     * sealed.
+     *
+     * @param pass The pass, null for none.
+     * @return The delivery.
+     */
+    public Delivery withPass(ReachPass pass)
+    {
+        return new Delivery(this.deliveryUuid, this.recipient, this.generation, this.key, this.summary, this.body, this.category, this.bot,
+                pass == null ? null : pass.withoutGrant());
+    }
 
     /**
      * Returns the number of bytes the delivery occupies, as counted against quotas.
