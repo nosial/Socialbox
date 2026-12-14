@@ -40,9 +40,6 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
                               List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long chainFrom,
                               long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
-    /**
-     * The maximum number of sessions one generation can include.
-     */
     public static final int MAX_MEMBERS = 256;
 
     /**
@@ -62,7 +59,8 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
      * @param key The key the entry is about.
      * @param kexKey The kex key, null unless {@code genesis}, {@code session_add} or {@code account_key_rotate}.
      * @param members The included sessions, null unless {@code generation}.
-     * @param signerKeyPair The account key pair, or an active session's key pair for a {@code generation}.
+     * @param signerKeyPair The account key pair, the recovery key pair, or an active session's key pair for a
+     *                      {@code generation}.
      * @return The signed entry.
      */
     public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
@@ -98,6 +96,19 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
                 signerKeyPair.publicKey(), new byte[0]);
         return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, time,
                 signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
+    }
+
+    /**
+     * Creates a {@code move} to another address, signed by the account key or the recovery key.
+     *
+     * @param head The state of the log so far.
+     * @param newAddress The address on the new server.
+     * @param signerKeyPair The account key pair or the recovery key pair.
+     * @return The signed entry.
+     */
+    public static AccountLogEntry move(AccountState head, PeerAddress newAddress, SigningKeyPair signerKeyPair)
+    {
+        return create(head, newAddress, AccountLogEntryType.MOVE, null, null, null, signerKeyPair);
     }
 
     /**
@@ -143,7 +154,8 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     @Override
     public boolean isWellFormed()
     {
-        if(this.address == null || this.address.isHost() || this.type == null || this.key == null || this.seq < 0 || this.prev == null ||
+        boolean keyless = this.type == AccountLogEntryType.MOVE || this.type == AccountLogEntryType.RECOVERY_KEY_SET;
+        if(this.address == null || this.address.isHost() || this.type == null || (this.key == null && !keyless) || this.seq < 0 || this.prev == null ||
                 (this.seq == 0) != (this.prev.length == 0) || (this.seq > 0 && this.prev.length != Cryptography.HASH_LENGTH) ||
                 this.signer == null || !this.signer.isAlgorithm(Algorithm.ML_DSA_65))
         {
@@ -180,6 +192,8 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
             case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithm.ML_DSA_65);
             case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithm.ML_DSA_65);
             case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithm.X25519_MLKEM768);
+            case RECOVERY_KEY_SET -> this.seq > 0 && (this.key == null || this.key.isAlgorithm(Algorithm.ML_DSA_65));
+            case MOVE -> this.seq > 0 && this.key == null;
         };
     }
 
