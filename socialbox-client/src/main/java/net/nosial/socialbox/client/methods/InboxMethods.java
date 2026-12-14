@@ -1204,7 +1204,8 @@ public final class InboxMethods extends AbstractMethods
 
         if(!session.vouchesFor(stamp.time(), System.currentTimeMillis()))
         {
-            return invalid(session.compromised() ? "Signed by a compromised session" : "Signed by a session revoked before the signed time", stamp.signer());
+            return invalid(session.added() > stamp.time() + ProtocolConstant.MAX_CLOCK_SKEW.getValue() ? "Dated before its session was added to the log" :
+                    session.compromised() ? "Signed by a compromised session" : "Signed by a session revoked before the signed time", stamp.signer());
         }
 
         String disagreement;
