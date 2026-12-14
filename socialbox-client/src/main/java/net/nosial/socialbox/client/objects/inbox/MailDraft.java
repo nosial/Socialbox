@@ -25,8 +25,7 @@ import java.util.Map;
  * @param cc The copied recipients.
  * @param bcc The blind copied recipients.
  * @param subject The subject, may be null.
- * @param text The plain text body, may be null.
- * @param html The HTML body, may be null.
+ * @param text The body, Rich markup for mail; for other types the summary's snippet source. May be null.
  * @param content The type's content for types other than mail, null for mail.
  * @param items What the message shares (files, media, contacts, spaces).
  * @param inReplyTo The message id answered, null if none.
@@ -35,7 +34,7 @@ import java.util.Map;
  * @param aliases Identities of other networks the message speaks for or names.
  */
 public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAddress> cc, List<PeerAddress> bcc, String subject, String text,
-                        String html, Map<String, Object> content, List<Shareable> items, UUID inReplyTo, List<UUID> references,
+                        Map<String, Object> content, List<Shareable> items, UUID inReplyTo, List<UUID> references,
                         UUID threadUuid, List<MessageAlias> aliases)
 {
     /**
@@ -62,7 +61,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public static MailDraft mail(List<PeerAddress> to, String subject, String text)
     {
-        return new MailDraft(InboxMessageType.MAIL, to, null, null, subject, text, null, null, null, null, null, null, null);
+        return new MailDraft(InboxMessageType.MAIL, to, null, null, subject, text, null, null, null, null, null, null);
     }
 
     /**
@@ -75,7 +74,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public static MailDraft notification(List<PeerAddress> to, NotificationContent content, UUID threadUuid)
     {
-        return new MailDraft(InboxMessageType.NOTIFICATION, to, null, null, content.title(), content.text(), null,
+        return new MailDraft(InboxMessageType.NOTIFICATION, to, null, null, content.title(), content.text(),
                 Codec.toMap(content), null, null, null, threadUuid, null);
     }
 
@@ -89,7 +88,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public MailDraft withRecipients(List<PeerAddress> to, List<PeerAddress> cc, List<PeerAddress> bcc)
     {
-        return new MailDraft(this.type, to, cc, bcc, this.subject, this.text, this.html, this.content, this.items, this.inReplyTo, this.references, this.threadUuid, this.aliases);
+        return new MailDraft(this.type, to, cc, bcc, this.subject, this.text, this.content, this.items, this.inReplyTo, this.references, this.threadUuid, this.aliases);
     }
 
     /**
@@ -111,7 +110,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public MailDraft withItems(List<Shareable> items)
     {
-        return new MailDraft(this.type, this.to, this.cc, this.bcc, this.subject, this.text, this.html, this.content, items, this.inReplyTo,
+        return new MailDraft(this.type, this.to, this.cc, this.bcc, this.subject, this.text, this.content, items, this.inReplyTo,
                 this.references, this.threadUuid, this.aliases);
     }
 
@@ -123,7 +122,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public MailDraft withAliases(List<MessageAlias> aliases)
     {
-        return new MailDraft(this.type, this.to, this.cc, this.bcc, this.subject, this.text, this.html, this.content, this.items, this.inReplyTo,
+        return new MailDraft(this.type, this.to, this.cc, this.bcc, this.subject, this.text, this.content, this.items, this.inReplyTo,
                 this.references, this.threadUuid, aliases);
     }
 
@@ -173,7 +172,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
 
         List<UUID> references = new ArrayList<>(original.referenceUuids());
         references.add(original.messageUuid());
-        return new MailDraft(InboxMessageType.MAIL, to, cc, null, prefixed(subjectPrefix, original.subject()), text, null, null, null,
+        return new MailDraft(InboxMessageType.MAIL, to, cc, null, prefixed(subjectPrefix, original.subject()), text, null, null,
                 original.messageUuid(), references, original.threadUuid() == null ? original.messageUuid() : original.threadUuid(), null);
     }
 
@@ -189,7 +188,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
      */
     public static MailDraft forwardOf(Message original, String subjectPrefix, String text, List<FileReference> files)
     {
-        return new MailDraft(InboxMessageType.MAIL, null, null, null, prefixed(subjectPrefix, original.subject()), text, null, null,
+        return new MailDraft(InboxMessageType.MAIL, null, null, null, prefixed(subjectPrefix, original.subject()), text, null,
                 Shareable.files(files == null ? List.of() : files), null, List.of(original.messageUuid()), null, null);
     }
 
