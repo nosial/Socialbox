@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.boards.BoardSort;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
@@ -17,7 +18,6 @@ import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.boards.BoardState;
 
 import java.util.Comparator;
-import java.util.Locale;
 
 public final class BoardRules
 {
@@ -333,21 +333,13 @@ public final class BoardRules
             return 0;
         }
 
-        boolean links = !content.items().isEmpty() || hasUrl(content.text()) || hasUrl(content.html()) || hasUrl(content.title());
+        boolean links = !content.items().isEmpty() || Markup.hasUrl(content.text(), TextFormat.RICH) || Markup.hasUrl(content.title(), TextFormat.NONE);
         if(!links)
         {
             return 0;
         }
 
         return firstItem == null ? wait : Math.max(0, firstItem + wait - now);
-    }
-
-    /**
-     * Returns whether text holds a URL, by its scheme separator or an HTML link.
-     */
-    private static boolean hasUrl(String text)
-    {
-        return text != null && (text.contains("://") || text.toLowerCase(Locale.ROOT).contains("href"));
     }
 
     /**
