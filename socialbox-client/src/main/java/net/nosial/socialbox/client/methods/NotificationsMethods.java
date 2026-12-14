@@ -347,7 +347,7 @@ public final class NotificationsMethods extends AbstractMethods
     private void respondToBot(NotificationEntry entry, String action)
     {
         NotificationResponse response = new NotificationResponse(entry.entry().summary().messageUuid(), entry.threadUuid(), action);
-        this.client.inbox().send(new MailDraft(InboxMessageType.RESPONSE, List.of(entry.sender()), null, null, null, null, null,
+        this.client.inbox().send(new MailDraft(InboxMessageType.RESPONSE, List.of(entry.sender()), null, null, null, null,
                 Codec.toMap(response), null, entry.entry().summary().messageUuid(), null, entry.threadUuid(), null));
     }
 }
