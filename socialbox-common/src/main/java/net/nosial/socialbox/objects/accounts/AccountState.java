@@ -1,6 +1,9 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -17,35 +20,62 @@ import java.util.Map;
 
 public final class AccountState
 {
+    /**
+     * What a verifier keeps of each entry: its hash, its time and whether the recovery key signed it, which is what
+     * deciding an override needs (section 5.3).
+     *
+     * @param hash The entry's hash.
+     * @param time The entry's time.
+     * @param recovery Whether the recovery key signed it.
+     */
+    public record Mark(byte[] hash, long time, boolean recovery)
+    {
+    }
+
+    /**
+     * An address the account held, from the entry that gave it to the one before the next move.
+     *
+     * @param address The address.
+     * @param fromSeq The first seq it held.
+     */
+    public record HeldAddress(PeerAddress address, long fromSeq)
+    {
+    }
+
     private final PeerAddress address;
+    private final List<HeldAddress> addresses;
     private final TypedKey accountKey;
     private final TypedKey accountKexKey;
+    private final TypedKey recoveryKey;
     private final Map<TypedKey, AccountSession> sessions;
     private final List<Generation> generations;
-    private final List<byte[]> hashes;
+    private final List<Mark> marks;
     private final long time;
 
-    private AccountState(PeerAddress address, TypedKey accountKey, TypedKey accountKexKey, Map<TypedKey, AccountSession> sessions,
-                         List<Generation> generations, List<byte[]> hashes, long time)
+    private AccountState(PeerAddress address, List<HeldAddress> addresses, TypedKey accountKey, TypedKey accountKexKey, TypedKey recoveryKey,
+                         Map<TypedKey, AccountSession> sessions, List<Generation> generations, List<Mark> marks, long time)
     {
         this.address = address;
+        this.addresses = addresses;
         this.accountKey = accountKey;
         this.accountKexKey = accountKexKey;
+        this.recoveryKey = recoveryKey;
         this.sessions = sessions;
         this.generations = generations;
-        this.hashes = hashes;
+        this.marks = marks;
         this.time = time;
     }
 
     /**
      * Returns the state of an empty log.
      *
-     * @param address The account.
+     * @param address The address the log is fetched from. The genesis entry may name another, the account's origin,
+     *                when the account moved (section 5.9); {@link #isKnownAddress} tells whether the log held it.
      * @return The state.
      */
     public static AccountState empty(PeerAddress address)
     {
-        return new AccountState(address, null, null, Map.of(), List.of(), List.of(), 0);
+        return new AccountState(address, List.of(), null, null, null, Map.of(), List.of(), List.of(), 0);
     }
 
     /**
@@ -88,7 +118,10 @@ public final class AccountState
      */
     public AccountState apply(AccountLogEntry entry)
     {
-        if(entry == null || !entry.isWellFormed() || !this.address.equals(entry.address()) || entry.seq() != this.hashes.size() ||
+        boolean move = entry != null && entry.type() == AccountLogEntryType.MOVE;
+        if(entry == null || !entry.isWellFormed() || entry.seq() != this.marks.size() ||
+                (!this.isEmpty() && !move && !this.address.equals(entry.address())) ||
+                (move && entry.address().domain().equals(this.address.domain())) ||
                 !Arrays.equals(entry.prev(), this.isEmpty() ? new byte[0] : this.getHash()) || entry.time() < this.time ||
                 entry.time() > System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
         {
@@ -100,6 +133,9 @@ public final class AccountState
             throw invalid("The entry is not signed by a key allowed to sign it");
         }
 
+        PeerAddress newAddress = this.address;
+        List<HeldAddress> newAddresses = this.addresses;
+        TypedKey newRecoveryKey = this.recoveryKey;
         TypedKey newAccountKey = this.accountKey;
         TypedKey newAccountKexKey = this.accountKexKey;
         Map<TypedKey, AccountSession> newSessions = new LinkedHashMap<>(this.sessions);
@@ -108,8 +144,31 @@ public final class AccountState
         {
             case GENESIS ->
             {
+                newAddress = entry.address();
+                newAddresses = List.of(new HeldAddress(entry.address(), 0));
                 newAccountKey = entry.key();
                 newAccountKexKey = entry.kexKey();
+            }
+            case RECOVERY_KEY_SET ->
+            {
+                if(entry.key() != null && (entry.key().equals(newAccountKey) || newSessions.containsKey(entry.key())))
+                {
+                    throw invalid("The recovery key is never the account key or a session key");
+                }
+
+                newRecoveryKey = entry.key();
+            }
+            case MOVE ->
+            {
+                if(this.addresses.stream().anyMatch(held -> held.address().equals(entry.address())))
+                {
+                    throw invalid("The account held that address before");
+                }
+
+                newAddress = entry.address();
+                List<HeldAddress> extended = new ArrayList<>(this.addresses);
+                extended.add(new HeldAddress(entry.address(), entry.seq()));
+                newAddresses = Collections.unmodifiableList(extended);
             }
             case SESSION_ADD ->
             {
@@ -160,7 +219,7 @@ public final class AccountState
             }
             case ACCOUNT_KEY_ROTATE ->
             {
-                if(entry.key().equals(this.accountKey) || newSessions.containsKey(entry.key()))
+                if(entry.key().equals(this.accountKey) || entry.key().equals(this.recoveryKey) || newSessions.containsKey(entry.key()))
                 {
                     throw invalid("The new account key must be a new key");
                 }
@@ -170,15 +229,16 @@ public final class AccountState
             }
         }
 
-        List<byte[]> newHashes = new ArrayList<>(this.hashes);
-        newHashes.add(entry.hash());
-        return new AccountState(this.address, newAccountKey, newAccountKexKey, Collections.unmodifiableMap(newSessions), newGenerations,
-                Collections.unmodifiableList(newHashes), entry.time());
+        List<Mark> newMarks = new ArrayList<>(this.marks);
+        newMarks.add(new Mark(entry.hash(), entry.time(), !this.isEmpty() && entry.signer().equals(this.recoveryKey)));
+        return new AccountState(newAddress, newAddresses, newAccountKey, newAccountKexKey, newRecoveryKey, Collections.unmodifiableMap(newSessions),
+                newGenerations, Collections.unmodifiableList(newMarks), entry.time());
     }
 
     /**
-     * Returns whether the entry's signer may sign it: the account key for every entry, and also any active session for
-     * a generation. The first entry signs itself.
+     * Returns whether the entry's signer may sign it: the account key for every entry, the recovery key for
+     * {@code account_key_rotate}, {@code recovery_key_set} and {@code move}, and any active session for a generation.
+     * The first entry signs itself.
      *
      * @param entry The entry.
      * @return True if the signer is allowed.
@@ -195,6 +255,12 @@ public final class AccountState
             return true;
         }
 
+        if(entry.signer().equals(this.recoveryKey))
+        {
+            return entry.type() == AccountLogEntryType.ACCOUNT_KEY_ROTATE || entry.type() == AccountLogEntryType.RECOVERY_KEY_SET ||
+                    entry.type() == AccountLogEntryType.MOVE;
+        }
+
         AccountSession session = this.sessions.get(entry.signer());
         return entry.type() == AccountLogEntryType.GENERATION && session != null && session.isActive();
     }
@@ -208,7 +274,109 @@ public final class AccountState
      */
     public boolean extendsHead(long seq, byte[] hash)
     {
-        return seq >= 0 && seq < this.hashes.size() && Arrays.equals(this.hashes.get((int) seq), hash);
+        return seq >= 0 && seq < this.marks.size() && Arrays.equals(this.marks.get((int) seq).hash(), hash);
+    }
+
+    /**
+     * Returns what a verifier keeps of every entry, in order.
+     *
+     * @return The marks.
+     */
+    public List<Mark> getMarks()
+    {
+        return this.marks;
+    }
+
+    /**
+     * Returns the account's identity, which never changes: {@code H(label("SB account-id") || lp(hash(genesis)))}.
+     *
+     * @return The account id, null for an empty log.
+     */
+    public byte[] getAccountId()
+    {
+        return this.isEmpty() ? null : accountId(this.marks.getFirst().hash());
+    }
+
+    /**
+     * Computes an account id from the hash of its genesis entry.
+     *
+     * @param genesisHash The genesis entry's hash.
+     * @return The account id.
+     */
+    public static byte[] accountId(byte[] genesisHash)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.ACCOUNT_ID).lp(genesisHash).toByteArray());
+    }
+
+    /**
+     * Returns the address the account was created with, which every key derived from its identity binds.
+     *
+     * @return The origin, the fetched address for an empty log.
+     */
+    public PeerAddress getOrigin()
+    {
+        return this.addresses.isEmpty() ? this.address : this.addresses.getFirst().address();
+    }
+
+    /**
+     * Returns every address the account held, oldest first.
+     *
+     * @return The address history.
+     */
+    public List<HeldAddress> getAddresses()
+    {
+        return this.addresses;
+    }
+
+    /**
+     * Returns whether the account held an address at some point.
+     *
+     * @param address The address.
+     * @return True if the log gave it the address.
+     */
+    public boolean isKnownAddress(PeerAddress address)
+    {
+        return this.addresses.stream().anyMatch(held -> held.address().equals(address));
+    }
+
+    /**
+     * Returns the address the account held when an entry was appended, which signatures made then name.
+     *
+     * @param seq The seq.
+     * @return The address, null if the log has no such entry.
+     */
+    public PeerAddress getAddressAt(long seq)
+    {
+        PeerAddress held = null;
+        for(HeldAddress address : this.addresses)
+        {
+            if(address.fromSeq() <= seq)
+            {
+                held = address.address();
+            }
+        }
+
+        return seq < this.marks.size() ? held : null;
+    }
+
+    /**
+     * Returns whether the account moved away from its origin.
+     *
+     * @return True after a {@code move}.
+     */
+    public boolean hasMoved()
+    {
+        return this.addresses.size() > 1;
+    }
+
+    /**
+     * Returns the recovery key.
+     *
+     * @return The key, null if none is set.
+     */
+    public TypedKey getRecoveryKey()
+    {
+        return this.recoveryKey;
     }
 
     /**
@@ -265,7 +433,7 @@ public final class AccountState
     }
 
     /**
-     * Returns the account.
+     * Returns the account's current address, the last {@code move}'s or the origin.
      *
      * @return The address.
      */
@@ -363,7 +531,7 @@ public final class AccountState
      */
     public boolean isEmpty()
     {
-        return this.hashes.isEmpty();
+        return this.marks.isEmpty();
     }
 
     /**
@@ -373,7 +541,7 @@ public final class AccountState
      */
     public long getSeq()
     {
-        return this.hashes.size() - 1L;
+        return this.marks.size() - 1L;
     }
 
     /**
@@ -383,7 +551,7 @@ public final class AccountState
      */
     public byte[] getHash()
     {
-        return this.isEmpty() ? new byte[0] : this.hashes.getLast().clone();
+        return this.isEmpty() ? new byte[0] : this.marks.getLast().hash().clone();
     }
 
     /**
