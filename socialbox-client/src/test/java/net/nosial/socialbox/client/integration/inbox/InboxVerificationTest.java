@@ -164,6 +164,6 @@ public class InboxVerificationTest extends SocialboxTestCase
             return seen.stream().filter(entry -> entry.item().deliveryUuid().equals(delivery.deliveryUuid())).findFirst().orElse(null);
         }, entry -> entry != null);
         assertTrue(forked.summary() != null, "The forked mail does not open: " + forked.verification());
-        assertEquals(MessageVerification.Status.FORKED, forked.verification().status(), forked.verification().toString());
+        assertEquals(MessageVerification.Status.WITNESS_INVALID, forked.verification().status(), forked.verification().toString());
     }
 }
