@@ -3,6 +3,8 @@ package net.nosial.socialbox.objects.methods;
 import net.nosial.socialbox.annotations.Param;
 import net.nosial.socialbox.interfaces.MethodParametersInterface;
 import net.nosial.socialbox.objects.CursorPage;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.inbox.Delivery;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.InboxBody;
@@ -80,6 +82,19 @@ public final class InboxMethods
     public record InboxList(@Param(value = "after", required = false, min = 0) Long after,
                             @Param(value = "limit", required = false, min = 1) Integer limit)
             implements MethodParametersInterface<CursorPage<InboxItem>>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxRequest}.
+     *
+     * @param recipient The local account asked.
+     * @param pass The caller's contact pass for the recipient, whose grant the caller made out to it.
+     * @param note A short plain text note, may be null.
+     */
+    public record InboxRequest(@Param("recipient") PeerAddress recipient, @Param("pass") ReachPass pass,
+                               @Param(value = "note", required = false, maxLength = 500) String note)
+            implements MethodParametersInterface<Boolean>
     {
     }
 
