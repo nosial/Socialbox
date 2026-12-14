@@ -28,17 +28,20 @@ import java.util.List;
  *               {@code session_add}; otherwise null.
  * @param members The signing keys of the sessions a {@code generation} includes; otherwise empty.
  * @param blocksHead The account's block list head when a {@code session_revoke} was signed, null for an empty list and
- *                   for every other type: entries the revoked session signed are valid only up to it (section 14).
+ *                   for every other type: entries the revoked session signed are valid only up to it.
  * @param revocationsHead The grant revocation list head likewise.
  * @param chainFrom The generation whose root secret a {@code generation}'s link seals, 0 for the one before it. Only the account
  *                  key names an older one, to step over generations that do not open. 0 for every other type.
+ * @param compromised Whether a {@code session_revoke} revokes a session the user believes was taken. Its signatures then
+ *                    count only for devices that stored them before they learned of the revocation. A retired session's
+ *                    count when dated at or before the revocation. False for every other type.
  * @param time When the entry was signed (ms); never goes backwards.
  * @param signer The key that signed the entry.
  * @param signature The signature.
  */
 public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
                               List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long chainFrom,
-                              long time, TypedKey signer, byte[] signature) implements SignedInterface
+                              boolean compromised, long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
     public static final int MAX_MEMBERS = 256;
 
@@ -89,12 +92,36 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
                                          List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
                                          long chainFrom, SigningKeyPair signerKeyPair)
     {
+        return create(head, address, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, false, signerKeyPair);
+    }
+
+    /**
+     * Creates and signs an entry that follows the given state, saying whether a {@code session_revoke} revokes a
+     * compromised session.
+     *
+     * @param head The state of the log so far, null for the first entry.
+     * @param address The account.
+     * @param type The entry type.
+     * @param key The key the entry is about.
+     * @param kexKey The kex key, null unless {@code genesis}, {@code session_add} or {@code account_key_rotate}.
+     * @param members The included sessions, null unless {@code generation}.
+     * @param blocksHead The block list head, for a {@code session_revoke}; null for an empty list.
+     * @param revocationsHead The grant revocation list head, for a {@code session_revoke}; null for an empty list.
+     * @param chainFrom The generation the link seals, for a {@code generation} that steps over broken ones; 0 otherwise.
+     * @param compromised Whether a {@code session_revoke} revokes a compromised session; false otherwise.
+     * @param signerKeyPair The account key pair, or an active session's key pair for a {@code generation}.
+     * @return The signed entry.
+     */
+    public static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
+                                         List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
+                                         long chainFrom, boolean compromised, SigningKeyPair signerKeyPair)
+    {
         long seq = head == null || head.isEmpty() ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.isEmpty() ? new byte[0] : head.getHash();
         long time = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTime());
-        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, time,
+        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, compromised, time,
                 signerKeyPair.publicKey(), new byte[0]);
-        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, time,
+        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, compromised, time,
                 signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
     }
 
@@ -124,9 +151,6 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
         return create(null, address, AccountLogEntryType.GENESIS, accountKeyPair.publicKey(), accountKexKey, null, accountKeyPair);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public byte[] tbs()
     {
@@ -145,12 +169,9 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
 
         writeHead(writer, this.blocksHead);
         writeHead(writer, this.revocationsHead);
-        return writer.integer(this.chainFrom).integer(this.time).key(this.signer).toByteArray();
+        return writer.integer(this.chainFrom).bool(this.compromised).integer(this.time).key(this.signer).toByteArray();
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean isWellFormed()
     {
@@ -176,7 +197,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
         }
 
         boolean revoke = this.type == AccountLogEntryType.SESSION_REVOKE;
-        if((!revoke && (this.blocksHead != null || this.revocationsHead != null)) || !isValidHead(this.blocksHead) || !isValidHead(this.revocationsHead))
+        if((!revoke && (this.blocksHead != null || this.revocationsHead != null || this.compromised)) || !isValidHead(this.blocksHead) || !isValidHead(this.revocationsHead))
         {
             return false;
         }
@@ -198,7 +219,10 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     }
 
     /**
-     * Writes a relationship list head into the signed bytes, {@code -1}, empty and 0 for none.
+     * Writes a relationship list head to the given length-prefixed writer.
+     *
+     * @param writer The writer to receive the encoded head fields.
+     * @param head The relationship list head to write, or null to write an empty head marker.
      */
     private static void writeHead(LpWriter writer, RelationshipHead head)
     {
@@ -206,7 +230,11 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     }
 
     /**
-     * Returns whether a relationship list head is absent or names an entry.
+     * Checks whether a relationship list head is absent or contains a non-negative sequence number, a non-null hash of the
+     * expected cryptographic hash length, and a positive timestamp.
+     *
+     * @param head The relationship list head to validate, or null when no head is present.
+     * @return true if the head is null or well formed; false otherwise.
      */
     private static boolean isValidHead(RelationshipHead head)
     {
