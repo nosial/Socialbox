@@ -8,22 +8,22 @@ public enum InformationFieldName implements NamedEnumInterface
     /**
      * The name shown to other peers, 3 to 50 characters.
      */
-    DISPLAY_NAME(PrivacyState.PUBLIC),
+    DISPLAY_NAME(PrivacyState.CONTACTS),
 
     /**
      * The first name, 2 to 50 characters.
      */
-    FIRST_NAME(PrivacyState.PRIVATE),
+    FIRST_NAME(PrivacyState.CONTACTS),
 
     /**
      * The middle name, 2 to 50 characters.
      */
-    MIDDLE_NAME(PrivacyState.PRIVATE),
+    MIDDLE_NAME(PrivacyState.CONTACTS),
 
     /**
      * The last name, 2 to 50 characters.
      */
-    LAST_NAME(PrivacyState.PRIVATE),
+    LAST_NAME(PrivacyState.CONTACTS),
 
     /**
      * An email address.
@@ -43,13 +43,13 @@ public enum InformationFieldName implements NamedEnumInterface
     /**
      * A website URL.
      */
-    URL(PrivacyState.PUBLIC),
+    URL(PrivacyState.CONTACTS),
 
     /**
      * The presence the user shows, one of {@link PresenceStatus} by name ({@code ONLINE}, {@code OFFLINE}, {@code AWAY},
      * {@code BUSY}). Set by the user's clients; the server only checks the value.
      */
-    STATUS(PrivacyState.PUBLIC),
+    STATUS(PrivacyState.CONTACTS),
 
     /**
      * When the user was last seen, in milliseconds since the epoch, as the user's clients choose to publish it; never
@@ -60,7 +60,7 @@ public enum InformationFieldName implements NamedEnumInterface
     /**
      * The user's accent color, one of {@link AccentColor} by name.
      */
-    ACCENT_COLOR(PrivacyState.PUBLIC);
+    ACCENT_COLOR(PrivacyState.CONTACTS);
 
     public static final int MAX_VALUE_LENGTH = 8192;
     public static final int MAX_NAME_LENGTH = 50;
