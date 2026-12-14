@@ -27,6 +27,9 @@ import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.files.SocialboxFileFormat;
 import net.nosial.socialbox.objects.accounts.AccountSession;
+import net.nosial.socialbox.classes.AccountVerifier;
+import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.contacts.Contact;
@@ -455,7 +458,7 @@ public final class ContactsMethods extends AbstractMethods
             List<RelationshipEntry> entries = page.entries();
             if(log == null)
             {
-                log = RelationshipLog.resume(this.client.requireAddress(), blockList, state, anchor, entries.isEmpty() ? null : entries.getFirst());
+                log = RelationshipLog.resume(this.client.requireOrigin(), blockList, state, anchor, entries.isEmpty() ? null : entries.getFirst());
                 entries = entries.subList(1, entries.size());
             }
 
@@ -552,7 +555,7 @@ public final class ContactsMethods extends AbstractMethods
                 return;
             }
 
-            if(this.append(log, true, RelationshipEntry.create(this.client.requireAddress(), log.getHead(), type, tag, null, this.signingKeyPair()),
+            if(this.append(log, true, RelationshipEntry.create(this.client.requireOrigin(), log.getHead(), type, tag, null, this.signingKeyPair()),
                     attempt))
             {
                 return;
@@ -618,7 +621,7 @@ public final class ContactsMethods extends AbstractMethods
         RelationshipLog log = blockList ? this.blockLog : this.revocationLog;
         if(log == null)
         {
-            PeerAddress self = this.client.requireAddress();
+            PeerAddress self = this.client.requireOrigin();
             log = blockList ? RelationshipLog.blocks(self) : RelationshipLog.revocations(self);
         }
 
@@ -775,7 +778,7 @@ public final class ContactsMethods extends AbstractMethods
             return Codec.decode(Encoding.MSGPACK, written, TrustGrant.class);
         }
 
-        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, null, Codec.toMap(grant), null,
+        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, Codec.toMap(grant), null,
                 null, null, null, null));
         return grant;
     }
@@ -812,7 +815,7 @@ public final class ContactsMethods extends AbstractMethods
             for(int attempt = 1; ; attempt++)
             {
                 RelationshipLog log = this.loadList(false);
-                if(log.isRevoked(issued.grantUuid()) || this.append(log, false, RelationshipEntry.create(this.client.requireAddress(), log.getHead(),
+                if(log.isRevoked(issued.grantUuid()) || this.append(log, false, RelationshipEntry.create(this.client.requireOrigin(), log.getHead(),
                         RelationshipEntryType.REVOKE, null, issued.grantUuid(), this.signingKeyPair()), attempt))
                 {
                     break;
@@ -843,6 +846,140 @@ public final class ContactsMethods extends AbstractMethods
     {
         byte[] value = this.client.sync().get(GRANTS, peer.toString());
         return value == null ? null : Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+    }
+
+    /**
+     * Returns the addresses an account held before its current one.
+     */
+    private static List<PeerAddress> held(AccountState state)
+    {
+        return state.getAddresses().stream().map(AccountState.HeldAddress::address).filter(address -> !address.equals(state.getAddress())).toList();
+    }
+
+    /**
+     * Follows a contact that moved to another server. The log must be of the account the contact pinned
+     * (the same account id, extending or overriding the pin); the contact is then renamed to the new address, keeping
+     * everything the user set, and a blocked account stays blocked at its new address.
+     *
+     * @param log The account's log, as {@code core.moved} or the account's new server carries it.
+     * @return The contact at its new address, null if no contact held any of the log's addresses.
+     * @throws VerificationException With KEY_CHANGED if the log is of another account than the contact pinned.
+     */
+    public Contact followMove(List<AccountLogEntry> log)
+    {
+        AccountState state = AccountState.replay(log.getFirst().address(), log);
+        PeerAddress now = state.getAddress();
+        for(PeerAddress old : held(state))
+        {
+            Contact contact = this.get(old);
+            if(contact == null)
+            {
+                continue;
+            }
+
+            if((contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())) ||
+                    (!state.extendsHead(contact.logSeq(), contact.logHash()) && !AccountVerifier.overridesPin(state, contact.logSeq())))
+            {
+                throw VerificationException.keyChanged(old, state.getAccountKey());
+            }
+
+            Contact moved = new Contact(now, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(), contact.displayName(), contact.notes(),
+                    contact.added(), System.currentTimeMillis(), contact.verified(), state.getAccountId(), held(state));
+            this.put(moved);
+            this.client.sync().delete(COLLECTION, old.toString());
+            if(contact.trust() == ContactTrust.BLOCKED)
+            {
+                this.block(now);
+            }
+
+            return moved;
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns where an address lives now, through the address histories this account knows, its own and
+     * its contacts'. An address nobody known held is where it says.
+     *
+     * @param address The address, as a hotlink or file reference names it.
+     * @return The current address.
+     */
+    public PeerAddress currentAddress(PeerAddress address)
+    {
+        PeerAddress self = this.client.getAddress();
+        if(self == null)
+        {
+            // An anonymous session knows no histories, so every address is where it says
+            return address;
+        }
+
+        if(!self.equals(address) && this.client.getOwnLog().stream().anyMatch(entry -> entry.address().equals(address)))
+        {
+            return self;
+        }
+
+        return this.list().stream().filter(contact -> contact.addresses().contains(address)).map(Contact::address).findFirst().orElse(address);
+    }
+
+    /**
+     * Returns the domain that hosts a file now: the domain of the current address of the account its location names
+     * Spaces are hosted at their origin.
+     *
+     * @param reference The reference.
+     * @return The domain.
+     */
+    public String currentHost(FileReference reference)
+    {
+        return reference.address() instanceof PeerAddress owner ? this.currentAddress(owner).domain() : reference.host();
+    }
+
+    /**
+     * Takes the {@code core.moved} messages peers sent: each verified one is followed ({@link #followMove}) and deleted.
+     *
+     * @param entries The mailbox entries to look at.
+     * @return The contacts that moved.
+     */
+    public List<Contact> receiveMoves(List<MailboxEntry> entries)
+    {
+        List<Contact> moved = new ArrayList<>();
+        List<MailboxEntry> done = new ArrayList<>();
+        for(MailboxEntry entry : entries)
+        {
+            if(entry.summary() == null || entry.summary().type() != InboxMessageType.ACCOUNT_MOVED || entry.stamp() == null ||
+                    !entry.verification().isVerified())
+            {
+                continue;
+            }
+
+            try
+            {
+                OpenedMessage message = this.client.inbox().open(entry);
+                MovingMethods.Moved content = Codec.convert(message.message().content(), MovingMethods.Moved.class);
+                done.add(entry);
+                // The sender must be the account at the end of the log, so nobody announces someone else's move
+                if(content != null && !content.log().isEmpty() && message.message().from().equals(AccountState.replay(content.log().getFirst().address(),
+                        content.log()).getAddress()))
+                {
+                    Contact contact = this.followMove(content.log());
+                    if(contact != null)
+                    {
+                        moved.add(contact);
+                    }
+                }
+            }
+            catch(SocialboxException | VerificationException | CryptographyException | IllegalArgumentException e)
+            {
+                // Not a move this account can follow; the contact stays as it was
+            }
+        }
+
+        if(!done.isEmpty())
+        {
+            this.client.inbox().deleteForGood(done);
+        }
+
+        return moved;
     }
 
     /**
@@ -931,7 +1068,7 @@ public final class ContactsMethods extends AbstractMethods
             RelationshipEntry revocation = result.revocation();
             AccountSession signer = revocation == null ? null : state.getSession(revocation.signer());
             if(revocation == null || revocation.type() != RelationshipEntryType.REVOKE || !grant.grantUuid().equals(revocation.grantUuid()) ||
-                    !peer.equals(revocation.address()) || signer == null || !RelationshipLog.isWithinRevocation(signer, revocation) ||
+                    !state.getOrigin().equals(revocation.address()) || signer == null || !RelationshipLog.isWithinRevocation(signer, revocation) ||
                     signer.added() > revocation.time() + ProtocolConstant.MAX_CLOCK_SKEW.getValue() ||
                     !revocation.verifySignature())
             {
@@ -1233,16 +1370,21 @@ public final class ContactsMethods extends AbstractMethods
         {
             if(contact == null)
             {
-                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0);
+                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0,
+                        state.getAccountId(), held(state));
             }
 
-            if(!state.extendsHead(contact.logSeq(), contact.logHash()))
+            // The recovery key may replace what a thief signed (section 5.3)
+            boolean recovered = !state.extendsHead(contact.logSeq(), contact.logHash()) && AccountVerifier.overridesPin(state, contact.logSeq());
+            if((!state.extendsHead(contact.logSeq(), contact.logHash()) && !recovered) ||
+                    (contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())))
             {
                 throw VerificationException.keyChanged(address, state.getAccountKey());
             }
 
-            return state.getSeq() <= contact.logSeq() ? contact : new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(),
-                    contact.displayName(), contact.notes(), contact.added(), now, contact.verified());
+            return state.getSeq() <= contact.logSeq() && !recovered && contact.accountId() != null ? contact : new Contact(address, state.getAccountKey(),
+                    state.getSeq(), state.getHash(), contact.trust(), contact.displayName(), contact.notes(), contact.added(), now, contact.verified(),
+                    state.getAccountId(), held(state));
         });
     }
 
