@@ -265,8 +265,20 @@ public enum StandardError implements CodedEnumInterface
      */
     BOT_REFUSED(-60003),
 
-    // Transport errors (-1000 to -1999): the request as a whole failed; sent outside the sealed response (an HTTP
-    // status with the Socialbox-Error header, or an error frame). Only these codes map to HTTP statuses.
+    /**
+     * The scope already has a group call. {@code data.call_uuid} names it, and the device joins it instead.
+     */
+    P2P_CALL_ACTIVE(-90000),
+
+    /**
+     * The group call holds as many devices as {@code p2p_max_participants} allows.
+     */
+    P2P_CALL_FULL(-90001),
+
+    /**
+     * The scope has no group call, or the call named is not its current one.
+     */
+    P2P_CALL_NOT_FOUND(-90002),
 
     /**
      * The server is temporarily unavailable.
