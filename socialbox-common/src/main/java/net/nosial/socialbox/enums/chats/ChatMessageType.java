@@ -44,5 +44,10 @@ public enum ChatMessageType implements NamedEnumInterface
     /**
      * Moves a direct chat to a new key, carried in the content (direct chats only).
      */
-    REKEY
+    REKEY,
+
+    /**
+     * Records a direct call once it ended, carried in the content (direct chats only).
+     */
+    CALL
 }
