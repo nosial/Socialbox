@@ -8,7 +8,7 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 /**
- * What a sealed typing signal of a private or direct chat holds (chats section 4.1): who types, and when the signal was
+ * What a sealed typing signal of a private or direct chat holds: who types, and when the signal was
  * made, so a receiver drops one the server held back or replayed. It is signed by a session of who types, so no other
  * member (who holds the same chat key) can make someone else appear to type, and then sealed under the chat's key
  *

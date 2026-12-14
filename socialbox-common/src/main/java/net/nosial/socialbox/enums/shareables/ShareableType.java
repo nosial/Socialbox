@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 /**
- * The types of shareable objects (section 2.6). Clients show a type they do not know as unsupported and never act on
+ * The types of shareable objects. Clients show a type they do not know as unsupported and never act on
  * it.
  */
 public enum ShareableType implements NamedEnumInterface

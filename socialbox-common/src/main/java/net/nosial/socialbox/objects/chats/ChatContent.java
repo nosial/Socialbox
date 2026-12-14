@@ -14,7 +14,7 @@ import java.util.List;
 /**
  * The content of a chat message, MessagePack-encoded; the signed message covers the hash of its exact bytes.
  * <ul>
- *     <li>{@code text}: {@link TextFormat#RICH} markup (section 2.9), whose images are files of {@code items};</li>
+ *     <li>{@code text}: {@link TextFormat#RICH} markup, whose images are files of {@code items};</li>
  *     <li>{@code mentions}: the accounts the message mentions, so a public group's server notifies them;</li>
  *     <li>{@code files}: files of the chat's container (a direct chat's: of the sender's server);</li>
  *     <li>{@code forward}: a forwarded message, signed by its author;</li>
@@ -98,7 +98,7 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
     }
 
     /**
-     * Returns the same content speaking for an alias (only bots and hosts may, core section 2.7).
+     * Returns the same content speaking for an alias.
      *
      * @param alias The alias, null for none.
      * @return The content.

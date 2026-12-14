@@ -28,7 +28,7 @@ import net.nosial.socialbox.objects.files.FileReference;
  * @param listed Whether the board is listed in its server's directory.
  * @param cleanup Auto Cleanup, content inactive for longer than this is removed by the origin (ms); 0 keeps it. On by
  *                default (two weeks); pinned content and governance are always kept.
- * @param picture The board's display picture (core section 12.1), a file of the board's container; null if none.
+ * @param picture The board's display picture, a file of the board's container; null if none.
  * @param newcomerWait The seconds after an author's first item on a public board before its items may carry files, links
  *                     or shared items, 0 to 604,800.
  */

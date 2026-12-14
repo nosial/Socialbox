@@ -137,7 +137,7 @@ public record MailDraft(InboxMessageType type, List<PeerAddress> to, List<PeerAd
     }
 
     /**
-     * Starts a reply in the same thread (inbox section 1). It answers the message, lists the thread's references and
+     * Starts a reply in the same thread. It answers the message, lists the thread's references and
      * keeps its {@code thread_uuid}, so every client groups the conversation the same way. Any message type may be
      * answered; the reply is ordinary mail.
      *

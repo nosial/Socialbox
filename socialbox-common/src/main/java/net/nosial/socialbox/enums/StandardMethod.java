@@ -145,7 +145,7 @@ public enum StandardMethod implements NamedEnumInterface
     SETTINGS_DELETE_INFORMATION_FIELD("settingsDeleteInformationField"),
 
     /**
-     * Publishes a file of the account as its display picture (section 12.1).
+     * Publishes a file of the account as its display picture.
      */
     SETTINGS_SET_PICTURE("settingsSetPicture"),
 
@@ -795,7 +795,7 @@ public enum StandardMethod implements NamedEnumInterface
     MANAGEMENT_LIST_LOG("managementListLog", FunctionSet.MANAGEMENT),
 
     /**
-     * Sends signals of a call to the devices of its scope (p2p section 3).
+     * Sends signals of a call to the devices of its scope.
      */
     P2P_SIGNAL("p2pSignal", FunctionSet.P2P),
 

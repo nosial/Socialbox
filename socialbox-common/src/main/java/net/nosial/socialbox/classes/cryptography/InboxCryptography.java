@@ -35,7 +35,7 @@ public final class InboxCryptography
      * @param generation The generation of that key.
      * @param summary The summary.
      * @param message The message.
-     * @param witness What the sender saw (section 5.8), null for a host's notification.
+     * @param witness What the sender saw, null for a host's notification.
      * @return The delivery.
      */
     public static Delivery seal(PeerAddress sender, SigningKeyPair senderSession, PeerAddress recipient, TypedKey encryptionKey, long generation, MessageSummary summary, Message message, Witness witness)

@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Something shared inside signed content: mail, chat messages and board posts carry a list of them (section 2.6).
+ * Something shared inside signed content: mail, chat messages and board posts carry a list of them.
  * Shareables are inert: they describe, and never act. A client renders them from what they declare after checking it,
  * fetches files only from the hosts the carrying function set allows and only when shown, and does anything else (join
  * a space, add a contact) only when the user chooses to, with the user's own keys, at the thing's own origin.

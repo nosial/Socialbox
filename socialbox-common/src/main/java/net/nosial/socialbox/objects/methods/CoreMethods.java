@@ -160,7 +160,7 @@ public final class CoreMethods
      *
      * @param peer The account.
      * @param after The seq after which to start, absent for the whole log.
-     * @param pass A reach pass of the account, needed while it is not discoverable (section 14.3a), may be absent.
+     * @param pass A reach pass of the account, needed while it is not discoverable, may be absent.
      * @param known A head of the account's log the caller holds already, which serves as well as a pass, may be absent.
      * @param sessionKey A session key the account's log lists, which serves as well as a pass, may be absent.
      */

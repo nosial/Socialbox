@@ -213,7 +213,7 @@ public enum StandardError implements CodedEnumInterface
     CHUNK_INVALID(-10004),
 
     /**
-     * A file cannot be a display picture (section 12.1); {@code data.reason} names the rule it breaks.
+     * A file cannot be a display picture; {@code data.reason} names the rule it breaks.
      */
     PICTURE_INVALID(-10005),
 
@@ -390,7 +390,7 @@ public enum StandardError implements CodedEnumInterface
 
     /**
      * Whether and how a failed request may be sent again. Every client, bot and server worker decides retries from
-     * this one table (section 9.2), so a transient failure is never treated as final and a final one is never
+     * this one table, so a transient failure is never treated as final and a final one is never
      * retried forever.
      */
     public enum Retry
@@ -491,7 +491,7 @@ public enum StandardError implements CodedEnumInterface
     }
 
     /**
-     * Returns the HTTP status the data plane ({@code /data}, core section 6.7) answers an RPC error with; its answers
+     * Returns the HTTP status the data plane answers an RPC error with; its answers
      * carry the error's own code in the {@code Socialbox-Error} header, so the status only helps intermediaries.
      *
      * @return The HTTP status.

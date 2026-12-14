@@ -10,7 +10,7 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
 import java.util.List;
 
 /**
- * The roster changes of a public group chat (chats section 4.2) gathered over a short window, telling who joined or
+ * The roster changes of a public group chat gathered over a short window, telling who joined or
  * left the roster by themselves, which is not part of the signed log. The origin signs each batch once with its host
  * key, at the one change position it takes in the chat's change stream, so a busy chat costs one signature and one
  * position per window however many join or leave. The signed form is shown below.

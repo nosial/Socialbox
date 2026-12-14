@@ -5,7 +5,7 @@ import net.nosial.socialbox.objects.chats.ChatSignal;
 import java.util.List;
 
 /**
- * What changed in one update stream after a position (section 15). Every stream has its own item type: events of the
+ * What changed in one update stream after a position. Every stream has its own item type: events of the
  * account journal, inbox items, sync records, direct chat envelopes, or a space's changes. Pushed pages carry the
  * position they continue from ({@code after}), so a client that missed one notices the gap and polls that stream.
  *

@@ -94,7 +94,7 @@ public final class SettingsMethods extends AbstractMethods
     }
 
     /**
-     * Publishes one of this account's files as its display picture (core section 12.1). The server checks and decodes
+     * Publishes one of this account's files as its display picture. The server checks and decodes
      * it first; see {@link PicturesMethods#set} to upload and publish an image in one step.
      *
      * @param picture The file's reference, with its key.

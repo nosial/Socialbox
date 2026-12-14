@@ -49,7 +49,7 @@ public final class AccountVerifier
 
     /**
      * Requires a log to have held the address it was fetched as, so no server passes one account's log off as another
-     * address's (section 5.9).
+     * address's.
      *
      * @param state The verified state.
      * @param address The address it was fetched as.
@@ -82,7 +82,7 @@ public final class AccountVerifier
         PeerAddress at = from.getAddress();
         while(state.getSeq() < until)
         {
-            // A log fetched at an address it later moved away from continues at the new address (section 5.9)
+            // A log fetched at an address it later moved away from continues at the new address
             if(state.isKnownAddress(at))
             {
                 at = state.getAddress();
@@ -126,7 +126,7 @@ public final class AccountVerifier
     }
 
     /**
-     * How a newly fetched log relates to the one a verifier held (section 5.3).
+     * How a newly fetched log relates to the one a verifier held.
      */
     public enum Fork
     {

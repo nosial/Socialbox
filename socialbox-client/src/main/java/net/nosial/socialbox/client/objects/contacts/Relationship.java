@@ -5,7 +5,7 @@ import net.nosial.socialbox.objects.contacts.Contact;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 
 /**
- * How the account relates to a peer, from what its own devices hold (section 14); nothing here comes from a server.
+ * How the account relates to a peer, from what its own devices hold; nothing here comes from a server.
  *
  * @param peer The peer.
  * @param tier The tier.
@@ -16,7 +16,7 @@ import net.nosial.socialbox.objects.contacts.TrustGrant;
 public record Relationship(PeerAddress peer, Tier tier, Contact contact, TrustGrant issued, TrustGrant held)
 {
     /**
-     * The tiers of section 14.
+     * The tiers of a relationship.
      */
     public enum Tier
     {

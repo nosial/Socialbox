@@ -4,7 +4,7 @@ import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.objects.Alias;
 
 /**
- * An alias of a message with the part it plays (inbox section 1).
+ * An alias of a message with the part it plays.
  *
  * @param role The part.
  * @param alias The alias.

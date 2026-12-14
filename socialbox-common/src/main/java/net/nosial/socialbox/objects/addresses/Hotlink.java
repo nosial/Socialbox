@@ -17,7 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A hotlink names one thing of the protocol (section 2.8). It may name an account ({@code alice@coffee.com}), a board
+ * A hotlink names one thing of the protocol. It may name an account ({@code alice@coffee.com}), a board
  * ({@code !technology@coffee.com}) or a group chat ({@code #lounge@teapot.com}). It may name one item of a space,
  * which is a board's post or comment or a group chat's message ({@code !technology@coffee.com#<uuid>}). It may also
  * name a file of an account or of a space's container ({@code alice@coffee.com/<uuid>}). A hotlink names a thing and

@@ -20,7 +20,7 @@ import java.util.UUID;
  *
  * <p>The location is the account that owns the file, or the space whose container holds it ({@code !name@domain},
  * {@code #name@domain}). It is hosted on the location's domain, and the location with the file's UUID is the file's
- * hotlink (section 2.8).
+ * hotlink.
  *
  * @param location The owning account or the holding space, in lower case.
  * @param fileUuid The file.

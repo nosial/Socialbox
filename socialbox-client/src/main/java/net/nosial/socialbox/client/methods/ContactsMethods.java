@@ -1488,7 +1488,7 @@ public final class ContactsMethods extends AbstractMethods
 
     /**
      * Returns whether a peer that is only cached (not a contact) showed an account log that does not extend the one
-     * seen before. Such a log is shown as a key change rather than refused, since it was never pinned (section 14.2).
+     * seen before. Such a log is shown as a key change rather than refused, since it was never pinned.
      *
      * @param address The peer.
      * @return True if its key changed while cached.
@@ -1589,7 +1589,7 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
-     * Makes a contact card of an account to share (section 2.6), holding its address, account key and log head as this
+     * Makes a contact card of an account to share, holding its address, account key and log head as this
      * account verified them.
      *
      * @param address The account.
@@ -1603,7 +1603,7 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
-     * Exports a contact card as a {@code socialbox/contact} file (PROTOCOL.md section 16), for sharing outside
+     * Exports a contact card as a {@code socialbox/contact} file, for sharing outside
      * Socialbox. Importing it is the same as accepting a shared card, because the importer resolves the account itself.
      *
      * @param address The account.

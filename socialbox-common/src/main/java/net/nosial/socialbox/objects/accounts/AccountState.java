@@ -70,7 +70,7 @@ public final class AccountState
      * Returns the state of an empty log.
      *
      * @param address The address the log is fetched from. The genesis entry may name another, the account's origin,
-     *                when the account moved (section 5.9); {@link #isKnownAddress} tells whether the log held it.
+     *                when the account moved; {@link #isKnownAddress} tells whether the log held it.
      * @return The state.
      */
     public static AccountState empty(PeerAddress address)

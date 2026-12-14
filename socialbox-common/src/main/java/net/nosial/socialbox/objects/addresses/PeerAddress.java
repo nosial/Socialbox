@@ -127,7 +127,7 @@ public record PeerAddress(String username, String domain) implements AddressInte
     }
 
     /**
-     * Returns whether a username is a bot's: it ends in {@code bot} (core section 2.1).
+     * Returns whether a username is a bot's: it ends in {@code bot}.
      *
      * @param username The (folded) username.
      * @return True for bot usernames.

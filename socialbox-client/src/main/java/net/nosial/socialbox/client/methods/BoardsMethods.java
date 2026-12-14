@@ -345,7 +345,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Sets a board's display picture (core section 12.1), as the owner or an administrator allowed to change the
+     * Sets a board's display picture, as the owner or an administrator allowed to change the
      * settings. The image is checked against the origin's rules, uploaded into the board's container and named in its
      * settings. A public board's origin checks and decodes it before it accepts the settings, then publishes it; a
      * private board's picture is checked by its members, and its origin keeps the file through Auto Cleanup.

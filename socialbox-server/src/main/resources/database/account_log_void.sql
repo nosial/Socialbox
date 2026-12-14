@@ -9,5 +9,5 @@ create table if not exists account_log_void
     foreign key (account_uuid) references accounts (uuid)
     on update cascade on delete cascade
     )
-    comment 'Account log entries the recovery key overrode (section 5.3), kept as evidence of the fork';
+    comment 'Account log entries the recovery key overrode, kept as evidence of the fork';
 

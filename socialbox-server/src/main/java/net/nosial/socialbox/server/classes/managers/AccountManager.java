@@ -46,7 +46,7 @@ public final class AccountManager
         long now = System.currentTimeMillis();
         // Bots are recognizable by their username alone; the flag repeats it for listings
         String flags = PeerAddress.isBotUsername(username) ? PeerFlag.BOT.name() : "";
-        // Nobody finds an account it did not show itself to (section 14.3a), except a bot, which exists to be found
+        // Nobody finds an account it did not show itself to, except a bot, which exists to be found
         DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
                 AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username), Cryptography.randomBytes(ReachPass.LENGTH));

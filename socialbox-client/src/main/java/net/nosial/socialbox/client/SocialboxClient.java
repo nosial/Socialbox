@@ -479,7 +479,7 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Solves a registration's proof-of-work challenge, once per session, and only the challenge section 5.5 names for
+     * Solves a registration's proof-of-work challenge, once per session, and only the challenge intended for
      * this server and session, so a server cannot spend the device's power on work of its choosing.
      */
     private String solveProofOfWork(Challenge challenge)
@@ -527,7 +527,7 @@ public final class SocialboxClient implements AutoCloseable
             boolean progressed = false;
             if(state.challenges().stream().anyMatch(challenge -> challenge.flag() == SessionFlag.LOG_IMPORT))
             {
-                // A moved account's log comes before every other step (section 5.9)
+                // A moved account's log comes before every other step
                 this.sendImportLog();
                 continue;
             }
@@ -721,7 +721,7 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Answers a {@code RATE_LIMITED} refusal that offers a refill (PROTOCOL.md section 11) by solving its proof of work
+     * Answers a {@code RATE_LIMITED} refusal that offers a refill by solving its proof of work
      * and calling {@code sessionsRefill}. Class budgets are charged before a method runs, so the refused call never ran
      * and may be sent again.
      *
@@ -739,7 +739,7 @@ public final class SocialboxClient implements AutoCloseable
             return false;
         }
 
-        // Only the challenge section 6.6 names, each count once, and at most MAX_REFILLS in 12 hours, whatever the server asks
+        // Only the named challenge, each count once, and at most MAX_REFILLS in 12 hours, whatever the server asks
         UUID session = this.getSessionUuid();
         long now = System.currentTimeMillis();
         synchronized(this.refills)
@@ -2505,7 +2505,7 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Returns the key a file locked by one of the account's archive keys needs (PROTOCOL.md section 16.3). The keys this
+     * Returns the key a file locked by one of the account's archive keys needs. The keys this
      * session already knows (from its root secrets or kept in its session file) are used without asking the server;
      * only a generation it does not know yet is fetched, through {@link #requireKeyRing()}.
      *
@@ -3219,7 +3219,7 @@ public final class SocialboxClient implements AutoCloseable
      * nothing is signed in again and sequence numbers continue. Failed attempts back off (1 s doubling to a minute), so
      * a client that keeps calling while the server is away does not hammer it. Calls that were in flight when the
      * connection broke fail and are not sent again, because their outcome is unknown and only their caller can resend
-     * them under the same identifiers (section 9.2).
+     * them under the same identifiers.
      *
      * @return True if the client is connected afterwards.
      */

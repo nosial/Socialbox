@@ -35,7 +35,7 @@ import java.util.UUID;
  * @param summarySha256 The hash of the encoded summary.
  * @param bodySha256 The hash of the encoded message.
  * @param time When it was sent (ms), chosen by the sender.
- * @param witness What the sender saw when it signed (core section 5.8), null for a host's notification.
+ * @param witness What the sender saw when it signed, null for a host's notification.
  * @param signer The sender session's signing key, or the sending host's key.
  * @param signature The signature.
  */

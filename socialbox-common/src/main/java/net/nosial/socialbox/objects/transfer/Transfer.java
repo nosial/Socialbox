@@ -3,7 +3,7 @@ package net.nosial.socialbox.objects.transfer;
 import net.nosial.socialbox.enums.files.TransferMode;
 
 /**
- * A data plane transfer (section 6.7). It is a ticket an RPC method issues, with which the session moves chunks over
+ * A data plane transfer. It is a ticket an RPC method issues, with which the session moves chunks over
  * {@code GET /data} or {@code PUT /data} on the same host, whichever transport its RPC uses. The ticket is a bearer
  * capability bound to the session, the resource and the mode; the server keeps only its hash and re-checks the session
  * and its access on every chunk. Chunks are sealed end to end, so the data plane adds no encryption of its own.

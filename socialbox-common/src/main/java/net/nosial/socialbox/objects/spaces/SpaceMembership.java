@@ -80,7 +80,7 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
             case "CREATE" -> owner = actor;
             case "ROLE" ->
             {
-                // A role change answers for the account, and removal ends a pending invitation (core section 15.2)
+                // A role change answers for the account, and removal ends a pending invitation
                 admins.remove(target);
                 members.remove(target);
                 invited.remove(target);

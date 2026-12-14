@@ -96,7 +96,7 @@ public final class LinksMethods extends AbstractMethods
      */
     private ResolvedLink resolveAccount(Hotlink link)
     {
-        // A known account that moved resolves where it lives now; an unknown one's old server answers moved_to (section 2.8)
+        // A known account that moved resolves where it lives now; an unknown one's old server answers moved_to
         PeerAddress target = this.client.contacts().currentAddress((PeerAddress) link.target());
         // Only contacts, whose passes the lookup needs, are asked for as this account, so a card tells nobody else who read it
         Peer peer = this.client.contacts().get(target) != null ? this.client.resolvePeer(target) : this.client.anonymousOf(target.domain()).resolvePeer(target);

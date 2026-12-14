@@ -127,7 +127,7 @@ public final class KeyRing
     }
 
     /**
-     * Returns the key the account's local archives are locked under for a generation (PROTOCOL.md section 16.3).
+     * Returns the key the account's local archives are locked under for a generation.
      * Every device of the account derives the same key from the root secret its key box gives it, so archives stay
      * readable after a device or session is lost, and archives of older generations stay readable after rotations.
      *

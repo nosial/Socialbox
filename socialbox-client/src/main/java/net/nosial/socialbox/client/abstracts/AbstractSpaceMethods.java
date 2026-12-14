@@ -148,7 +148,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
-     * Refuses to create a space as a bot. Bots create no spaces (bots function set, section 4), and the origin of a
+     * Refuses to create a space as a bot. Bots create no spaces, and the origin of a
      * private one cannot tell who created it, so the client refuses for it.
      */
     protected void requireNotBot()

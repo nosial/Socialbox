@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Reach passes (PROTOCOL.md section 14.3a). A pass is bound to its key, type and id, and a contact link carries one
+ * Reach passes. A pass is bound to its key, type and id, and a contact link carries one
  * exactly.
  */
 public class ReachPassTest

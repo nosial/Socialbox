@@ -10,7 +10,7 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 /**
- * One change of a public group chat's roster (chats section 4.2): an account joined or left by itself, and signed
+ * One change of a public group chat's roster: an account joined or left by itself, and signed
  * that with its session. Changes travel in a {@link ChatRosterBatch}, which the origin signs too, so the origin can
  * neither invent a join or leave nor alter one.
  *

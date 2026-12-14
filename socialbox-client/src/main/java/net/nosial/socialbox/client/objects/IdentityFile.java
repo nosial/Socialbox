@@ -64,7 +64,7 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
     }
 
     /**
-     * Returns the identity after the account moved to another address (section 5.9). The origin stays.
+     * Returns the identity after the account moved to another address. The origin stays.
      *
      * @param newAddress The new address.
      * @return The copy.

@@ -56,7 +56,7 @@ public record BoardContent(String title, String text, List<Shareable> items, Ali
     }
 
     /**
-     * Returns the same content speaking for an alias (only bots and hosts may, core section 2.7).
+     * Returns the same content speaking for an alias.
      *
      * @param alias The alias, null for none.
      * @return The content.

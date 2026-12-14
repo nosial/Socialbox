@@ -6,7 +6,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 /**
- * An account offered as a contact (section 2.6). It is a suggestion, never a pin: the receiving client resolves the
+ * An account offered as a contact. It is a suggestion, never a pin: the receiving client resolves the
  * address at its own domain and accepts the card only if that account's log has this account key and extends this
  * head. It never replaces a contact the user already pinned.
  *

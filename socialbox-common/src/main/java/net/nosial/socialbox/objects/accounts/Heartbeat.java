@@ -22,7 +22,7 @@ import java.util.List;
  * @param lastActive When the session was last used (ms).
  * @param logSeq The seq of the account log head the session last saw.
  * @param logHash The hash of that head.
- * @param sync The sync collection heads the session last verified (core section 13.2).
+ * @param sync The sync collection heads the session last verified.
  * @param signer The session's signing key.
  * @param signature The signature.
  */
@@ -30,7 +30,7 @@ public record Heartbeat(PeerAddress address, TypedKey signingKey, String label, 
                         TypedKey signer, byte[] signature) implements SignedInterface
 {
     /**
-     * A sync collection's head as the session last verified it (core section 13.2).
+     * A sync collection's head as the session last verified it.
      *
      * @param collection The collection.
      * @param head Its head.

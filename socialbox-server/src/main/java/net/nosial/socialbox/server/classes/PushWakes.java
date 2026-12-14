@@ -128,7 +128,7 @@ public final class PushWakes
     }
 
     /**
-     * Wakes the account's sleeping sessions that follow the {@code p2p} stream at once, for a ring (p2p section 4). A
+     * Wakes the account's sleeping sessions that follow the {@code p2p} stream at once, for a ring. A
      * call rings only briefly, so this skips {@code push.min_interval}, and sends {@code Urgency: high}. A session is
      * woken for rings at most once every few seconds, so a caller cannot use rings to flood its push service.
      *

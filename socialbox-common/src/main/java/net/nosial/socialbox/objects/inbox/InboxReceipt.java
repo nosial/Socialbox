@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The receipt a recipient's server gives when it accepts a delivery (inbox section 3). The server signs once for every
+ * The receipt a recipient's server gives when it accepts a delivery. The server signs once for every
  * delivery it accepts in one call, over the root of a Merkle tree of their receipts, and each receipt carries its
  * inclusion proof.
  * <pre>

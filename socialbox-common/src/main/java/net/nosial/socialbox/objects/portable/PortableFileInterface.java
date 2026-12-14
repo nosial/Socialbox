@@ -43,7 +43,7 @@ public sealed interface PortableFileInterface permits MailFileInterface, PostFil
     PortableFileInterface withFiles(List<EmbeddedFile> files);
 
     /**
-     * Writes the file in the standard layout (PROTOCOL.md section 16): the object, and each embedded file's bytes as
+     * Writes the file in the standard layout: the object, and each embedded file's bytes as
      * a blob section named by the file's UUID.
      *
      * @param passphrase A passphrase to encrypt it under, null to keep it in the clear.

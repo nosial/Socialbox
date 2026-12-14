@@ -14,7 +14,7 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
 import java.util.UUID;
 
 /**
- * One entry of an account's block list or grant revocation list (section 14): signed by one of the account's sessions
+ * One entry of an account's block list or grant revocation list: signed by one of the account's sessions
  * and chained to the entry before it, so the server that stores the lists can neither write, change, reorder nor
  * silently drop an entry without the account's devices noticing. Neither list names anybody: a block carries a tag
  * (an HMAC of the blocked address under a key only the account's server holds) and a revocation an opaque grant id.

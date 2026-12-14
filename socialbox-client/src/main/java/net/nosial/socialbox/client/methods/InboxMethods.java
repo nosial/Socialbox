@@ -164,7 +164,7 @@ public final class InboxMethods extends AbstractMethods
     }
 
     /**
-     * Checks the receipts of delivered outcomes (inbox section 3). A receipt must name the outcome's recipient and
+     * Checks the receipts of delivered outcomes. A receipt must name the outcome's recipient and
      * delivery, be in the tree it claims, and its root must be signed by a host key trusted for the recipient's domain.
      * Each root is checked once. An outcome that fails is answered as failed, so a sender's own server cannot claim a
      * delivery that never happened.
@@ -805,7 +805,7 @@ public final class InboxMethods extends AbstractMethods
 
         if(!message.aliases().isEmpty() && !Alias.mayUse(sender))
         {
-            // Only bots and hosts speak for aliases (core section 2.7), so anyone else's are dropped and the message
+            // Only bots and hosts speak for aliases, so anyone else's are dropped and the message
             // stays
             message = new Message(message.type(), message.messageUuid(), message.threadUuid(), message.from(), message.to(), message.cc(), message.bcc(),
                     message.subject(), message.time(), message.inReplyToUuid(), message.referenceUuids(), message.content(), message.items(), List.of());

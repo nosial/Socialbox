@@ -94,23 +94,23 @@ public enum ServerProperty implements LimitInterface
 
     /**
      * How often a device in a group call sends a heartbeat, in milliseconds. Twice it ends a silent device's place
-     * (p2p section 5).
+     *
      */
     P2P_HEARTBEAT(5_000, 60_000, 15_000),
 
     /**
-     * The most devices in one group call (p2p section 5).
+     * The most devices in one group call.
      */
     P2P_MAX_PARTICIPANTS(2, 10_000, 200),
 
     /**
-     * The largest call envelope, sealed or signed, in bytes (p2p section 3).
+     * The largest call envelope, sealed or signed, in bytes.
      */
     P2P_MAX_SIGNAL(4_096, 262_144, 65_536),
 
     /**
      * Whether a third party runs the STUN or TURN servers the server hands its accounts, so it sees the addresses and
-     * traffic of calls that use them, but never their content (p2p section 8).
+     * traffic of calls that use them, but never their content.
      */
     P2P_THIRD_PARTY_RELAY(0, 1, 0, true),
 

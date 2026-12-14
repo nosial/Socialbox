@@ -14,7 +14,7 @@ import java.util.Arrays;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 
 /**
- * A server's statement that it forwards one request for one of its users (section 10.4). Many users reach another
+ * A server's statement that it forwards one request for one of its users. Many users reach another
  * server through their home server (the {@code proxy} function set), so they all arrive from the home server's network
  * address; the attestation lets the receiving server tell them apart and hold the home server to a budget of its own,
  * instead of throttling a whole domain as one network.

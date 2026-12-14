@@ -16,7 +16,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /**
- * A service message of a group chat's transcript (chats section 3.1), one line saying how the group changed, shown in
+ * A service message of a group chat's transcript, one line saying how the group changed, shown in
  * order with the messages. Every one comes from something signed. It is either a log entry signed by its actor (checked
  * against the actor's account log before it is shown) or, for joins and leaves of a public group's roster, an event
  * signed by the origin's host key. Nothing a server says on its own becomes one.

@@ -33,7 +33,7 @@ import java.util.Set;
  *                    {@code SERVER_UNAVAILABLE} and a {@code retry_after} (long polls do not count while they wait).
  * @param admissionWait How long a request may wait for a free slot before it is shed, in milliseconds.
  * @param maxConnectionsPerPeer The most connections open at once from the address of a peer server that forwards
- *                              attested requests for its users (section 10.4).
+ *                              attested requests for its users.
  */
 public record TransportConfiguration(String bindAddress, int port, String publicHost, int publicPort, Set<TransportType> enabled,
                                      String tlsCertificate, String tlsPrivateKey, int maxConnections, int maxConnectionsPerAddress,

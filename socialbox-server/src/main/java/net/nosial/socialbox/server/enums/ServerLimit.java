@@ -166,7 +166,7 @@ public enum ServerLimit implements LimitInterface
     CHATS_MAX_FILE_BYTES(1024L * 1024, 1024L * 1024 * 1024 * 1024 * 1024, 16L * 1024 * 1024 * 1024),
 
     /**
-     * The most update streams one connection follows by push (section 15).
+     * The most update streams one connection follows by push.
      */
     UPDATES_MAX_SUBSCRIPTIONS(1, 100_000, 5_000),
 
@@ -247,7 +247,7 @@ public enum ServerLimit implements LimitInterface
     INBOX_MAX_RETENTION(86400000L, 3650L * 86400000, 3650L * 86400000),
 
     /**
-     * The most entries of one account's block list, and of its grant revocation list (section 14).
+     * The most entries of one account's block list, and of its grant revocation list.
      */
     RELATIONSHIPS_MAX_ENTRIES(16, 1_000_000, 100_000);
 

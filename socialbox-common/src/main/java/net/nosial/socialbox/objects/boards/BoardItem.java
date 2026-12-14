@@ -64,7 +64,7 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
      * @param content The content, null for deletions.
      * @param session The author's session key pair.
      * @return The item.
-     * @throws IllegalArgumentException If the text is no valid Rich markup (section 2.9).
+     * @throws IllegalArgumentException If the text is no valid Rich markup.
      */
     public static BoardItem create(BoardAddress board, BoardItemType type, UUID parentUuid, UUID rootUuid, PeerAddress author, BoardContent content, SigningKeyPair session)
     {

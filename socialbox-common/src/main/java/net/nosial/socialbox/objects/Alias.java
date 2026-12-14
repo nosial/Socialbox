@@ -9,7 +9,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import java.nio.charset.StandardCharsets;
 
 /**
- * An identity of another network or service that content speaks for (section 2.7), {@code alice@gmail.com} in mail
+ * An identity of another network or service that content speaks for, {@code alice@gmail.com} in mail
  * a bridge relays, {@code john@telegram.org} in a bridged chat. An alias is written as an address
  * ({@code name@domain}, {@code !board@domain} or {@code #chat@domain}) the author signs as part of its content. Only
  * bots and hosts speak for aliases ({@link #mayUse}), servers refuse aliases of anyone else on public content, and
@@ -51,7 +51,7 @@ public record Alias(String address, String name, String network)
     }
 
     /**
-     * Returns whether an author may speak for aliases at all, only bots and hosts do (section 2.7). Anyone can tell a
+     * Returns whether an author may speak for aliases at all, only bots and hosts do. Anyone can tell a
      * bot or a host from its address, so a receiving client decides this without asking a server.
      *
      * @param author The signed author.

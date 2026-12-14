@@ -140,7 +140,7 @@ public final class ChatRules
     }
 
     /**
-     * Returns how long a newcomer still waits before a public chat takes this content from it (chats section 3), which
+     * Returns how long a newcomer still waits before a public chat takes this content from it, which
      * holds back files, items, URLs and forwards from members who joined less than {@code newcomer_wait}
      * ago. The owner and administrators never wait, and private chats have no such wait, since their origin sees no
      * content.

@@ -223,7 +223,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Returns a group chat's service messages (chats section 3.1), oldest first. They tell what its signed log entries
+     * Returns a group chat's service messages, oldest first. They tell what its signed log entries
      * record (settings, joins and leaves of a private chat's members, invitations, role changes and kicks, bans and
      * mutes with their end, pins, transfers, deletion), each checked against its actor's account log. A public chat's
      * roster joins and leaves are not in the log. They come with its changes
@@ -750,7 +750,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Sets a group chat's display picture (core section 12.1), as the owner or an administrator allowed to change the
+     * Sets a group chat's display picture, as the owner or an administrator allowed to change the
      * settings. The image is checked against the origin's rules, uploaded into the chat's container and named in its
      * settings. A public chat's origin checks and decodes it before it accepts the settings, then publishes it, so
      * anyone may see it; a private chat's picture is checked by its members, and its origin keeps the file through Auto
@@ -2356,7 +2356,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Tells the people following a group chat live that this account is typing (chats section 4.1). In a public chat
+     * Tells the people following a group chat live that this account is typing. In a public chat
      * the signal names this account; in a private chat it is sealed under the chat's current content key, so the
      * origin relays it without learning who types. Nothing is stored, so call it again every {@link #typingInterval}
      * while the user types; receivers forget a typist once its time to live passed.

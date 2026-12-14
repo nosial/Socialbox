@@ -20,7 +20,7 @@ import java.util.UUID;
  * @param status The state.
  * @param created When the upload started (ms).
  * @param completed When the upload completed (ms), 0 if not yet.
- * @param published Whether the owner published the file (a display picture, core section 12.1), so anyone may read it.
+ * @param published Whether the owner published the file, so anyone may read it.
  * @param items For {@code filesGetInfo} on a file of a public space's container, the posts, comments or messages that
  *              reference it (their references hold its key); null otherwise.
  */

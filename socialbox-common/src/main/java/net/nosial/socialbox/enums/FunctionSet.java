@@ -4,12 +4,12 @@ import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 /**
- * The function sets built into the protocol (section 17). Every method, event type, error code, sync collection and
+ * The function sets built into the protocol. Every method, event type, error code, sync collection and
  * inbox message type belongs to one. A server lists the function sets it runs as its {@code capabilities} in its
  * signed server information (a server may run only boards, or only files and the inbox), and clients only call
  * methods of function sets a server lists.
  * <p>
- * Function sets have no versions of their own: each is part of the protocol and follows its version (section 1).
+ * Function sets have no versions of their own: each is part of the protocol and follows its version.
  */
 public enum FunctionSet implements NamedEnumInterface
 {
@@ -101,7 +101,7 @@ public enum FunctionSet implements NamedEnumInterface
 
     /**
      * Returns the function set's name, e.g. {@code inbox}, which is also the capability servers advertise for it
-     * (section 4.2).
+     *
      *
      * @return The name.
      */

@@ -190,7 +190,7 @@ public final class TransparencyMethods extends AbstractMethods
     }
 
     /**
-     * Returns what this account sees, for a sealed object it sends to a peer (core section 5.8).
+     * Returns what this account sees, for a sealed object it sends to a peer.
      *
      * @param peer The recipient.
      * @param peerState The recipient's log as this account holds it, null if none.

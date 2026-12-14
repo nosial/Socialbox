@@ -162,7 +162,7 @@ public final class SyncMethods extends AbstractMethods
     }
 
     /**
-     * The account's sync store as this device holds it, so no server holds the only copy (core section 5.9).
+     * The account's sync store as this device holds it, so no server holds the only copy.
      *
      * @param collections Every live record's value, by collection and name.
      * @param heads The head counter of each collection.
@@ -306,7 +306,7 @@ public final class SyncMethods extends AbstractMethods
      *
      * @param record The synchronization record to be applied. Contains the data, metadata, and revision info.
      * @param ring The key ring used to retrieve cryptographic keys for decryption and validation.
-     * @param address The account's origin, which sync records bind (section 5.9).
+     * @param address The account's origin, which sync records bind.
      * @param indexKey A byte array representing the cryptographic index key used for integrity verification.
      * @throws VerificationException If the record fails integrity checks, decryption, or any verification process.
      */
@@ -427,7 +427,7 @@ public final class SyncMethods extends AbstractMethods
 
     /**
      * Changes a record from its current value, the way to change what another device may change at the same time
-     * (refetch, merge and retry, section 13.3). The change runs on the current value and again on the newer one each
+     *The change runs on the current value and again on the newer one each
      * time another session wrote the record first, so no device's change is lost; a change that returns null deletes
      * the record.
      *
@@ -698,7 +698,7 @@ public final class SyncMethods extends AbstractMethods
     }
 
     /**
-     * Returns the heads of the collections as this session last verified them, for its heartbeat (core section 13.2).
+     * Returns the heads of the collections as this session last verified them, for its heartbeat.
      *
      * @return The heads, without the heartbeats' own collection.
      */

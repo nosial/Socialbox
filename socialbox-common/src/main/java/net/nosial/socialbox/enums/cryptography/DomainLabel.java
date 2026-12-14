@@ -73,7 +73,7 @@ public enum DomainLabel
     FILE_SECTION("file-section"),
 
     /**
-     * The key an account's archives are encrypted under, derived from its root secret (section 16.3).
+     * The key an account's archives are encrypted under, derived from its root secret.
      */
     ARCHIVE_KEY("archive-key"),
 
@@ -346,17 +346,17 @@ public enum DomainLabel
     CHAT_TYPING("chat-typing"),
 
     /**
-     * A signal of a device to the devices of a call, signed by the device's session (p2p section 2)
+     * A signal of a device to the devices of a call, signed by the device's session
      */
     P2P_SIGNAL("p2p-signal"),
 
     /**
-     * A broadcast signal of a call, sealed under the scope's key (p2p section 2.2)
+     * A broadcast signal of a call, sealed under the scope's key
      */
     P2P_SEAL("p2p-seal"),
 
     /**
-     * A directed signal of a call, sealed to the receiving device's call key (p2p section 2.2)
+     * A directed signal of a call, sealed to the receiving device's call key
      */
     P2P_DIRECT("p2p-direct"),
 

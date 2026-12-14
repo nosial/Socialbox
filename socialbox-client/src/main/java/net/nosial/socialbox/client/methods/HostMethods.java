@@ -28,7 +28,7 @@ public final class HostMethods extends AbstractMethods
     }
 
     /**
-     * Hands sealed mail to the recipients' server (inbox, section 4 of the inbox function set).
+     * Hands sealed mail to the recipients' server.
      *
      * @param deliveries The deliveries, each sealed and stamped by its sender.
      * @return One result per delivery, in order.

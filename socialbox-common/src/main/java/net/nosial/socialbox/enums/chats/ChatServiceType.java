@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 /**
- * What a chat's service message tells (chats section 3.1). Service messages are the transcript lines that say how a
+ * What a chat's service message tells. Service messages are the transcript lines that say how a
  * group changed, derived from its signed log entries and, in a public group, from its origin's signed roster events.
  */
 public enum ChatServiceType implements NamedEnumInterface

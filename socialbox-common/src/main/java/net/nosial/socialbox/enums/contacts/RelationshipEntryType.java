@@ -3,7 +3,7 @@ package net.nosial.socialbox.enums.contacts;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 /**
- * What an entry of an account's relationship lists does (section 14). Blocks and unblocks form the block list; revokes
+ * What an entry of an account's relationship lists does. Blocks and unblocks form the block list; revokes
  * form the separate grant revocation list.
  */
 public enum RelationshipEntryType implements NamedEnumInterface

@@ -4,7 +4,7 @@ import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.objects.files.FileReference;
 
 /**
- * How to render a file shared as media (section 2.6). Every value is a hint the sender declares: clients check the
+ * How to render a file shared as media. Every value is a hint the sender declares: clients check the
  * file's bytes against its declared content type and decode only formats they allow, and a mismatch shows the file as
  * a plain file.
  *

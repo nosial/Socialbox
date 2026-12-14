@@ -3,7 +3,7 @@ package net.nosial.socialbox.objects.accounts;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 
 /**
- * What the author of a sealed object saw when it signed (core section 5.8): its own account log head, the
+ * What the author of a sealed object saw when it signed: its own account log head, the
  * recipient's head as the author holds it pinned, and the newest transparency heads the author saw of both domains.
  * The recipient compares each with its own view, so a server that shows the two parties different logs, or a domain
  * that shows them different transparency histories, is caught as soon as one object passes between them.

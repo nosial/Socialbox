@@ -83,13 +83,13 @@ public final class P2pMethods extends AbstractMethods
 
     /**
      * Returns the home server's STUN and TURN servers with fresh credentials, to hand to the WebRTC stack as its ICE
-     * servers. A device uses only its own home server's (p2p section 8).
+     * servers. A device uses only its own home server's.
      *
      * @return The servers.
      */
     public List<IceServer> iceServers()
     {
-        // The home server's list is untrusted too (p2p section 8)
+        // The home server's list is untrusted too
         return IceServer.usable(List.of(this.call(StandardMethod.P2P_GET_ICE_SERVERS, parameters(), IceServer[].class)), System.currentTimeMillis());
     }
 
@@ -128,7 +128,7 @@ public final class P2pMethods extends AbstractMethods
     }
 
     /**
-     * Rings the peer of a direct chat (p2p section 4), and returns the new call. The peer's devices ring, and the first
+     * Rings the peer of a direct chat, and returns the new call. The peer's devices ring, and the first
      * one to accept answers with its call key, which this device then sends its offer to.
      *
      * @param chatUuid The chat.
@@ -177,7 +177,7 @@ public final class P2pMethods extends AbstractMethods
     // Group calls
 
     /**
-     * Joins a scope's group call, or starts one with settings when the scope has none (p2p section 5). A scope that has
+     * Joins a scope's group call, or starts one with settings when the scope has none. A scope that has
      * a call answers {@code P2P_CALL_ACTIVE} naming it, and this device joins that one instead.
      *
      * @param space The scope.

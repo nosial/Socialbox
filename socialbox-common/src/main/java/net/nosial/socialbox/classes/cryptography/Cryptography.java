@@ -621,7 +621,7 @@ public final class Cryptography
     /**
      * Checks the primitives against test vectors: RFC 7748 section 6.1 (X25519), RFC 5869 A.1 (HKDF), and vectors of
      * this protocol for seed key generation (ML-DSA-65, the hybrid KEM) and hybrid encapsulation, which other
-     * implementations reproduce with their own FIPS 203/204 primitives (see PROTOCOL.md). Servers and clients run this
+     * implementations reproduce with their own FIPS 203/204 primitives. Servers and clients run this
      * once before using any key.
      *
      * @throws SocialboxException If a primitive does not reproduce its test vector.

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
 /**
- * The part an alias plays in a message (inbox section 1).
+ * The part an alias plays in a message.
  */
 public enum AliasRole implements NamedEnumInterface
 {
