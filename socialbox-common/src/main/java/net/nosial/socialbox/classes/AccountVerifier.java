@@ -94,6 +94,11 @@ public final class AccountVerifier
                 break;
             }
 
+            if(until != Long.MAX_VALUE && page.getLast() != null && page.getLast().seq() > until)
+            {
+                throw new VerificationException(VerificationException.Reason.LOG_INVALID, String.format("The account log of %s goes past its proved head", at));
+            }
+
             state = state.apply(page);
             if(collector != null)
             {
@@ -114,10 +119,9 @@ public final class AccountVerifier
      */
     public static void requireExtends(AccountState state, long pinSeq, byte[] pinHash)
     {
-        if(!state.extendsHead(pinSeq, pinHash) && !overridesPin(state, pinSeq))
+        if(!state.extendsHead(pinSeq, pinHash) && !overridesPin(state, pinSeq, 0))
         {
-            throw new VerificationException(VerificationException.Reason.LOG_FORKED, String.format("The account log of %s does not extend the head seen before",
-                    state.getAddress()));
+            throw new VerificationException(VerificationException.Reason.LOG_FORKED, String.format("The account log of %s does not extend the head seen before", state.getAddress()));
         }
     }
 
@@ -171,19 +175,22 @@ public final class AccountVerifier
 
     /**
      * Returns whether a log overrides a pin a verifier kept without the entries it named. Such a verifier cannot check
-     * the window, so it takes a branch with an entry the recovery key signed at or before the pinned seq; only the
-     * recovery key, the one loss an account cannot undo, makes one (section 5.3).
+     * the window against the replaced entry, so it takes a branch with an entry the recovery key signed at or before the
+     * pinned seq. Only the recovery key, the one loss an account cannot undo, makes one. A verifier that
+     * kept when it pinned the head, by its own clock, also needs that entry signed no earlier than the override window
+     * before then, so a backdated branch cannot replace what it pinned long ago.
      *
      * @param state The verified state.
      * @param pinSeq The pinned seq.
+     * @param pinned When the verifier pinned the head (ms), 0 if it did not keep it.
      * @return True if the state overrides the pin.
      */
-    public static boolean overridesPin(AccountState state, long pinSeq)
+    public static boolean overridesPin(AccountState state, long pinSeq, long pinned)
     {
         List<AccountState.Mark> marks = state.getMarks();
         for(int seq = 1; seq <= pinSeq && seq < marks.size(); seq++)
         {
-            if(marks.get(seq).recovery())
+            if(marks.get(seq).recovery() && marks.get(seq).time() >= pinned - ProtocolConstant.OVERRIDE_WINDOW.getValue())
             {
                 return true;
             }
