@@ -45,13 +45,13 @@ public enum ServerProperty implements LimitInterface
     MAX_PAGE(10, 5_000, 500),
 
     /**
-     * Update streams one {@code updatesPoll} or {@code updatesSubscribe} call may name (section 15); clients split
+     * Update streams one {@code updatesPoll} or {@code updatesSubscribe} call may name; clients split
      * larger sets into calls of at most this many.
      */
     UPDATES_MAX_STREAMS(1, 1_000, 128),
 
     /**
-     * How long a typing signal holds (chats section 4.1): receivers drop a typist this long after its last signal, and
+     * How long a typing signal holds: receivers drop a typist this long after its last signal, and
      * clients send the signal again every two thirds of it while their user types.
      */
     CHATS_TYPING_TTL(2_000, 30_000, 6_000),
@@ -62,30 +62,57 @@ public enum ServerProperty implements LimitInterface
     SESSION_LIFETIME(3_600_000L, 365L * 24 * 3_600_000, 14L * 24 * 3_600_000),
 
     /**
-     * The largest display picture (plaintext bytes) the server publishes (section 12.1); always within one file chunk.
+     * The largest display picture (plaintext bytes) the server publishes; always within one file chunk.
      */
     MAX_PICTURE_SIZE(64L * 1024, 1024L * 1024, 256L * 1024),
 
     /**
-     * The largest width and height of a display picture, in pixels (section 12.1).
+     * The largest width and height of a display picture, in pixels.
      */
     MAX_PICTURE_DIMENSION(256, 2048, 1024),
 
     /**
-     * The most frames an animated display picture may have (section 12.1); a still picture is one frame.
+     * The most frames an animated display picture may have; a still picture is one frame.
      */
     MAX_PICTURE_FRAMES(2, 1_000, 120),
 
     /**
-     * The longest one loop of an animated display picture may play, in milliseconds (section 12.1).
+     * The longest one loop of an animated display picture may play, in milliseconds
      */
     MAX_PICTURE_DURATION(1_000, 60_000, 10_000),
 
     /**
-     * The most pixels a display picture may decode to, over all its frames: frames times width times height
-     * (section 12.1). Never less than a still at the largest {@link #MAX_PICTURE_DIMENSION}.
+     * The most pixels a display picture may decode to, over all its frames: frames times width times height. Never less
+     * than a still at the largest {@link #MAX_PICTURE_DIMENSION}.
      */
     MAX_PICTURE_PIXELS(2048L * 2048, 256L * 1024 * 1024, 16L * 1024 * 1024),
+
+    /**
+     * How long a call rings and a signal mailbox keeps a signal, in milliseconds
+     */
+    P2P_RING_TTL(10_000, 120_000, 45_000),
+
+    /**
+     * How often a device in a group call sends a heartbeat, in milliseconds. Twice it ends a silent device's place
+     * (p2p section 5).
+     */
+    P2P_HEARTBEAT(5_000, 60_000, 15_000),
+
+    /**
+     * The most devices in one group call (p2p section 5).
+     */
+    P2P_MAX_PARTICIPANTS(2, 10_000, 200),
+
+    /**
+     * The largest call envelope, sealed or signed, in bytes (p2p section 3).
+     */
+    P2P_MAX_SIGNAL(4_096, 262_144, 65_536),
+
+    /**
+     * Whether a third party runs the STUN or TURN servers the server hands its accounts, so it sees the addresses and
+     * traffic of calls that use them, but never their content (p2p section 8).
+     */
+    P2P_THIRD_PARTY_RELAY(0, 1, 0, true),
 
     /**
      * Whether the server registers new accounts.
@@ -93,13 +120,18 @@ public enum ServerProperty implements LimitInterface
     REGISTRATION(0, 1, 0, true),
 
     /**
-     * Whether accounts of other domains may create community boards on the server ({@code boards} section 4), so a
+     * Whether the server takes in accounts moving from another domain, whatever {@link #REGISTRATION} says.
+     */
+    IMPORTS(0, 1, 1, true),
+
+    /**
+     * Whether accounts of other domains may create community boards on the server ({@code boards}), so a
      * server with registration off can still host boards for everyone else.
      */
     BOARDS_REMOTE_CREATE(0, 1, 0, true),
 
     /**
-     * Whether accounts of other domains may create public group chats on the server ({@code chats} section 4). Private
+     * Whether accounts of other domains may create public group chats on the server ({@code chats}). Private
      * spaces are created from anonymous sessions, so no server can tell whose they are.
      */
     CHATS_REMOTE_CREATE(0, 1, 0, true);
@@ -137,27 +169,18 @@ public enum ServerProperty implements LimitInterface
         this.bool = bool;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getMinimum()
     {
         return this.minimum;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getMaximum()
     {
         return this.maximum;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public long getDefault()
     {
