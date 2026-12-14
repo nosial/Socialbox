@@ -71,7 +71,7 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().create("service" + System.nanoTime() % 100000, ChatSettings.group("Before", null)).chat();
+        ChatAddress chat = alice.client().chats().create(uniqueName("service"), ChatSettings.group("Before", null)).chat();
         bob.client().chats().join(chat);
         ChatMessage pinned = alice.client().chats().send(chat, ChatContent.text("Rules"), null);
         alice.client().chats().append(chat, ChatEntryType.SETTINGS, null, null, null, ChatSettings.group("After", "New description"), null);

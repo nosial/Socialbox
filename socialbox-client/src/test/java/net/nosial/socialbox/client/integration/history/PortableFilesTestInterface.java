@@ -28,7 +28,7 @@ public class PortableFilesTestInterface extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().create("archive" + System.nanoTime() % 100000, BoardSettings.community("Archive", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("archive"), BoardSettings.community("Archive", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Worth keeping", "Saved as a file", List.of());
         bob.client().boards().comment(board, post, "Me too");
         PostFileInterface postFile = alice.client().archive().post(board, post.item().itemUuid(), null, false);
@@ -36,7 +36,7 @@ public class PortableFilesTestInterface extends SocialboxTestCase
         assertEquals(2, readPost.items().size());
         assertEquals(2, readPost.authors().size());
 
-        ChatAddress chat = alice.client().chats().create("files" + System.nanoTime() % 100000, ChatSettings.group("Files", null)).chat();
+        ChatAddress chat = alice.client().chats().create(uniqueName("files"), ChatSettings.group("Files", null)).chat();
         ChatMessage message = alice.client().chats().send(chat, ChatContent.text("Keep this line"), null);
         ChatFileInterface chatFile = alice.client().archive().chat(chat, List.of(message.messageUuid()), false);
         ChatFileInterface readChat = assertInstanceOf(ChatFileInterface.class, PortableFileInterface.read(chatFile.toBytes(null), null));

@@ -63,13 +63,14 @@ public class HistoryTest extends SocialboxTestCase
         TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.TCP);
         TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
         // A second device's session joined after the first generation, so it reads with the account's key box
+        String space = "#" + uniqueName("lounge") + "@coffee.com";
         SocialboxClient laptop = this.signIn(bob.identity());
         try(LocalHistory history = laptop.openHistory(directory))
         {
             UpdateStream stream = history.follow();
             alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "One", "First"));
             eventually(() -> count(history.archive(UpdateStreams.INBOX)), count -> count >= 1);
-            history.keep("#lounge@coffee.com", "m1", 1000L, Map.of("text", "hello"));
+            history.keep(space, "m1", 1000L, Map.of("text", "hello"));
             stream.close();
         }
 
@@ -81,9 +82,9 @@ public class HistoryTest extends SocialboxTestCase
             assertEquals(null, history.getProblem());
             assertTrue(history.getCursors().get(UpdateStreams.INBOX) > 0);
             assertEquals(1, count(history.archive(UpdateStreams.INBOX)));
-            assertTrue(history.has("#lounge@coffee.com"));
-            assertTrue(!history.has("#empty@coffee.com"));
-            String name = history.export("#lounge@coffee.com", exports, null);
+            assertTrue(history.has(space));
+            assertTrue(!history.has("#" + uniqueName("empty") + "@coffee.com"));
+            String name = history.export(space, exports, null);
             try(ArchiveSet exported = ArchiveSet.read(exports, name, (FileKey) null))
             {
                 assertEquals(1, count(exported));
@@ -95,7 +96,7 @@ public class HistoryTest extends SocialboxTestCase
     public void testHistoryAfterKeyChangeOnAnotherDevice(@TempDir Path directory) throws Exception
     {
         TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
-        String space = "#lounge@coffee.com";
+        String space = "#" + uniqueName("lounge") + "@coffee.com";
         SocialboxClient laptop = this.signIn(bob.identity());
         try(LocalHistory history = laptop.openHistory(directory))
         {
@@ -145,7 +146,7 @@ public class HistoryTest extends SocialboxTestCase
     {
         TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
         TestUser carol = this.register("carol", TestServers.COFFEE, TransportType.TCP);
-        String space = "#lounge@coffee.com";
+        String space = "#" + uniqueName("lounge") + "@coffee.com";
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             history.keep(space, "m1", 1000L, Map.of("text", "bob's"));

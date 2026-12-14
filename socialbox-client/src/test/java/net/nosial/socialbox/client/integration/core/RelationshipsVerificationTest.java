@@ -162,7 +162,7 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.COFFEE);
         TestUser carol = this.register("carol", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().create("meet" + System.nanoTime() % 100000, ChatSettings.group("Meet", null)).chat();
+        ChatAddress chat = alice.client().chats().create(uniqueName("meet"), ChatSettings.group("Meet", null)).chat();
         bob.client().chats().join(chat);
         alice.client().chats().send(chat, ChatContent.text("Hello"), null);
         bob.client().chats().listHistory(chat, null, 20);

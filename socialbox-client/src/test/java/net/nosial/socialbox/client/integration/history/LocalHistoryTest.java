@@ -73,7 +73,7 @@ public class LocalHistoryTest extends ChatTestSupport
     public void testKeptObjectsAndState(@TempDir Path directory) throws Exception
     {
         TestUser bob = this.register("bob", TestServers.COFFEE);
-        String space = "#lounge@coffee.com";
+        String space = "#" + uniqueName("lounge") + "@coffee.com";
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             for(int i = 1; i <= 5; i++)
@@ -85,7 +85,7 @@ public class LocalHistoryTest extends ChatTestSupport
             history.forget(space, "m2");
             assertEquals(List.of("message 5", "message 4"), texts(history.before(space, Long.MAX_VALUE, 2, Map.class)));
             assertEquals(List.of("message 3, edited", "message 1"), texts(history.before(space, 4000L, 10, Map.class)));
-            assertTrue(history.before("#empty@coffee.com", Long.MAX_VALUE, 10, Map.class).isEmpty());
+            assertTrue(history.before("#" + uniqueName("empty") + "@coffee.com", Long.MAX_VALUE, 10, Map.class).isEmpty());
             history.saveState("direct-chats", Map.of("answer", 42));
         }
 
@@ -102,7 +102,7 @@ public class LocalHistoryTest extends ChatTestSupport
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.COFFEE);
-        String space = "#lounge@coffee.com";
+        String space = "#" + uniqueName("lounge") + "@coffee.com";
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             var stream = history.follow();

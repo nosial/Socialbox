@@ -22,7 +22,7 @@ public class ContactsTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.COFFEE);
-        BoardAddress board = alice.client().boards().create("talk" + System.nanoTime() % 100000, BoardSettings.community("Talk", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("talk"), BoardSettings.community("Talk", null)).board();
         alice.client().boards().post(board, "Hi", "Hello everyone", List.of());
 
         assertTrue(bob.client().boards().listPosts(board, BoardSort.NEW, 1).items().stream().allMatch(view -> bob.client().boards().verify(view)));

@@ -19,13 +19,13 @@ public class BotSpacesTest extends SocialboxTestCase
     public void testBotClientCreatesNoSpaces()
     {
         TestUser owner = this.register("owner", TestServers.COFFEE);
-        BotCreated created = owner.client().bots().create("maker" + Long.toString(System.nanoTime() % 1_000_000_000L, 36) + "bot", null);
+        BotCreated created = owner.client().bots().create(uniqueName("maker") + "bot", null);
         owner.client().bots().update(created.bot().address(), List.of(BotFeature.GROUPS, BotFeature.BOARDS));
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
 
         assertError(StandardError.FORBIDDEN, () -> bot.chats().createPrivate(TestServers.COFFEE, ChatSettings.group("Bots", null)));
         assertError(StandardError.FORBIDDEN, () -> bot.boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Bots", null)));
-        assertError(StandardError.FORBIDDEN, () -> bot.chats().create("botgroup" + System.nanoTime() % 100000, ChatSettings.group("Bots", null)));
-        assertError(StandardError.FORBIDDEN, () -> bot.boards().create("botboard" + System.nanoTime() % 100000, BoardSettings.community("Bots", null)));
+        assertError(StandardError.FORBIDDEN, () -> bot.chats().create(uniqueName("botgroup"), ChatSettings.group("Bots", null)));
+        assertError(StandardError.FORBIDDEN, () -> bot.boards().create(uniqueName("botboard"), BoardSettings.community("Bots", null)));
     }
 }

@@ -29,7 +29,7 @@ public class NotificationStateTest extends SocialboxTestCase
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser john = this.register("john", TestServers.TEAPOT);
         TestUser carol = this.register("carol", TestServers.COFFEE);
-        BoardAddress board = alice.client().boards().create("busy" + System.nanoTime() % 100000, BoardSettings.community("Busy", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("busy"), BoardSettings.community("Busy", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Busy thread", null, List.of());
         john.client().boards().comment(board, post, "First");
         carol.client().boards().comment(board, post, "Second");
@@ -50,7 +50,7 @@ public class NotificationStateTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().create("marks" + System.nanoTime() % 100000, BoardSettings.community("Marks", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("marks"), BoardSettings.community("Marks", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Read me", null, List.of());
         john.client().boards().comment(board, post, "Hi");
         NotificationEntry entry = this.awaitNotification(alice, threadOf(board, post));
@@ -71,7 +71,7 @@ public class NotificationStateTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().create("club" + System.nanoTime() % 100000, BoardSettings.community("Club", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("club"), BoardSettings.community("Club", null)).board();
         alice.client().boards().invite(board, john.address(), List.of(SpacePermission.PIN));
 
         UUID thread = NotificationsMethods.threadUuid(TestServers.COFFEE, board.container());

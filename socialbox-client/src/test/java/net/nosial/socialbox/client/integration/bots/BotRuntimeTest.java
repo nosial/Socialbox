@@ -32,7 +32,7 @@ public class BotRuntimeTest extends SocialboxTestCase
     {
         TestUser owner = this.register("owner", TestServers.COFFEE);
         TestUser alice = this.register("alice", TestServers.TEAPOT);
-        String name = "Echo" + Long.toString(System.nanoTime() % 1_000_000_000L, 36) + "Bot";
+        String name = uniqueName("Echo") + "Bot";
         BotCreated created = owner.client().bots().create(name, "Echo");
         List<String> mail = new CopyOnWriteArrayList<>();
         List<String> answers = new CopyOnWriteArrayList<>();

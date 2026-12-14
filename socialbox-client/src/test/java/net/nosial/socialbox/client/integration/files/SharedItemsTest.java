@@ -42,7 +42,7 @@ public class SharedItemsTest extends SocialboxTestCase
         TestUser alice = this.register("alice", TestServers.COFFEE);
         TestUser bob = this.register("bob", TestServers.COFFEE);
         TestUser carol = this.register("carol", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().create("share" + System.nanoTime() % 100000, ChatSettings.group("Shared", null)).chat();
+        ChatAddress chat = alice.client().chats().create(uniqueName("share"), ChatSettings.group("Shared", null)).chat();
 
         // Shared things go to Shared; Bob files contacts in a subfolder of his own
         Folder people = bob.client().inbox().createFolder("People", MailFolder.SHARED);

@@ -84,7 +84,18 @@ public abstract class SocialboxTestCase
      */
     private static String randomUsername(String prefix)
     {
-        return prefix + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        return uniqueName(prefix + "_");
+    }
+
+    /**
+     * Returns a name no earlier run used, for an account, board, chat or bot, which share one namespace and outlive a run.
+     *
+     * @param prefix A readable prefix.
+     * @return The prefix and 12 random hex digits.
+     */
+    protected static String uniqueName(String prefix)
+    {
+        return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
     /**
