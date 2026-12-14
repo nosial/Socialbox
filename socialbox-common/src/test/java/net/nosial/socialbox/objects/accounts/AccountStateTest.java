@@ -67,7 +67,7 @@ public class AccountStateTest
         AccountLogEntry entry = add(state, account, SigningKeyPair.generate().publicKey());
 
         AccountLogEntry changed = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(),
-                KeyExchangeKeyPair.generate().publicKey(), entry.members(), null, null, 0, entry.time(), entry.signer(), entry.signature());
+                KeyExchangeKeyPair.generate().publicKey(), entry.members(), null, null, 0, false, entry.time(), entry.signer(), entry.signature());
         assertInvalid(() -> state.apply(changed));
 
         AccountState next = state.apply(entry);
@@ -134,9 +134,9 @@ public class AccountStateTest
         AccountLogEntry entry = add(state, account, SigningKeyPair.generate().publicKey());
         long future = System.currentTimeMillis() + 86_400_000L;
         AccountLogEntry unsigned = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
-                entry.members(), null, null, 0, future, entry.signer(), new byte[0]);
+                entry.members(), null, null, 0, false, future, entry.signer(), new byte[0]);
         AccountLogEntry dated = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
-                entry.members(), null, null, 0, future, entry.signer(), account.sign(unsigned.tbs()));
+                entry.members(), null, null, 0, false, future, entry.signer(), account.sign(unsigned.tbs()));
         assertInvalid(() -> state.apply(dated));
     }
 
@@ -202,7 +202,10 @@ public class AccountStateTest
                 SyncCryptography.accountKexKeyPair(ADDRESS, newAccount).publicKey(), null, recovery), System.currentTimeMillis() + 1_000, recovery));
         assertEquals(newAccount.publicKey(), recovered.getAccountKey());
         assertEquals(AccountVerifier.Fork.RECOVERED, AccountVerifier.resolve(stolen, recovered));
-        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq()));
+        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq(), 0));
+        // A device that pinned the head long after the recovery entry claims to be signed takes no such branch
+        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq(), System.currentTimeMillis()));
+        assertFalse(AccountVerifier.overridesPin(recovered, stolen.getSeq(), System.currentTimeMillis() + 2 * ProtocolConstant.OVERRIDE_WINDOW.getValue()));
 
         // The thief's branch never overrides the owner's, and two account-signed branches are equivocation
         assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(recovered, stolen));
@@ -226,15 +229,55 @@ public class AccountStateTest
         assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(old, late));
     }
 
+    @Test
+    public void testReplayStopsAtProvedHead()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        AccountLogEntry genesis = AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey());
+        AccountState state = AccountState.replay(ADDRESS, List.of(genesis));
+        AccountLogEntry first = add(state, account, SigningKeyPair.generate().publicKey());
+        state = state.apply(first);
+        AccountLogEntry second = add(state, account, SigningKeyPair.generate().publicKey());
+        List<AccountLogEntry> log = List.of(genesis, first, second);
+        AccountVerifier.LogSource source = (address, after) -> log.stream().filter(entry -> entry.seq() > after).toList();
+
+        assertEquals(2, AccountVerifier.replay(AccountState.empty(ADDRESS), source, Long.MAX_VALUE, null).getSeq());
+        assertEquals(2, AccountVerifier.replay(AccountState.empty(ADDRESS), source, 2, null).getSeq());
+        // A source that serves past the head the verifier proved is refused rather than replayed
+        assertInvalid(() -> AccountVerifier.replay(AccountState.empty(ADDRESS), source, 1, null));
+    }
+
+    @Test
+    public void testRevokedSessionsVouch()
+    {
+        TypedKey key = SigningKeyPair.generate().publicKey();
+        TypedKey kex = KeyExchangeKeyPair.generate().publicKey();
+        long skew = ProtocolConstant.MAX_CLOCK_SKEW.getValue();
+        AccountSession active = new AccountSession(key, kex, 1_000, 0, SessionStatus.ACTIVE, null, null, false);
+        AccountSession retired = new AccountSession(key, kex, 1_000, 5_000, SessionStatus.REVOKED, null, null, false);
+        AccountSession compromised = new AccountSession(key, kex, 1_000, 5_000, SessionStatus.REVOKED, null, null, true);
+
+        assertTrue(active.vouchesFor(9_000, 9_000));
+        assertFalse(active.vouchesFor(1_000 - skew - 1, 9_000), "signed before the session was added");
+
+        // A retired session's signatures count up to the revocation, by their signed time
+        assertTrue(retired.vouchesFor(5_000, 9_000));
+        assertFalse(retired.vouchesFor(5_001, 9_000));
+
+        // A thief chooses the time, so a compromised session counts only for what this device stored before the revocation
+        assertFalse(compromised.vouchesFor(4_000, 6_000), "backdated by a thief");
+        assertTrue(compromised.vouchesFor(4_000, 4_500));
+    }
+
     /**
      * Signs an entry again with another time.
      */
     private static AccountLogEntry dated(AccountLogEntry entry, long time, SigningKeyPair signer)
     {
         AccountLogEntry unsigned = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
-                entry.members(), entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), time, entry.signer(), new byte[0]);
+                entry.members(), entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), entry.compromised(), time, entry.signer(), new byte[0]);
         return new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(), entry.members(),
-                entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), time, entry.signer(), signer.sign(unsigned.tbs()));
+                entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), entry.compromised(), time, entry.signer(), signer.sign(unsigned.tbs()));
     }
 
     /**

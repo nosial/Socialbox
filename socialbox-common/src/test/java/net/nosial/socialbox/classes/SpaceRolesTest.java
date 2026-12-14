@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
@@ -116,6 +117,12 @@ public class SpaceRolesTest
         public boolean isPrivate()
         {
             return this.isPrivate;
+        }
+
+        @Override
+        public int size()
+        {
+            return this.roles.size();
         }
 
         @Override
@@ -299,6 +306,24 @@ public class SpaceRolesTest
         assertNull(SpaceRoles.checkInvite(open, PROMOTER, VISITOR, SpaceRole.ADMIN, List.of(SpacePermission.MODERATE)));
 
         assertNotNull(SpaceRoles.checkInvite(new Space(true), OWNER, BOT, SpaceRole.MEMBER, null));
+    }
+
+    @Test
+    public void testPrivateMemberCap()
+    {
+        // Every member replays this, so a private space never grows past the protocol bound whoever invites
+        Space full = new Space(true);
+        Space open = new Space(false);
+        for(int i = full.size(); i < ServerProperty.MAX_PRIVATE_MEMBERS.getMaximum(); i++)
+        {
+            full.roles.put(PeerAddress.parse("member" + i + "@coffee.com"), SpaceRole.MEMBER);
+            open.roles.put(PeerAddress.parse("member" + i + "@coffee.com"), SpaceRole.MEMBER);
+        }
+
+        assertNotNull(SpaceRoles.checkInvite(full, PROMOTER, VISITOR, SpaceRole.MEMBER, null));
+        assertNull(SpaceRoles.checkInvite(open, PROMOTER, VISITOR, SpaceRole.MEMBER, null));
+        full.roles.remove(MEMBER);
+        assertNull(SpaceRoles.checkInvite(full, PROMOTER, VISITOR, SpaceRole.MEMBER, null));
     }
 
     @Test

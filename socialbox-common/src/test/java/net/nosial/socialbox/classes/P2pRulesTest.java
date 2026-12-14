@@ -114,6 +114,12 @@ public class P2pRulesTest
         }
 
         @Override
+        public int size()
+        {
+            return this.roles.size();
+        }
+
+        @Override
         public Set<PeerAddress> getMembers()
         {
             return this.roles.keySet();
