@@ -504,6 +504,12 @@ public final class ChatRules
             }
 
             @Override
+            public int size()
+            {
+                return state.size();
+            }
+
+            @Override
             public long getSeq()
             {
                 return state.getSeq();
