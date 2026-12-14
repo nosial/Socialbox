@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
@@ -353,6 +354,12 @@ public final class SpaceRoles
         if(!has(state, actor, SpacePermission.MEMBERS) || targetRole != SpaceRole.VISITOR)
         {
             return "Not allowed to invite this account";
+        }
+
+        if(state.isPrivate() && !state.getInvited().contains(target) &&
+                state.size() + state.getInvited().size() >= ServerProperty.MAX_PRIVATE_MEMBERS.getMaximum())
+        {
+            return "The space holds as many members and invitations as the protocol allows";
         }
 
         if(role == SpaceRole.ADMIN)
