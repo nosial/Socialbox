@@ -338,6 +338,22 @@ public enum StandardMethod implements NamedEnumInterface
     SESSIONS_SET_PUSH("sessionsSetPush"),
 
     /**
+     * Takes in the whole log of an account moving to this server, whose last {@code move} names the session's address.
+     */
+    ACCOUNTS_IMPORT_LOG("accountsImportLog"),
+
+    /**
+     * Returns whether the account can be found by anyone, and the key its reach passes are checked with.
+     */
+    SETTINGS_GET_REACH("settingsGetReach"),
+
+    /**
+     * Sets whether the account can be found by anyone, or replaces its reach key, which ends every pass made with the
+     * old one.
+     */
+    SETTINGS_SET_REACH("settingsSetReach"),
+
+    /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
      */
     FILES_CREATE("filesCreate", FunctionSet.FILES),
@@ -388,6 +404,11 @@ public enum StandardMethod implements NamedEnumInterface
      * Lists the peers a file is granted to.
      */
     FILES_LIST_GRANTS("filesListGrants", FunctionSet.FILES),
+
+    /**
+     * Hosts a file the owner held before moving here again, under its existing uuid, so its chunks upload unchanged.
+     */
+    FILES_REHOST("filesRehost", FunctionSet.FILES),
 
     /**
      * Sends sealed deliveries: stores those for local accounts and queues the others for delivery.
@@ -771,7 +792,27 @@ public enum StandardMethod implements NamedEnumInterface
     /**
      * Lists the actions the server's administrators took.
      */
-    MANAGEMENT_LIST_LOG("managementListLog", FunctionSet.MANAGEMENT);
+    MANAGEMENT_LIST_LOG("managementListLog", FunctionSet.MANAGEMENT),
+
+    /**
+     * Sends signals of a call to the devices of its scope (p2p section 3).
+     */
+    P2P_SIGNAL("p2pSignal", FunctionSet.P2P),
+
+    /**
+     * Accepts direct chats' call signals from another server's host for local accounts.
+     */
+    P2P_DELIVER_SIGNALS("p2pDeliverSignals", FunctionSet.P2P),
+
+    /**
+     * Returns a scope's current group call.
+     */
+    P2P_GET_CALL("p2pGetCall", FunctionSet.P2P),
+
+    /**
+     * Returns the home server's STUN and TURN servers, with credentials.
+     */
+    P2P_GET_ICE_SERVERS("p2pGetIceServers", FunctionSet.P2P);
 
 
     private final String methodName;
