@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.ChatMentions;
 import net.nosial.socialbox.classes.ChatRules;
+import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.SpaceRoles;
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.Uuids;
@@ -18,7 +19,6 @@ import net.nosial.socialbox.client.classes.ChatTypists;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.classes.PrivateChatReplay;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
-import net.nosial.socialbox.client.classes.Retries;
 import net.nosial.socialbox.client.interfaces.UpdateListenerInterface;
 import net.nosial.socialbox.client.enums.InvitationStatus;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
@@ -125,6 +125,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     private static final int MAX_PRIVATE_NOTIFIED = 50;
 
     private final Map<String, ChatCache> caches;
+    private final Map<UUID, long[]> sealed;
     private final List<ChatEnvelope> relayed;
     private final Map<SocialboxClient, UpdateListenerInterface> listening;
     private static final String DIRECT_TOPIC = UpdateStreams.DIRECT;
@@ -163,6 +164,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     {
         super(client, SUBSCRIPTIONS, ChatSubscription.class, ChatRecord.class);
         this.caches = new ConcurrentHashMap<>();
+        this.sealed = new ConcurrentHashMap<>();
         this.relayed = new ArrayList<>();
         this.listening = Collections.synchronizedMap(new IdentityHashMap<>());
     }
@@ -1044,7 +1046,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         switch(invite.type())
         {
             case DIRECT -> this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(message.message().from()), null, null, null,
-                    null, null, Map.of("chat_uuid", invite.chatUuid()), null, null, null, null, null));
+                    null, Map.of("chat_uuid", invite.chatUuid()), null, null, null, null, null));
             case PRIVATE -> this.declinePrivate(invite.chat(), invite);
             case PUBLIC -> this.append(invite.chat(), ChatEntryType.DECLINE, null, null, null, null, null);
             default ->
@@ -1239,7 +1241,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         DirectChat chat = new DirectChat(chatUuid, peer, List.of(new DirectChat.DirectKey(1, key)), trusted ? DirectChat.ACTIVE : DirectChat.PENDING, true, System.currentTimeMillis(), alias);
         this.putDirect(chat);
         ChatInvite invite = new ChatInvite(ChatType.DIRECT, null, chatUuid, key, 1, null, null, null, null, SpaceRole.MEMBER, null, this.self(), alias, null);
-        this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(peer), null, null, "Chat with " + this.self(), null, null,
+        this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(peer), null, null, "Chat with " + this.self(), null,
                 Codec.toMap(invite), null, null, null, null, null));
         return chat;
     }
@@ -1434,7 +1436,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         DirectChat chat = this.requireActive(chatUuid);
         long epoch = chat.current().epoch() + 1;
         byte[] key = ChatCryptography.generateKey();
-        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, null, key, epoch, null));
+        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, key, epoch, null));
         this.putDirect(chat.withKey(epoch, key));
         return epoch;
     }
@@ -1698,24 +1700,75 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         DirectChat.DirectKey key = chat.current();
         ChatEnvelope envelope = ChatCryptography.seal(key.key(), chat.chatUuid(), key.epoch(), new DirectEvent(message, content));
         // The same envelope (the same event id) goes every time, so the servers keep each event once
-        List<DirectChatResult> results = List.of(Retries.idempotent(() -> this.call(
-                StandardMethod.CHATS_SEND_DIRECT, parameters("envelopes", List.of(envelope)), DirectChatResult[].class)));
+        List<DirectChatResult> results = List.of(this.client.outbox().call(this.client, StandardMethod.CHATS_SEND_DIRECT,
+                parameters("envelopes", List.of(envelope)), DirectChatResult[].class));
         if(!results.isEmpty() && results.getFirst().error() != 0)
         {
             StandardError error = CodedEnumInterface.fromCode(StandardError.class, results.getFirst().error());
             throw new SocialboxException(error == null ? StandardError.RECIPIENT_REJECTED : error, results.getFirst().message());
         }
 
+        if(type != ChatMessageType.REKEY && type != ChatMessageType.JOIN)
+        {
+            this.rekeyWhenDue(chat, key.epoch());
+        }
+
         return message;
     }
 
     /**
-     * Retrieves the direct chat identified by the given UUID and ensures that it is active.
+     * Counts an event sealed under the chat's current key and, once the key reached its age or event limit, rekeys
+     * the chat on a virtual thread, so a stolen key opens a bounded stretch of the chat. A failed rekey is tried again
+     * with the next event.
      *
-     * @param chatUuid the UUID of the direct chat to retrieve
-     * @return the active direct chat associated with the given UUID
-     * @throws SocialboxException if no direct chat exists for the given UUID or the chat is not active
+     * @param chat The chat.
+     * @param epoch The epoch the event was sealed under.
      */
+    private void rekeyWhenDue(DirectChat chat, long epoch)
+    {
+        boolean[] due = new boolean[1];
+        this.sealed.compute(chat.chatUuid(), (uuid, count) ->
+        {
+            long[] next = count == null || count[0] != epoch ? new long[]{epoch, 0} : count;
+            next[1]++;
+            due[0] = next[1] >= DirectChat.REKEY_AFTER_EVENTS || chat.keyExpired(System.currentTimeMillis());
+            if(due[0])
+            {
+                // One rekey at a time; the count starts over under the next epoch
+                next[1] = 0;
+            }
+
+            return next;
+        });
+
+        if(due[0])
+        {
+            Thread.ofVirtual().name("socialbox-rekey").start(() ->
+            {
+                try
+                {
+                    this.rekeyDirect(chat.chatUuid());
+                }
+                catch(RuntimeException e)
+                {
+                    // Tried again with the next event
+                }
+            });
+        }
+    }
+
+    /**
+     * Returns an active direct chat with its keys, for the function sets that seal under them too (p2p calls).
+     *
+     * @param chatUuid The chat.
+     * @return The chat.
+     * @throws SocialboxException With NOT_FOUND if this account has no such active chat.
+     */
+    public DirectChat activeDirect(UUID chatUuid)
+    {
+        return this.requireActive(chatUuid);
+    }
+
     private DirectChat requireActive(UUID chatUuid)
     {
         DirectChat chat = this.getDirect(chatUuid);
@@ -2624,8 +2677,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         {
             // The same signed message (the same id) goes every time, so the chat keeps it once
             SocialboxClient origin = this.origin(chat);
-            Retries.idempotent(() -> origin.call(StandardMethod.CHATS_SEND, parameters("chat", chat, "message",
-                    message, "content", content == null ? null : ChatMessage.encode(content)), ChatMessageView.class));
+            this.client.outbox().call(origin, StandardMethod.CHATS_SEND, parameters("chat", chat, "message",
+                    message, "content", content == null ? null : ChatMessage.encode(content)), ChatMessageView.class);
             return message;
         }
 
@@ -2678,7 +2731,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         }
 
         String title = state.getSettings() == null || state.getSettings().title() == null ? "a private group" : state.getSettings().title();
-        String text = content == null ? null : NotificationContent.excerpt(content.text());
+        String text = content == null ? null : Markup.escape(NotificationContent.excerpt(content.text()));
         Hotlink link = Hotlink.item(chat, message.messageUuid());
         UUID thread = NotificationContent.threadUuid(this.self(), chat.topic());
         List<Map.Entry<PeerAddress, String>> targets = notified.entrySet().stream().limit(MAX_PRIVATE_NOTIFIED).toList();
