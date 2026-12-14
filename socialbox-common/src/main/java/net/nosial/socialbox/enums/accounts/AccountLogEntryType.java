@@ -32,7 +32,19 @@ public enum AccountLogEntryType implements NamedEnumInterface
 
     /**
      * Replaces the account key with {@code key} and the account kex key with {@code kex_key}, signed by the current
-     * account key. The next entry signed by the account key must be signed by the new key.
+     * account key or by the recovery key. The next entry signed by the account key must be signed by the new key.
      */
-    ACCOUNT_KEY_ROTATE
+    ACCOUNT_KEY_ROTATE,
+
+    /**
+     * Sets the recovery key to {@code key}, or removes it when {@code key} is absent, signed by the account key or by
+     * the recovery key. The recovery key outranks the account key within the override window.
+     */
+    RECOVERY_KEY_SET,
+
+    /**
+     * Moves the account to {@code address}, on another domain, signed by the account key or by the recovery key. Every
+     * later entry carries that address.
+     */
+    MOVE
 }
