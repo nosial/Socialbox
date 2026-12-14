@@ -1,8 +1,10 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -27,8 +29,8 @@ import java.util.UUID;
  * </ul>
  *
  * @param category What happened, namespaced by the function set (e.g. {@code boards.reply}).
- * @param title A short title.
- * @param text An excerpt, may be null.
+ * @param title A short title, plain text ({@link TextFormat#NONE}).
+ * @param text An excerpt, {@link TextFormat#BASIC} markup; may be null.
  * @param count How many events it sums up, at least 1.
  * @param link What it is about, may be null.
  * @param unsubscribable Whether the sender stops sending the thread when asked.
@@ -74,7 +76,8 @@ public record NotificationContent(String category, String title, String text, in
     public boolean isWellFormed()
     {
         if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || this.title == null ||
-                this.title.length() > MAX_TITLE || (this.text != null && this.text.length() > MAX_TEXT) || this.count < 1 ||
+                this.title.length() > MAX_TITLE || (this.text != null && this.text.length() > MAX_TEXT) ||
+                !Markup.isValid(this.text, TextFormat.BASIC, null) || this.count < 1 ||
                 this.actions.size() > MAX_ACTIONS)
         {
             return false;
@@ -104,15 +107,37 @@ public record NotificationContent(String category, String title, String text, in
     }
 
     /**
-     * Returns the excerpt a notification quotes from a text, with its whitespace collapsed, cut to
-     * {@value #EXCERPT_LENGTH} characters with an ellipsis.
+     * Returns the text as a reader shows it, parsed as Basic markup (literal text if it is invalid).
      *
-     * @param text The text, may be null.
+     * @return The nodes.
+     */
+    public List<Markup.Node> body()
+    {
+        return Markup.render(this.text, TextFormat.BASIC, null);
+    }
+
+    /**
+     * Returns the text without its markup.
+     *
+     * @return The plain text, or null.
+     */
+    public String plainText()
+    {
+        return Markup.plainText(this.text, TextFormat.BASIC);
+    }
+
+    /**
+     * Returns the plain text excerpt a notification quotes from Rich markup (a message, a post), with its whitespace
+     * collapsed, cut to {@value #EXCERPT_LENGTH} characters with an ellipsis. Escape it ({@link Markup#escape}) to
+     * carry it as a notification's text.
+     *
+     * @param text The markup, may be null.
      * @return The excerpt, or null.
      */
     public static String excerpt(String text)
     {
-        return text == null ? null : shorten(text.strip().replaceAll("\\s+", " "), EXCERPT_LENGTH);
+        String plain = Markup.plainText(text, TextFormat.RICH);
+        return plain == null ? null : shorten(plain.strip().replaceAll("\\s+", " "), EXCERPT_LENGTH);
     }
 
     /**
