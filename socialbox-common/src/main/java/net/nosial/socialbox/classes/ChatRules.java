@@ -1,7 +1,7 @@
 package net.nosial.socialbox.classes;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.enums.chats.ChatEntityType;
+import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
@@ -48,8 +48,7 @@ public final class ChatRules
     public static boolean isMember(ChatState state, PeerAddress account, boolean joined)
     {
         SpaceRole role = state.roleOf(account);
-        return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER || (role == SpaceRole.VISITOR && !state.isPrivate() &&
-                joined);
+        return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER || (role == SpaceRole.VISITOR && !state.isPrivate() && joined);
     }
 
     /**
@@ -142,7 +141,7 @@ public final class ChatRules
 
     /**
      * Returns how long a newcomer still waits before a public chat takes this content from it (chats section 3), which
-     * holds back files, items, link entities and forwards from members who joined less than {@code newcomer_wait}
+     * holds back files, items, URLs and forwards from members who joined less than {@code newcomer_wait}
      * ago. The owner and administrators never wait, and private chats have no such wait, since their origin sees no
      * content.
      *
@@ -163,7 +162,7 @@ public final class ChatRules
         }
 
         boolean links = !content.items().isEmpty() || !content.files().isEmpty() || content.forward() != null ||
-                content.entities().stream().anyMatch(entity -> entity.type() == ChatEntityType.LINK);
+                Markup.hasUrl(content.text(), TextFormat.RICH);
         if(!links)
         {
             return 0;
@@ -423,6 +422,7 @@ public final class ChatRules
             case DELETE -> target == null || !author.equals(target.author()) ? "Only authors delete their own messages" : null;
             case REACTION -> target == null || content == null || content.reaction() == null ? "A reaction names an emoji and a message" : null;
             case READ, JOIN -> null;
+            case CALL -> content == null || content.call() == null || !content.call().isWellFormed() ? "A call message records a call" : null;
             case REKEY -> content == null || content.key() == null || content.key().length != Cryptography.KEY_LENGTH || content.epoch() < 2 ?
                     "A rekey carries the next epoch and its 32 byte key" : null;
             default -> "Unknown message type";
