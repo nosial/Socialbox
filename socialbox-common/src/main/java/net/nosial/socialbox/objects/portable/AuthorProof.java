@@ -57,7 +57,7 @@ public record AuthorProof(PeerAddress address, List<AccountLogEntry> entries)
     {
         AccountState state = this.state();
         AccountSession session = state == null ? null : state.getSession(signer);
-        return session != null && (session.revoked() <= 0 || session.revoked() > time);
+        return session != null && session.vouchesFor(time, System.currentTimeMillis());
     }
 
     /**
