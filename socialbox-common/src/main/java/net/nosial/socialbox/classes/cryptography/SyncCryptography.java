@@ -282,11 +282,26 @@ public final class SyncCryptography
         return toDigest(toNumber(digest).subtract(toNumber(term)));
     }
 
+    /**
+     * Converts the specified byte array to a non-negative {@link BigInteger}.
+     *
+     * @param value the byte array to convert, interpreted as an unsigned big-endian magnitude; may be {@code null} or empty
+     * @return {@link BigInteger#ZERO} if {@code value} is {@code null} or empty; otherwise the non-negative {@link BigInteger} represented by {@code value}
+     */
     private static BigInteger toNumber(byte[] value)
     {
         return value == null || value.length == 0 ? BigInteger.ZERO : new BigInteger(1, value);
     }
 
+    /**
+     * Converts the specified integer value into a 32-byte digest representation.
+     * The value is first reduced modulo the digest modulus, then encoded as a
+     * big-endian byte array and left-padded with zero bytes or truncated from the
+     * left as needed to produce exactly 32 bytes.
+     *
+     * @param value the integer value to convert to a digest
+     * @return a 32-byte big-endian digest representation of the reduced value
+     */
     private static byte[] toDigest(BigInteger value)
     {
         byte[] raw = value.mod(DIGEST_MODULUS).toByteArray();
@@ -457,7 +472,13 @@ public final class SyncCryptography
     }
 
     /**
-     * Checks one generation's root secret against the account log.
+     * Verifies that the supplied root secret matches the encryption key recorded for the specified account generation.
+     *
+     * @param state the account state containing the generation information to validate against
+     * @param number the generation number whose root secret is being checked
+     * @param secret the root secret to verify
+     * @throws CryptographyException if the generation does not exist, the secret is null, the secret has an invalid length,
+     * or the derived encryption public key does not match the account log
      */
     private static void checkSecret(AccountState state, long number, byte[] secret)
     {
@@ -469,6 +490,13 @@ public final class SyncCryptography
         }
     }
 
+    /**
+     * Creates the encoded context used to bind a generation value to a recipient key.
+     *
+     * @param generation the generation value to include in the context
+     * @param recipient the recipient key to include in the context
+     * @return the encoded context as a byte array
+     */
     private static byte[] boxContext(long generation, TypedKey recipient)
     {
         return new LpWriter().integer(generation).key(recipient).toByteArray();
