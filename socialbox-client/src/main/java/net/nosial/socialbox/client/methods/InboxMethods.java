@@ -56,6 +56,7 @@ import net.nosial.socialbox.objects.inbox.InboxStamp;
 import net.nosial.socialbox.objects.inbox.MailContent;
 import net.nosial.socialbox.objects.inbox.Message;
 import net.nosial.socialbox.objects.inbox.MessageSummary;
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.portable.EmbeddedFile;
 import net.nosial.socialbox.objects.portable.MailFileInterface;
 import net.nosial.socialbox.objects.shareables.Shareable;
@@ -279,7 +280,7 @@ public final class InboxMethods extends AbstractMethods
         UUID messageUuid = Uuids.generate();
         UUID threadUuid = draft.threadUuid() == null ? messageUuid : draft.threadUuid();
         Map<String, Object> content = draft.type() == InboxMessageType.MAIL ? Codec.toMap(new MailContent(draft.text())) : draft.content();
-        MessageSummary summary = new MessageSummary(draft.type(), self, draft.subject(), now, snippet(Markup.plainText(draft.text(), format)), draft.items().size(), threadUuid, messageUuid, SharedCategory.of(draft.items()));
+        MessageSummary summary = new MessageSummary(draft.type(), self, draft.subject(), now, snippet(Markup.plainText(draft.text(), format)), draft.items().size(), threadUuid, messageUuid, SharedCategory.of(draft.items()), null);
         List<Delivery> deliveries = new ArrayList<>();
         for(PeerAddress recipient : recipients)
         {
@@ -287,7 +288,7 @@ public final class InboxMethods extends AbstractMethods
                     recipient.equals(self) ? draft.bcc() : List.of();
             Message message = new Message(draft.type(), messageUuid, threadUuid, self, draft.to(), draft.cc(), bcc,
                     draft.subject(), now, draft.inReplyTo(), draft.references(), content, draft.items(), draft.aliases());
-            deliveries.add(this.seal(self, recipient, summary, message));
+            deliveries.add(this.seal(self, recipient, summary.withPass(this.passFor(draft, recipient)), message));
         }
 
         Delivery own = null;
@@ -320,22 +321,32 @@ public final class InboxMethods extends AbstractMethods
             Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, "The message was sent, but its state could not be recorded", e);
         }
 
-        if(draft.type() != InboxMessageType.CONTACT_GRANT)
+        return new SendResult(messageUuid, ownUuid, toOthers);
+    }
+
+    /**
+     * Retrieves the reach pass for the specified recipient when the draft type requires one.
+     *
+     * @param draft the mail draft whose message type determines whether a reach pass is needed
+     * @param recipient the peer address of the intended recipient
+     * @return the reach pass for the recipient, or null if the draft is a contact grant or the pass cannot be retrieved
+     */
+    private ReachPass passFor(MailDraft draft, PeerAddress recipient)
+    {
+        if(draft.type() == InboxMessageType.CONTACT_GRANT)
         {
-            for(PeerAddress recipient : others)
-            {
-                try
-                {
-                    this.client.contacts().ensureReach(recipient);
-                }
-                catch(SocialboxException e)
-                {
-                    Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, "The message was sent, but " + recipient + " was not given a reach pass", e);
-                }
-            }
+            return null;
         }
 
-        return new SendResult(messageUuid, ownUuid, toOthers);
+        try
+        {
+            return this.client.contacts().passFor(recipient);
+        }
+        catch(SocialboxException e)
+        {
+            Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, recipient + " was not handed a reach pass", e);
+            return null;
+        }
     }
 
     /**
@@ -529,9 +540,8 @@ public final class InboxMethods extends AbstractMethods
                 changed.removeAll(dropped);
             }
 
-            // Trust grants peers handed this account are taken into the sealed grants and leave the mailbox
-            List<MailboxEntry> grants = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
-                    InboxMessageType.CONTACT_GRANT && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+            List<MailboxEntry> grants = changed.stream().filter(entry -> entry.summary() != null && (entry.summary().type() ==
+                    InboxMessageType.CONTACT_GRANT || entry.summary().pass() != null) && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
             if(!grants.isEmpty())
             {
                 this.client.contacts().receiveGrants(grants);
@@ -811,8 +821,6 @@ public final class InboxMethods extends AbstractMethods
                     message.subject(), message.time(), message.inReplyToUuid(), message.referenceUuids(), message.content(), message.items(), List.of());
         }
 
-        // Shareables are inert. Malformed ones, and any whose files are not the sender's own, are dropped, so a message
-        // never makes its recipient contact a third party
         List<Shareable> items = message.items().stream().filter(item -> item != null && item.isWellFormed() && item.references().stream()
                 .allMatch(reference -> reference.isAt(sender))).toList();
         List<FileReference> attachments = Shareable.filesOf(items);
@@ -820,14 +828,6 @@ public final class InboxMethods extends AbstractMethods
         if(message.type() == InboxMessageType.MAIL && !sender.equals(self) && !sender.isHost() && entry.verification().isVerified() && !isKept(entry))
         {
             this.client.contacts().remember(sender);
-            try
-            {
-                this.client.contacts().ensureReach(sender);
-            }
-            catch(SocialboxException e)
-            {
-                Logger.getLogger(InboxMethods.class.getName()).log(Level.WARNING, sender + " was not given a reach pass", e);
-            }
         }
 
         return new OpenedMessage(entry, message, mail, attachments, items);
@@ -1162,10 +1162,9 @@ public final class InboxMethods extends AbstractMethods
 
         if(stamp.isFromHost())
         {
-            // Hosts sign notifications with a host key of their domain
-            if(summary.type() != InboxMessageType.NOTIFICATION)
+            if(summary.type() != InboxMessageType.NOTIFICATION && summary.type() != InboxMessageType.CONTACT_REQUEST)
             {
-                return invalid("Hosts send notifications only", stamp.signer());
+                return invalid("Hosts send notifications and contact requests only", stamp.signer());
             }
 
             try
