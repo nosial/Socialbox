@@ -327,6 +327,8 @@ public final class Configuration
         defaults.put("inbox.inbound_per_domain_per_minute", 60000);
         defaults.put("inbox.inbound_per_pair_per_hour", 600);
         defaults.put("inbox.inbound_bytes_per_pair_per_day", 256L * 1024 * 1024);
+        defaults.put("inbox.requests_per_sender_per_day", 50);
+        defaults.put("inbox.requests_per_pair_per_day", 3);
         defaults.put("inbox.max_origin_share", 25);
         defaults.put("inbox.tombstone_retention", 1209600000L);
 
