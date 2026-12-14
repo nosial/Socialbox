@@ -3,9 +3,6 @@ package net.nosial.socialbox.enums.p2p;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-/**
- * How a direct call ended.
- */
 public enum P2pCallOutcome implements NamedEnumInterface
 {
     /**
