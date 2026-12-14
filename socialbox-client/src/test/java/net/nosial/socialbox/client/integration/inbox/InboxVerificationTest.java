@@ -53,7 +53,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Wire money", 1, null, null,
                 Codec.toMap(new MailContent("Urgent")), null, null);
         Delivery forged = InboxCryptography.seal(alice.address(), mallory.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
-                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Wire money", 1, "Urgent", 0, id, id, null), message, mallory.client().transparency().witness(bob.address(), null));
+                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Wire money", 1, "Urgent", 0, id, id, null, null), message, mallory.client().transparency().witness(bob.address(), null));
         assertEquals(DeliveryStatus.DELIVERED, mallory.client().inbox().send(List.of(forged)).getFirst().status());
 
         MailboxEntry entry = bob.client().inbox().sync().getFirst();
@@ -94,7 +94,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Once", 5, null, null,
                 Map.of(), null, null);
-        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), "Once", 5, null, 0, id, id, null);
+        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), "Once", 5, null, 0, id, id, null, null);
         Delivery delivery = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
                 generation.number(), summary, message, alice.client().transparency().witness(bob.address(), null));
         DeliveryResult first = alice.client().inbox().send(List.of(delivery)).getFirst();
@@ -127,10 +127,10 @@ public class InboxVerificationTest extends SocialboxTestCase
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "x", System.currentTimeMillis(), null, null,
                 Codec.toMap(new MailContent("x")), Shareable.files(List.of(elsewhere)), null);
         alice.client().inbox().send(List.of(InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(),
-                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", System.currentTimeMillis(), "x", 1, id, id, null),
+                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", System.currentTimeMillis(), "x", 1, id, id, null, null),
                 message, alice.client().transparency().witness(bob.address(), null))));
         MailboxEntry entry = bob.client().inbox().sync().getFirst();
-        assertTrue(entry.verification().isVerified());
+        assertTrue(entry.verification().isVerified(), String.valueOf(entry.verification()));
         assertTrue(bob.client().inbox().open(entry).attachments().isEmpty());
     }
 
@@ -152,11 +152,10 @@ public class InboxVerificationTest extends SocialboxTestCase
         Witness split = new Witness(honest.author(), new AccountLogHead(state.getSeq(), Cryptography.hash(new byte[]{7})), honest.authorSize(),
                 honest.authorRoot(), honest.peerSize(), honest.peerRoot());
         Delivery delivery = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
-                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", System.currentTimeMillis(), "Hello", 0, id, id, null), message, split);
+                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", System.currentTimeMillis(), "Hello", 0, id, id, null, null), message, split);
         List<DeliveryResult> results = alice.client().inbox().send(List.of(delivery));
         assertTrue(results.stream().noneMatch(result -> result.status() == DeliveryStatus.FAILED), results.toString());
 
-        // Collected over several syncs, since each returns only what changed since the one before
         List<MailboxEntry> seen = new ArrayList<>();
         MailboxEntry forked = eventually(() ->
         {
