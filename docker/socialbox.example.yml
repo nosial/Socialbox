@@ -123,6 +123,8 @@ inbox:
   inbound_per_domain_per_minute: 60000
   inbound_per_pair_per_hour: 600
   inbound_bytes_per_pair_per_day: 268435456
+  requests_per_sender_per_day: 50
+  requests_per_pair_per_day: 3
   max_origin_share: 25
   tombstone_retention: 1209600000
 
