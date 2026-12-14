@@ -32,6 +32,7 @@ public final class ServerResolver
     public static final String DNS_SERVER_ENVIRONMENT = "SOCIALBOX_DNS_SERVER";
     private static final long CACHE_TTL = 600_000L;
     private static final int LOCK_STRIPES = 64;
+    private static final int MAX_HOST_KEYS = 4;
     private static volatile ServerResolver defaultResolver;
     private final DnsResolverInterface dnsResolver;
     private final Map<String, String> mocks;
@@ -305,6 +306,18 @@ public final class ServerResolver
         if(information.issued() > System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue())
         {
             throw new IllegalArgumentException(String.format("The server information of %s is issued in the future", domain));
+        }
+
+        // An old signed copy replayed over a plain connection could hold back properties or capabilities
+        if(System.currentTimeMillis() - information.issued() > ProtocolConstant.SERVER_INFO_MAX_AGE.getValue())
+        {
+            throw new IllegalArgumentException(String.format("The server information of %s is older than the protocol allows", domain));
+        }
+
+        // Each endorsement costs a signature check, and a domain publishes at most four keys to endorse
+        if(information.endorsements() != null && information.endorsements().size() > MAX_HOST_KEYS)
+        {
+            throw new IllegalArgumentException(String.format("The server information of %s carries too many endorsements", domain));
         }
 
         if(!this.isTrusted(domain, record, information.hostKey(), information.endorsements()))
