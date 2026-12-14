@@ -1,0 +1,255 @@
+package net.nosial.socialbox.server.classes;
+
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.bots.BotFeature;
+import net.nosial.socialbox.exceptions.CryptographyException;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.objects.Alias;
+import net.nosial.socialbox.objects.Peer;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.bots.BotProfile;
+import net.nosial.socialbox.server.classes.managers.BotManager;
+import net.nosial.socialbox.server.classes.managers.AccountManager;
+import net.nosial.socialbox.server.classes.rpc.RequestContext;
+import net.nosial.socialbox.server.objects.AccountRow;
+import net.nosial.socialbox.server.objects.SessionRow;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Set;
+import java.util.UUID;
+
+public final class BotPolicy
+{
+    private static final Cache<String, BotProfile> REMOTE = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofMinutes(5)).build();
+    private static final Cache<UUID, Set<BotFeature>> LOCAL = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofSeconds(10)).build();
+    private static final Set<BotFeature> INBOX_SEND_FEATURES = Set.of(BotFeature.INBOX, BotFeature.NOTIFICATIONS, BotFeature.DIRECT_CHATS);
+
+    /**
+     * Returns the feature a method needs when a bot calls it, null for none.
+     *
+     * @param method The method.
+     * @return The feature.
+     */
+    public static BotFeature featureOf(StandardMethod method)
+    {
+        FunctionSet set = method.getFunctionSet();
+        String name = method.getName();
+        return switch(set)
+        {
+            case INBOX -> method == StandardMethod.INBOX_SEND ? null : BotFeature.INBOX;
+            case FILES -> BotFeature.FILES;
+            case BOARDS -> BotFeature.BOARDS;
+            case CHATS -> method == StandardMethod.CHATS_SIGNAL ? null : name.endsWith("Direct") || name.equals("chatsAck") || name.equals("chatsDeliver") ? BotFeature.DIRECT_CHATS : BotFeature.GROUPS;
+            case PROXY -> BotFeature.REMOTE;
+            case P2P -> BotFeature.CALLS;
+            default -> null;
+        };
+    }
+
+    /**
+     * Refuses a call a local bot's features do not allow.
+     *
+     * @param context The call.
+     * @param method The method.
+     */
+    public static void requireFeature(RequestContext context, StandardMethod method)
+    {
+        SessionRow session = context.getSession();
+        PeerAddress address = context.getAddress();
+        if(session.getAccountUuid() == null || address == null || !address.isBot())
+        {
+            return;
+        }
+
+        if(method.getFunctionSet() == FunctionSet.BOTS && method != StandardMethod.BOTS_SET_COMMANDS)
+        {
+            throw new SocialboxException(StandardError.BOT_REFUSED, "Bots do not manage bots");
+        }
+
+        BotFeature feature = featureOf(method);
+        if(feature != null)
+        {
+            requireFeature(context, feature);
+        }
+        else if(method == StandardMethod.INBOX_SEND && Collections.disjoint(features(session.getAccountUuid()), INBOX_SEND_FEATURES))
+        {
+            throw new SocialboxException(StandardError.BOT_REFUSED, "The bot lacks the inbox feature");
+        }
+    }
+
+    /**
+     * Refuses a call of a local bot that lacks a feature, for methods whose feature depends on what they act on.
+     *
+     * @param context The call.
+     * @param feature The feature the call needs.
+     */
+    public static void requireFeature(RequestContext context, BotFeature feature)
+    {
+        SessionRow session = context.getSession();
+        PeerAddress address = context.getAddress();
+        if(session.getAccountUuid() != null && address != null && address.isBot() && !features(session.getAccountUuid()).contains(feature))
+        {
+            throw new SocialboxException(StandardError.BOT_REFUSED, "The bot lacks the " + feature.getName() + " feature");
+        }
+    }
+
+    /**
+     * Returns a local bot's features, cached briefly.
+     *
+     * @param botUuid The bot.
+     * @return The features.
+     */
+    public static Set<BotFeature> features(UUID botUuid)
+    {
+        return LOCAL.get(botUuid, BotManager::features);
+    }
+
+    /**
+     * Forgets a local bot's cached features once its owner changed them.
+     *
+     * @param botUuid The bot.
+     */
+    public static void invalidate(UUID botUuid)
+    {
+        LOCAL.invalidate(botUuid);
+    }
+
+    /**
+     * Refuses another server's bot signing in here, unless this server accepts other servers' bots and the bot's own
+     * server lists its {@code remote} feature.
+     *
+     * @param address The bot.
+     */
+    public static void requireRemoteAllowed(PeerAddress address)
+    {
+        if(!address.isBot())
+        {
+            return;
+        }
+
+        if(!Configuration.getBotsConfiguration().acceptRemote())
+        {
+            throw new SocialboxException(StandardError.BOT_REFUSED, "This server does not serve other servers' bots");
+        }
+
+        BotProfile profile = profile(address);
+        if(profile == null || !profile.has(BotFeature.REMOTE))
+        {
+            throw new SocialboxException(StandardError.BOT_REFUSED, "The bot may not visit other servers");
+        }
+    }
+
+    /**
+     * Returns whether a bot, local or of another domain, has a feature by its own server's word.
+     *
+     * @param address The bot.
+     * @param feature The feature.
+     * @return True if it has it; false for accounts that are not bots.
+     */
+    public static boolean has(PeerAddress address, BotFeature feature)
+    {
+        if(address != null && address.isBot() && ServerIdentity.isLocal(address))
+        {
+            AccountRow peer = AccountManager.getAccountByUsername(address.username());
+            return peer != null && features(peer.uuid()).contains(feature);
+        }
+
+        BotProfile profile = address != null && address.isBot() ? profile(address) : null;
+        return profile != null && profile.has(feature);
+    }
+
+    /**
+     * Returns whether an author may speak for aliases. Hosts may, and so may bots whose own server
+     * lists their {@code aliases} feature. Regular accounts never do.
+     *
+     * @param author The signed author.
+     * @return True if allowed.
+     */
+    public static boolean mayUseAliases(PeerAddress author)
+    {
+        return author != null && (author.isHost() || has(author, BotFeature.ALIASES));
+    }
+
+    /**
+     * Refuses content that speaks for an alias its author may not use, with FORBIDDEN.
+     *
+     * @param author The signed author.
+     * @param alias The alias the content carries, null for none.
+     */
+    public static void requireAliasAllowed(PeerAddress author, Alias alias)
+    {
+        if(alias != null && !mayUseAliases(author))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, author != null && author.isBot() ? "The bot lacks the aliases feature" : "Only bots and hosts speak for aliases");
+        }
+    }
+
+    /**
+     * Returns who pays a caller's fan-out (mail to many recipients). The owner of a local bot pays for it, so an
+     * owner's bots together are no bigger than one account; everyone else pays for themselves.
+     *
+     * @param address The caller.
+     * @return The paying account.
+     */
+    public static Object payerOf(PeerAddress address)
+    {
+        if(address == null || !address.isBot() || !ServerIdentity.isLocal(address))
+        {
+            return address;
+        }
+
+        PeerAddress owner = OWNERS.get(address.toString(), ignored ->
+        {
+            var peer = AccountManager.getAccountByUsername(address.username());
+            return peer == null ? null : BotManager.ownerOf(peer.uuid());
+        });
+        return owner == null ? address : owner;
+    }
+
+    private static final Cache<String, PeerAddress> OWNERS = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofMinutes(10)).build();
+
+    /**
+     * Returns the factor a bot's read and write budgets are multiplied by (1 for everyone else).
+     *
+     * @param address The caller.
+     * @return The factor.
+     */
+    public static double rateScale(PeerAddress address)
+    {
+        if(address == null || !address.isBot())
+        {
+            return 1.0;
+        }
+
+        return ServerIdentity.isLocal(address) ? Configuration.getBotsConfiguration().rateScale() : Configuration.getBotsConfiguration().remoteRateScale();
+    }
+
+    /**
+     * Returns a bot profile resolved from a peer address, cached by the address string.
+     * Resolution failures, invalid addresses, unresolved peers, and accounts that do not expose a bot profile return null.
+     *
+     * @param address The peer address to resolve.
+     * @return The resolved bot profile, or null if none is available.
+     */
+    private static BotProfile profile(PeerAddress address)
+    {
+        return REMOTE.get(address.toString(), ignored ->
+        {
+            try
+            {
+                Peer peer = PeerResolver.resolvePeer(null, address, null);
+                return peer == null ? null : peer.bot();
+            }
+            catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+            {
+                return null;
+            }
+        });
+    }
+}
