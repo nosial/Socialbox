@@ -68,7 +68,7 @@ public class RemotePeerTest extends SocialboxTestCase
                 Cryptography.hash(post), time + 1).status());
 
         SocialboxClient laptop = this.signIn(john.identity());
-        laptop.settings().revokeSession(john.identity(), key);
+        laptop.settings().revokeSession(john.identity(), key, true);
         assertEquals(SignatureStatus.REVOKED, observer.client().verifySignature(john.address(), key, signature,
                 Cryptography.hash(post), time).status());
     }
@@ -79,7 +79,7 @@ public class RemotePeerTest extends SocialboxTestCase
         TestUser john = this.register("john", TestServers.COFFEE);
 
         SessionIdentity unlisted = SessionIdentity.generate(john.address());
-        assertRefused(StandardError.SESSION_NOT_ACTIVE, () -> this.track(SocialboxClient.builder().session(unlisted).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(unlisted).server(TestServers.TEAPOT).connect()));
 
         SessionIdentity phone = SessionIdentity.generate(john.address());
         john.client().settings().appendAccountLog(List.of(john.identity().addSession(john.client().resolveAccountState(john.address()), phone)));

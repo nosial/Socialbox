@@ -149,7 +149,7 @@ public class RegistrationTest extends SocialboxTestCase
     {
         TestUser user = this.register("owner", TestServers.COFFEE);
         IdentityFile impostor = IdentityFile.generate(user.address());
-        assertError(StandardError.ACCOUNT_LOG_INVALID, () -> this.signIn(impostor));
+        assertRefused(StandardError.NAME_TAKEN, () -> this.signIn(impostor));
     }
 
     @Test

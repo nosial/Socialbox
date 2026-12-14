@@ -135,7 +135,8 @@ public class RelationshipsTest extends ChatTestSupport
         RelationshipPage blocks = bob.client().contacts().listBlocks(-1, null);
         RelationshipPage revocations = bob.client().contacts().listGrants(-1, null);
         assertEquals(1, blocks.entries().size());
-        assertEquals(1, revocations.entries().size());
+        // The reach grant of the first mail, then the trusted one, each replaced
+        assertEquals(2, revocations.entries().size());
         String served = new String(Codec.encode(Encoding.JSON, blocks), StandardCharsets.UTF_8) +
                 new String(Codec.encode(Encoding.JSON, revocations), StandardCharsets.UTF_8);
         assertNoAddress(served, alice, carol);
@@ -196,18 +197,20 @@ public class RelationshipsTest extends ChatTestSupport
         assertNotNull(alice.client().contacts().issued(bob.address()));
         assertEquals(Relationship.Tier.TRUSTED, alice.client().contacts().relationship(bob.address()).tier());
 
+        // The mail carried a reach-only pass; the trusted grant may arrive after it
         TrustGrant grant = eventually(() ->
         {
             bob.client().inbox().sync();
             return bob.client().contacts().held(alice.address());
-        }, held -> held != null);
+        }, held -> held != null && held.has(TrustScope.CONTACT));
         assertTrue(grant.has(TrustScope.CONTACT));
         assertTrue(bob.client().contacts().isTrustedBy(alice.address()));
         assertTrue(bob.client().inbox().listEntries().stream().noneMatch(entry -> entry.summary() != null &&
                 entry.summary().type() == InboxMessageType.CONTACT_GRANT));
 
         alice.client().contacts().setTrust(bob.address(), ContactTrust.KNOWN);
-        assertNull(alice.client().contacts().issued(bob.address()));
+        // A known contact keeps a reach-only grant, so bob can still write
+        assertFalse(alice.client().contacts().issued(bob.address()).has(TrustScope.CONTACT));
         GrantCheck check = bob.client().contacts().check(alice.address());
         assertEquals(GrantStatus.REVOKED, check.status());
         assertEquals(grant.grantUuid(), check.revocation().grantUuid());

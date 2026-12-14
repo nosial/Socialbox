@@ -38,7 +38,7 @@ public class MaliciousInboxTest extends SocialboxTestCase
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, null, 5, null, null,
                 Map.of(), null, null);
-        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), null, 5, null, 0, id, id, null);
+        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), null, 5, null, 0, id, id, null, null);
         Delivery valid = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
                 generation.number(), summary, message, alice.client().transparency().witness(bob.address(), null));
 

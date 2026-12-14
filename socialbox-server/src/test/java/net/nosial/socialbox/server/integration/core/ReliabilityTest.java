@@ -68,7 +68,7 @@ public class ReliabilityTest extends SocialboxTestCase
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(carol.address()), null, null, "Once", 5, null, null,
                 Map.of(), null, null);
-        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), "Once", 5, null, 0, id, id, null);
+        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, alice.address(), "Once", 5, null, 0, id, id, null, null);
         Delivery delivery = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), carol.address(), generation.encryptionKey(),
                 generation.number(), summary, message, alice.client().transparency().witness(carol.address(), null));
         alice.client().inbox().send(List.of(delivery));

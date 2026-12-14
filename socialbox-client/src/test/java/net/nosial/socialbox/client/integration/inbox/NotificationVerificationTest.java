@@ -68,7 +68,7 @@ public class NotificationVerificationTest extends SocialboxTestCase
         long now = System.currentTimeMillis();
         NotificationContent content = new NotificationContent("boards.comment", "Urgent", "Click here", 1, null, true, List.of());
         Message message = new Message(type, id, id, sender, List.of(to.address()), null, null, "Urgent", now, null, null, Codec.toMap(content), null, null);
-        MessageSummary summary = new MessageSummary(type, sender, "Urgent", now, null, 0, id, id, null);
+        MessageSummary summary = new MessageSummary(type, sender, "Urgent", now, null, 0, id, id, null, null);
         return InboxCryptography.seal(sender, from.client().getIdentityKeyPair(), to.address(), generation.encryptionKey(), generation.number(), summary,
                 message, from.client().transparency().witness(to.address(), null));
     }

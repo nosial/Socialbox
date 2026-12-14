@@ -31,7 +31,7 @@ public class SecurityTest extends SocialboxTestCase
         AccountState state = home.resolveAccountState(john.address());
         assertError(StandardError.AUTHENTICATION_REQUIRED, () -> home.settings().appendAccountLog(
                 List.of(john.identity().addSession(state, stolen))));
-        assertRefused(StandardError.SESSION_NOT_ACTIVE, () -> this.track(SocialboxClient.builder().session(stolen).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(stolen).server(TestServers.TEAPOT).connect()));
 
         home.completeChallenges(challengeHandler("correct horse battery staple", null));
         assertTrue(home.getSessionState().authenticated());
