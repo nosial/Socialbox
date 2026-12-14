@@ -38,7 +38,7 @@ public record AuthorProof(PeerAddress address, List<AccountLogEntry> entries)
         try
         {
             AccountState state = AccountState.replay(this.address, this.entries);
-            return state.getSeq() < 0 ? null : state;
+            return state.getSeq() < 0 || !state.isKnownAddress(this.address) ? null : state;
         }
         catch(SocialboxException | IllegalArgumentException e)
         {
