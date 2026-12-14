@@ -19,6 +19,8 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.contacts.ContactTrust;
 import net.nosial.socialbox.enums.contacts.GrantStatus;
 import net.nosial.socialbox.enums.contacts.RelationshipEntryType;
+import net.nosial.socialbox.enums.contacts.ReachPassType;
+import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import net.nosial.socialbox.enums.contacts.TrustScope;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.exceptions.CryptographyException;
@@ -32,11 +34,15 @@ import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.objects.contacts.Contact;
 import net.nosial.socialbox.objects.contacts.GrantCheck;
 import net.nosial.socialbox.objects.contacts.RelationshipEntry;
 import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.contacts.RelationshipPage;
+import net.nosial.socialbox.objects.contacts.ContactLink;
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -44,6 +50,8 @@ import net.nosial.socialbox.objects.shareables.ContactCard;
 
 import java.util.function.UnaryOperator;
 import java.util.ArrayList;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,11 +64,15 @@ public final class ContactsMethods extends AbstractMethods
 {
     private static final long SIGNERS_TTL = 5_000;
     private static final int MAX_CACHED_SIGNERS = 1_024;
+    private static final long PASS_REISSUE_INTERVAL = 24L * 3600 * 1000;
     private final Map<PeerAddress, CachedSigners> signers = new ConcurrentHashMap<>();
     public static final String COLLECTION = FunctionSet.CORE.collection("contacts");
     public static final String BLOCKS = FunctionSet.CORE.collection("blocks");
     public static final String GRANTS = FunctionSet.CORE.collection("grants");
     public static final String ISSUED = FunctionSet.CORE.collection("issued");
+    // Link passes this account was given, by the address they reach, and the contact links it made, by pass
+    public static final String PASSES = FunctionSet.CORE.collection("passes");
+    public static final String LINKS = FunctionSet.CORE.collection("links");
     public static final String RELATIONSHIPS = FunctionSet.CORE.collection("relationships");
     public static final String PIN_BLOCKS = "blocks";
     public static final String PIN_REVOCATIONS = "revocations";
@@ -718,33 +730,32 @@ public final class ContactsMethods extends AbstractMethods
 
         long now = System.currentTimeMillis();
         Contact updated = this.change(address, current -> current == null ? null : new Contact(current.address(), current.accountKey(), current.logSeq(),
-                current.logHash(), trust, current.displayName(), current.notes(), current.added(), now, trust == ContactTrust.TRUSTED ? now : current.verified()));
+                current.logHash(), current.pinned(), trust, current.displayName(), current.notes(), current.added(), now,
+                trust == ContactTrust.TRUSTED ? now : current.verified(), current.accountId(), current.addresses()));
         if(updated == null)
         {
             throw new IllegalArgumentException(address + " is not a contact (block strangers with block())");
         }
-        if(trust == ContactTrust.TRUSTED)
-        {
-            if(this.issued(address) == null)
-            {
-                this.grant(address, List.of(TrustScope.CONTACT), 0);
-            }
-        }
-        else
+        TrustGrant issued = this.issued(address);
+        if(trust == ContactTrust.BLOCKED)
         {
             this.revoke(address);
+        }
+        else if(issued == null || issued.has(TrustScope.CONTACT) != (trust == ContactTrust.TRUSTED))
+        {
+            this.grant(address, trust == ContactTrust.TRUSTED ? List.of(TrustScope.CONTACT) : List.of(), 0);
         }
 
         return updated;
     }
 
     /**
-     * Hands a peer a trust grant. It is signed by this session, kept in the sealed {@code core.issued} collection so
-     * any device can revoke it, and sent to the peer sealed in a {@code core.grant} message. No server records it. A
-     * grant the peer held before is revoked first.
+     * Hands a peer a trust grant with a contact reach pass. It is signed by this session, kept in the
+     * sealed {@code core.issued} collection so any device can revoke it, and sent to the peer with its pass, sealed in a
+     * {@code core.grant} message. No server records it. A grant the peer held before is revoked first.
      *
      * @param peer The peer.
-     * @param scopes What the grant lets the peer do.
+     * @param scopes What the grant lets the peer do besides finding and writing to this account, which every grant lets it.
      * @param expires When it lapses (ms), 0 for never.
      * @return The grant.
      */
@@ -757,9 +768,13 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         this.revoke(peer);
-        TrustGrant grant = TrustGrant.create(self, peer, scopes, expires, this.signingKeyPair());
-        // Another device may grant the peer at the same moment. The newest grant is kept, an older one it replaces is revoked, and
-        // only a grant that is kept is sent, so every grant the peer holds has a record some device can revoke
+        List<TrustScope> all = new ArrayList<>(scopes);
+        if(!all.contains(TrustScope.REACH))
+        {
+            all.add(TrustScope.REACH);
+        }
+
+        TrustGrant grant = TrustGrant.create(self, peer, all, expires, this.signingKeyPair());
         TrustGrant[] replaced = new TrustGrant[1];
         byte[] encoded = Codec.encode(Encoding.MSGPACK, grant);
         byte[] written = this.client.sync().update(ISSUED, peer.toString(), current ->
@@ -770,7 +785,7 @@ public final class ContactsMethods extends AbstractMethods
         });
         if(replaced[0] != null)
         {
-            this.addRevocation(replaced[0]);
+            this.addRevocation(replaced[0].grantUuid());
         }
 
         if(!Arrays.equals(written, encoded))
@@ -778,9 +793,166 @@ public final class ContactsMethods extends AbstractMethods
             return Codec.decode(Encoding.MSGPACK, written, TrustGrant.class);
         }
 
-        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, Codec.toMap(grant), null,
+        ReachPass pass = ReachPass.create(this.client.settings().getReach().key(), ReachPassType.CONTACT, grant.grantUuid(), grant);
+        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, Codec.toMap(pass), null,
                 null, null, null, null));
         return grant;
+    }
+
+    /**
+     * Hands a peer this account interacts with directly a grant with a reach pass, unless it holds one already, so it
+     * can find and answer this account. Nothing happens for this account itself, a server or a peer
+     * this account blocked.
+     *
+     * @param peer The peer.
+     */
+    public void ensureReach(PeerAddress peer)
+    {
+        PeerAddress self = this.client.getAddress();
+        if(self == null || self.isHost() || peer.equals(self) || peer.isHost() || this.issued(peer) != null || this.isBlocked(peer))
+        {
+            return;
+        }
+
+        this.grant(peer, List.of(), 0);
+    }
+
+    /**
+     * Checks the reach pass a delivery came with against its sealed sender. A contact pass this account handed another
+     * peer was leaked or stolen, so it is revoked at once and the peer handed a new one; link passes may be used by
+     * anyone.
+     *
+     * @param passUuid The pass.
+     * @param sender The sealed sender.
+     * @return True if the pass was another peer's.
+     */
+    public boolean takeMisusedPass(UUID passUuid, PeerAddress sender)
+    {
+        for(byte[] value : this.client.sync().getAll(ISSUED).values())
+        {
+            TrustGrant issued = Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+            if(issued != null && passUuid.equals(issued.grantUuid()))
+            {
+                if(issued.grantee().equals(sender))
+                {
+                    return false;
+                }
+
+                // A grantee that keeps leaking its pass gets a new one at most once a day, so a leak cannot grow the
+                // revocation list or the outbox at the rate of deliveries. Until then the user's next interaction hands one
+                if(System.currentTimeMillis() - issued.issued() < PASS_REISSUE_INTERVAL)
+                {
+                    this.revoke(issued.grantee());
+                    return true;
+                }
+
+                this.grant(issued.grantee(), issued.scopes().stream().map(scope -> NamedEnumInterface.fromName(TrustScope.class, scope)).filter(Objects::nonNull).toList(), issued.expires());
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns the reach pass this account holds of a peer: the contact pass of the grant the peer handed it, or else
+     * a link pass from a contact link it opened.
+     *
+     * @param peer The peer.
+     * @return The pass, null if none.
+     */
+    public ReachPass reachPass(PeerAddress peer)
+    {
+        ReachPass held = this.heldPass(peer);
+        if(held != null)
+        {
+            return held;
+        }
+
+        byte[] link = this.client.sync().get(PASSES, peer.toString());
+        return link == null ? null : Codec.decode(Encoding.MSGPACK, link, ReachPass.class);
+    }
+
+    /**
+     * Returns the head of a peer's log this account pinned (a contact) or cached, which shows the peer's server that
+     * this account knew the peer already.
+     *
+     * @param peer The peer.
+     * @return The head, null if none.
+     */
+    public AccountLogHead knownHead(PeerAddress peer)
+    {
+        Contact contact = this.get(peer);
+        if(contact != null && contact.logHash() != null)
+        {
+            return new AccountLogHead(contact.logSeq(), contact.logHash());
+        }
+
+        PeerCache.Entry entry = this.peers.get(peer);
+        return entry == null || entry.state().isEmpty() ? null : entry.state().getHead();
+    }
+
+    /**
+     * Makes a contact link: this account's address with a new link pass, which lets whoever holds it find and write to
+     * this account until it is revoked. It is kept in the sealed {@code core.links} collection, so any
+     * device can list and revoke it.
+     *
+     * @return The link.
+     */
+    public ContactLink createLink()
+    {
+        ReachPass pass = ReachPass.create(this.client.settings().getReach().key(), ReachPassType.LINK, Uuids.generate(), null);
+        this.client.sync().put(LINKS, pass.passUuid().toString(), Codec.encode(Encoding.MSGPACK, pass));
+        return new ContactLink(this.client.requireAddress(), pass);
+    }
+
+    /**
+     * Returns the contact links this account made and did not revoke.
+     *
+     * @return The links.
+     */
+    public List<ContactLink> links()
+    {
+        PeerAddress self = this.client.requireAddress();
+        return this.client.sync().getAll(LINKS).values().stream().map(value -> new ContactLink(self, Codec.decode(Encoding.MSGPACK, value, ReachPass.class)))
+                .toList();
+    }
+
+    /**
+     * Revokes a contact link: its pass joins the account's revocation list, and nobody finds or writes to the account
+     * with it any more.
+     *
+     * @param passUuid The link's pass.
+     * @return True if this account had made it.
+     */
+    public boolean revokeLink(UUID passUuid)
+    {
+        if(this.client.sync().get(LINKS, passUuid.toString()) == null)
+        {
+            return false;
+        }
+
+        this.addRevocation(passUuid);
+        this.client.sync().delete(LINKS, passUuid.toString());
+        return true;
+    }
+
+    /**
+     * Opens a contact link someone shared: keeps its pass, resolves the account with it and adds it to the address
+     * book, since following a link is choosing to know someone.
+     *
+     * @param link The link.
+     * @return The account's verified state.
+     */
+    public AccountState openLink(ContactLink link)
+    {
+        if(link.address().equals(this.client.getAddress()))
+        {
+            throw new IllegalArgumentException("The link is this account's own");
+        }
+
+        this.client.sync().put(PASSES, link.address().toString(), Codec.encode(Encoding.MSGPACK, link.pass()));
+        return this.remember(link.address());
     }
 
     /**
@@ -798,25 +970,25 @@ public final class ContactsMethods extends AbstractMethods
             return false;
         }
 
-        this.addRevocation(issued);
+        this.addRevocation(issued.grantUuid());
         this.client.sync().delete(ISSUED, peer.toString());
         return true;
     }
 
     /**
-     * Adds a grant's id to the account's revocation list, signed and chained, unless it is there already.
+     * Adds a grant's or a pass's id to the account's revocation list, signed and chained, unless it is there already.
      *
-     * @param issued The grant.
+     * @param grantUuid The grant or pass.
      */
-    private void addRevocation(TrustGrant issued)
+    private void addRevocation(UUID grantUuid)
     {
         synchronized(this.relationshipLock)
         {
             for(int attempt = 1; ; attempt++)
             {
                 RelationshipLog log = this.loadList(false);
-                if(log.isRevoked(issued.grantUuid()) || this.append(log, false, RelationshipEntry.create(this.client.requireOrigin(), log.getHead(),
-                        RelationshipEntryType.REVOKE, null, issued.grantUuid(), this.signingKeyPair()), attempt))
+                if(log.isRevoked(grantUuid) || this.append(log, false, RelationshipEntry.create(this.client.requireOrigin(), log.getHead(),
+                        RelationshipEntryType.REVOKE, null, grantUuid, this.signingKeyPair()), attempt))
                 {
                     break;
                 }
@@ -844,8 +1016,20 @@ public final class ContactsMethods extends AbstractMethods
      */
     public TrustGrant held(PeerAddress peer)
     {
+        ReachPass pass = this.heldPass(peer);
+        return pass == null ? null : pass.grant();
+    }
+
+    /**
+     * Returns the contact pass a peer handed this account, with its grant.
+     *
+     * @param peer The grantor.
+     * @return The pass, null if none.
+     */
+    public ReachPass heldPass(PeerAddress peer)
+    {
         byte[] value = this.client.sync().get(GRANTS, peer.toString());
-        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, ReachPass.class);
     }
 
     /**
@@ -878,12 +1062,12 @@ public final class ContactsMethods extends AbstractMethods
             }
 
             if((contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())) ||
-                    (!state.extendsHead(contact.logSeq(), contact.logHash()) && !AccountVerifier.overridesPin(state, contact.logSeq())))
+                    (!state.extendsHead(contact.logSeq(), contact.logHash()) && !AccountVerifier.overridesPin(state, contact.logSeq(), contact.pinned())))
             {
                 throw VerificationException.keyChanged(old, state.getAccountKey());
             }
 
-            Contact moved = new Contact(now, state.getAccountKey(), state.getSeq(), state.getHash(), contact.trust(), contact.displayName(), contact.notes(),
+            Contact moved = new Contact(now, state.getAccountKey(), state.getSeq(), state.getHash(), System.currentTimeMillis(), contact.trust(), contact.displayName(), contact.notes(),
                     contact.added(), System.currentTimeMillis(), contact.verified(), state.getAccountId(), held(state));
             this.put(moved);
             this.client.sync().delete(COLLECTION, old.toString());
@@ -1007,7 +1191,9 @@ public final class ContactsMethods extends AbstractMethods
             try
             {
                 OpenedMessage message = this.client.inbox().open(entry);
-                TrustGrant grant = Codec.convert(message.message().content(), TrustGrant.class);
+                // The grant comes with its contact reach pass, which the grantor's server checks when it is shown
+                ReachPass pass = Codec.convert(message.message().content(), ReachPass.class);
+                TrustGrant grant = pass == null || !pass.isWellFormed() || pass.type() != ReachPassType.CONTACT ? null : pass.grant();
                 PeerAddress grantor = message.message().from();
                 boolean valid = grant != null && grantor.equals(grant.grantor()) && self.equals(grant.grantee()) &&
                         grant.check(this.resolve(grantor, true), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) == GrantStatus.VALID;
@@ -1018,11 +1204,11 @@ public final class ContactsMethods extends AbstractMethods
                 }
 
                 // The newest grant of a grantor is kept, also when another device took one meanwhile
-                byte[] encoded = Codec.encode(Encoding.MSGPACK, grant);
+                byte[] encoded = Codec.encode(Encoding.MSGPACK, pass);
                 byte[] written = this.client.sync().update(GRANTS, grantor.toString(), current ->
                 {
-                    TrustGrant stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, TrustGrant.class);
-                    return stored == null || stored.issued() <= grant.issued() ? encoded : current;
+                    ReachPass stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, ReachPass.class);
+                    return stored == null || stored.grant() == null || stored.grant().issued() <= grant.issued() ? encoded : current;
                 });
                 if(Arrays.equals(written, encoded))
                 {
@@ -1198,20 +1384,19 @@ public final class ContactsMethods extends AbstractMethods
             }
             else
             {
-                state = this.resolveForSigners(author, false);
+                state = this.resolveForSigners(author, false, signer);
                 this.cacheSigners(author, new CachedSigners(state, now));
             }
 
             AccountSession session = state.getSession(signer);
             if(session == null && recheck)
             {
-                state = this.resolveForSigners(author, true);
+                state = this.resolveForSigners(author, true, signer);
                 this.cacheSigners(author, new CachedSigners(state, System.currentTimeMillis()));
                 session = state.getSession(signer);
             }
 
-            // A session signs nothing dated before the log added it, nor after its revocation
-            return session != null && session.added() <= time + ProtocolConstant.MAX_CLOCK_SKEW.getValue() && (session.revoked() <= 0 || session.revoked() > time);
+            return session != null && session.vouchesFor(time, now);
         }
         catch(TransportException e)
         {
@@ -1230,11 +1415,12 @@ public final class ContactsMethods extends AbstractMethods
      *
      * @param author the peer address whose signer account state should be resolved
      * @param fresh whether a fresh state resolution should be requested for non-local peer addresses
+     * @param signer the key that signed, which lets this client fetch the log of an author it was never shown
      * @return the resolved account state for the specified signer
      */
-    private AccountState resolveForSigners(PeerAddress author, boolean fresh)
+    private AccountState resolveForSigners(PeerAddress author, boolean fresh, TypedKey signer)
     {
-        return author.equals(this.client.getAddress()) ? this.client.resolveOwnState() : this.resolve(author, fresh);
+        return author.equals(this.client.getAddress()) ? this.client.resolveOwnState() : this.resolve(author, fresh, signer);
     }
 
     /**
@@ -1269,13 +1455,28 @@ public final class ContactsMethods extends AbstractMethods
      */
     public AccountState resolve(PeerAddress address, boolean fresh)
     {
+        return this.resolve(address, fresh, null);
+    }
+
+    /**
+     * Resolves a peer's account state, showing a session key of the peer that signed something this client checks.
+     * Anyone holding signed content may fetch its author's log that way, so an author that is not discoverable is
+     * verified by its readers without being found by anyone else
+     *
+     * @param address The peer.
+     * @param fresh Whether to resolve again even if a recent state is held.
+     * @param signer A session key of the peer, may be null.
+     * @return The peer's verified account state.
+     */
+    public AccountState resolve(PeerAddress address, boolean fresh, TypedKey signer)
+    {
         PeerCache.Entry cached = fresh ? null : this.peers.fresh(address);
         if(cached != null)
         {
             return cached.state();
         }
 
-        AccountState state = this.client.resolveAccountState(address);
+        AccountState state = this.client.resolveAccountState(address, signer);
         if(this.get(address) != null)
         {
             this.pin(state);
@@ -1365,17 +1566,15 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         long now = System.currentTimeMillis();
-        // The pin only moves forward, and every other field stays as the newest copy has it
         return this.change(address, contact ->
         {
             if(contact == null)
             {
-                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), ContactTrust.KNOWN, null, null, now, now, 0,
+                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), now, ContactTrust.KNOWN, null, null, now, now, 0,
                         state.getAccountId(), held(state));
             }
 
-            // The recovery key may replace what a thief signed (section 5.3)
-            boolean recovered = !state.extendsHead(contact.logSeq(), contact.logHash()) && AccountVerifier.overridesPin(state, contact.logSeq());
+            boolean recovered = !state.extendsHead(contact.logSeq(), contact.logHash()) && AccountVerifier.overridesPin(state, contact.logSeq(), contact.pinned());
             if((!state.extendsHead(contact.logSeq(), contact.logHash()) && !recovered) ||
                     (contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())))
             {
@@ -1383,7 +1582,8 @@ public final class ContactsMethods extends AbstractMethods
             }
 
             return state.getSeq() <= contact.logSeq() && !recovered && contact.accountId() != null ? contact : new Contact(address, state.getAccountKey(),
-                    state.getSeq(), state.getHash(), contact.trust(), contact.displayName(), contact.notes(), contact.added(), now, contact.verified(),
+                    state.getSeq(), state.getHash(), state.getSeq() == contact.logSeq() && !recovered ? contact.pinned() : now, contact.trust(), contact.displayName(),
+                    contact.notes(), contact.added(), now, contact.verified(),
                     state.getAccountId(), held(state));
         });
     }
@@ -1459,7 +1659,7 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         return this.change(card.address(), current -> current == null || current.displayName() != null ? current : new Contact(current.address(),
-                current.accountKey(), current.logSeq(), current.logHash(), current.trust(), card.displayName(), current.notes(), current.added(),
-                System.currentTimeMillis(), current.verified()));
+                current.accountKey(), current.logSeq(), current.logHash(), current.pinned(), current.trust(), card.displayName(), current.notes(),
+                current.added(), System.currentTimeMillis(), current.verified(), current.accountId(), current.addresses()));
     }
 }
