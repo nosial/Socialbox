@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.spaces;
 
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -133,7 +134,8 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
             throw invalid("The entry is malformed, for another space, or not signed");
         }
 
-        if(entry.seq() != this.seq + 1 || !Arrays.equals(entry.prev(), this.hash == null ? new byte[0] : this.hash))
+        if(entry.seq() != this.seq + 1 || entry.seq() >= ProtocolConstant.SPACE_LOG_MAX_ENTRIES.getValue() ||
+                !Arrays.equals(entry.prev(), this.hash == null ? new byte[0] : this.hash))
         {
             throw invalid("The entry does not extend the space's log");
         }
