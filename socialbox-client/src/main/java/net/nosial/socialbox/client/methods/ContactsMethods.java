@@ -37,6 +37,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.objects.contacts.Contact;
+import net.nosial.socialbox.objects.contacts.ContactRequest;
 import net.nosial.socialbox.objects.contacts.GrantCheck;
 import net.nosial.socialbox.objects.contacts.RelationshipEntry;
 import net.nosial.socialbox.objects.contacts.RelationshipHead;
@@ -761,6 +762,51 @@ public final class ContactsMethods extends AbstractMethods
      */
     public TrustGrant grant(PeerAddress peer, List<TrustScope> scopes, long expires)
     {
+        Issued issued = this.issue(peer, scopes, expires);
+        if(issued.fresh())
+        {
+            this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, Codec.toMap(this.passOf(issued.grant())),
+                    null, null, null, null, null));
+        }
+
+        return issued.grant();
+    }
+
+    /**
+     * Returns the contact pass to hand a peer on the first message this account writes to it, issuing its grant, unless
+     * the peer holds one already. Nothing is sent; the pass travels in the message's sealed summary, so it arrives with
+     * the message and a reply always gets through. Nothing is issued for this account itself, a server or a peer this
+     * account blocked.
+     *
+     * @param peer The peer.
+     * @return The pass, null if the peer needs none.
+     */
+    public ReachPass passFor(PeerAddress peer)
+    {
+        PeerAddress self = this.client.getAddress();
+        if(self == null || self.isHost() || peer.equals(self) || peer.isHost() || this.issued(peer) != null || this.isBlocked(peer))
+        {
+            return null;
+        }
+
+        // Another device that issued one meanwhile hands it with its own message
+        Issued issued = this.issue(peer, List.of(), 0);
+        return issued.fresh() ? this.passOf(issued.grant()) : null;
+    }
+
+    /**
+     * A grant written to {@code core.issued}, and whether this call wrote it (false when another device's newer grant was
+     * kept).
+     */
+    private record Issued(TrustGrant grant, boolean fresh)
+    {
+    }
+
+    /**
+     * Issues a trust grant and keeps it in the sealed {@code core.issued} collection, revoking the one the peer held.
+     */
+    private Issued issue(PeerAddress peer, List<TrustScope> scopes, long expires)
+    {
         PeerAddress self = this.client.requireAddress();
         if(peer.equals(self) || peer.isHost())
         {
@@ -790,31 +836,18 @@ public final class ContactsMethods extends AbstractMethods
 
         if(!Arrays.equals(written, encoded))
         {
-            return Codec.decode(Encoding.MSGPACK, written, TrustGrant.class);
+            return new Issued(Codec.decode(Encoding.MSGPACK, written, TrustGrant.class), false);
         }
 
-        ReachPass pass = ReachPass.create(this.client.settings().getReach().key(), ReachPassType.CONTACT, grant.grantUuid(), grant);
-        this.client.inbox().send(new MailDraft(InboxMessageType.CONTACT_GRANT, List.of(peer), null, null, null, null, Codec.toMap(pass), null,
-                null, null, null, null));
-        return grant;
+        return new Issued(grant, true);
     }
 
     /**
-     * Hands a peer this account interacts with directly a grant with a reach pass, unless it holds one already, so it
-     * can find and answer this account. Nothing happens for this account itself, a server or a peer
-     * this account blocked.
-     *
-     * @param peer The peer.
+     * Returns the contact reach pass of a grant this account issued.
      */
-    public void ensureReach(PeerAddress peer)
+    private ReachPass passOf(TrustGrant grant)
     {
-        PeerAddress self = this.client.getAddress();
-        if(self == null || self.isHost() || peer.equals(self) || peer.isHost() || this.issued(peer) != null || this.isBlocked(peer))
-        {
-            return;
-        }
-
-        this.grant(peer, List.of(), 0);
+        return ReachPass.create(this.client.settings().getReach().key(), ReachPassType.CONTACT, grant.grantUuid(), grant);
     }
 
     /**
@@ -1169,8 +1202,9 @@ public final class ContactsMethods extends AbstractMethods
     /**
      * Takes the trust grants peers sent this account. Each {@code core.grant} message whose signed stamp verifies is
      * opened, its grant checked against the grantor's account log (signed by one of its active sessions, made out by
-     * the sender to this account), kept in the sealed {@code core.grants} collection, and the message deleted. Anything
-     * else is left alone.
+     * the sender to this account), kept in the sealed {@code core.grants} collection, and the message deleted. The pass
+     * the first message of a peer carries in its summary is taken the same way, and that message stays. Anything else is
+     * left alone.
      *
      * @param entries The mailbox entries to look at.
      * @return The grants taken.
@@ -1182,35 +1216,30 @@ public final class ContactsMethods extends AbstractMethods
         List<MailboxEntry> done = new ArrayList<>();
         for(MailboxEntry entry : entries)
         {
-            if(entry.summary() == null || entry.summary().type() != InboxMessageType.CONTACT_GRANT || entry.stamp() == null ||
-                    !entry.verification().isVerified() || entry.stamp().sender().equals(self))
+            if(entry.summary() == null || entry.stamp() == null || !entry.verification().isVerified() || entry.stamp().sender().equals(self))
             {
                 continue;
             }
 
             try
             {
-                OpenedMessage message = this.client.inbox().open(entry);
-                // The grant comes with its contact reach pass, which the grantor's server checks when it is shown
-                ReachPass pass = Codec.convert(message.message().content(), ReachPass.class);
-                TrustGrant grant = pass == null || !pass.isWellFormed() || pass.type() != ReachPassType.CONTACT ? null : pass.grant();
-                PeerAddress grantor = message.message().from();
-                boolean valid = grant != null && grantor.equals(grant.grantor()) && self.equals(grant.grantee()) &&
-                        grant.check(this.resolve(grantor, true, entry.stamp().signer()), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) == GrantStatus.VALID;
-                done.add(entry);
-                if(!valid)
+                if(entry.summary().type() != InboxMessageType.CONTACT_GRANT)
                 {
+                    // The first message a peer writes carries its pass in the signed summary; the message stays
+                    TrustGrant grant = entry.summary().pass() == null ? null : this.takePass(entry.summary().pass(), entry.stamp().sender(), entry.stamp().signer());
+                    if(grant != null)
+                    {
+                        taken.add(grant);
+                    }
+
                     continue;
                 }
 
-                // The newest grant of a grantor is kept, also when another device took one meanwhile
-                byte[] encoded = Codec.encode(Encoding.MSGPACK, pass);
-                byte[] written = this.client.sync().update(GRANTS, grantor.toString(), current ->
-                {
-                    ReachPass stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, ReachPass.class);
-                    return stored == null || stored.grant() == null || stored.grant().issued() <= grant.issued() ? encoded : current;
-                });
-                if(Arrays.equals(written, encoded))
+                OpenedMessage message = this.client.inbox().open(entry);
+                // The grant comes with its contact reach pass, which the grantor's server checks when it is shown
+                done.add(entry);
+                TrustGrant grant = this.takePass(Codec.convert(message.message().content(), ReachPass.class), message.message().from(), entry.stamp().signer());
+                if(grant != null)
                 {
                     taken.add(grant);
                 }
@@ -1227,6 +1256,141 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         return taken;
+    }
+
+    /**
+     * Takes a contact pass a peer handed this account, after checking its grant against the grantor's account log
+     * (signed by one of its active sessions, made out by the grantor to this account), and keeps it in the sealed
+     * {@code core.grants} collection. The newest grant of a grantor is kept, also when another device took one meanwhile.
+     *
+     * @param pass The pass, may be null.
+     * @param grantor Who handed it, as signed by the message or request it came with.
+     * @param signer The session key that signed the message or request, which lets this account see a hidden grantor.
+     * @return The grant, null if the pass is not one this account can take or an older one than it holds.
+     */
+    TrustGrant takePass(ReachPass pass, PeerAddress grantor, TypedKey signer)
+    {
+        PeerAddress self = this.client.requireAddress();
+        TrustGrant grant = pass == null || !pass.isWellFormed() || pass.type() != ReachPassType.CONTACT ? null : pass.grant();
+        if(grant == null || !grantor.equals(grant.grantor()) || !self.equals(grant.grantee()) ||
+                grant.check(this.resolve(grantor, true, signer), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) != GrantStatus.VALID)
+        {
+            return null;
+        }
+
+        byte[] encoded = Codec.encode(Encoding.MSGPACK, pass);
+        byte[] written = this.client.sync().update(GRANTS, grantor.toString(), current ->
+        {
+            ReachPass stored = current == null ? null : Codec.decode(Encoding.MSGPACK, current, ReachPass.class);
+            return stored == null || stored.grant() == null || stored.grant().issued() <= grant.issued() ? encoded : current;
+        });
+        return Arrays.equals(written, encoded) ? grant : null;
+    }
+
+    // Contact requests
+
+    /**
+     * Asks someone known only by address for first contact, handing them this account's contact pass. Their server
+     * answers the same whether or not anyone holds the address, so this tells nothing; the account shows up once its
+     * owner accepts and its own pass arrives.
+     *
+     * @param address The address.
+     * @param note A short plain text note, may be null.
+     * @throws IllegalArgumentException If the address is this account, a server or a bot, or the note is too long.
+     */
+    public void request(PeerAddress address, String note)
+    {
+        PeerAddress self = this.client.requireAddress();
+        if(address.equals(self) || address.isHost() || address.isBot())
+        {
+            throw new IllegalArgumentException("Contact requests go to other people");
+        }
+
+        if(note != null && note.length() > ProtocolConstant.CONTACT_REQUEST_MAX_NOTE.getValue())
+        {
+            throw new IllegalArgumentException("The note is longer than " + ProtocolConstant.CONTACT_REQUEST_MAX_NOTE.getValue() + " characters");
+        }
+
+        // Asking again hands the same pass, so repeated requests never pile up revocations
+        TrustGrant held = this.issued(address);
+        TrustGrant grant = held != null ? held : this.issue(address, List.of(), 0).grant();
+        this.client.originOf(address.domain()).call(StandardMethod.INBOX_REQUEST, parameters("recipient", address, "pass", this.passOf(grant),
+                "note", note), Boolean.class);
+    }
+
+    /**
+     * Lists the contact requests in the mailbox, newest first. Sync the inbox first.
+     *
+     * @return The request entries.
+     */
+    public List<MailboxEntry> listRequests()
+    {
+        return this.client.inbox().listEntries().stream().filter(entry -> entry.summary() != null &&
+                entry.summary().type() == InboxMessageType.CONTACT_REQUEST && entry.verification().isVerified()).toList();
+    }
+
+    /**
+     * Accepts a contact request: the requester's pass is checked against its account log and kept, the requester added
+     * to the address book, and this account's own pass handed back, so both can write. The request leaves the mailbox.
+     * A request this account's own server did not seal, whose pass does not hold, or from someone this account blocked
+     * is dropped instead.
+     *
+     * @param entry The request entry.
+     * @return The requester, null if the request was dropped.
+     */
+    public PeerAddress acceptRequest(MailboxEntry entry)
+    {
+        ContactRequest request = this.openRequest(entry);
+        PeerAddress requester = request == null ? null : request.pass().grant().grantor();
+        TrustGrant taken = requester == null || this.isBlocked(requester) ? null : this.takePass(request.pass(), requester, request.pass().grant().signer());
+        this.client.inbox().deleteForGood(List.of(entry));
+        if(taken == null)
+        {
+            return null;
+        }
+
+        this.remember(requester);
+        if(this.issued(requester) == null)
+        {
+            this.grant(requester, List.of(), 0);
+        }
+
+        return requester;
+    }
+
+    /**
+     * Declines a contact request. It leaves the mailbox, and the requester is told nothing.
+     *
+     * @param entry The request entry.
+     */
+    public void declineRequest(MailboxEntry entry)
+    {
+        this.client.inbox().deleteForGood(List.of(entry));
+    }
+
+    /**
+     * Opens a contact request sealed by this account's own server.
+     *
+     * @return The request, null if it is not one.
+     */
+    private ContactRequest openRequest(MailboxEntry entry)
+    {
+        PeerAddress self = this.client.requireAddress();
+        if(entry.summary() == null || entry.summary().type() != InboxMessageType.CONTACT_REQUEST || entry.stamp() == null ||
+                !entry.verification().isVerified() || !entry.stamp().sender().equals(PeerAddress.host(self.domain())))
+        {
+            return null;
+        }
+
+        try
+        {
+            ContactRequest request = Codec.convert(this.client.inbox().open(entry).message().content(), ContactRequest.class);
+            return request == null || request.pass() == null || request.pass().grant() == null ? null : request;
+        }
+        catch(SocialboxException | CryptographyException | IllegalArgumentException e)
+        {
+            return null;
+        }
     }
 
     /**
