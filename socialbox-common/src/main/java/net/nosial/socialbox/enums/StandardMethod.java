@@ -421,6 +421,11 @@ public enum StandardMethod implements NamedEnumInterface
     INBOX_DELIVER("inboxDeliver", FunctionSet.INBOX),
 
     /**
+     * Asks a local account for first contact with the caller's contact pass, which its server seals into a request
+     */
+    INBOX_REQUEST("inboxRequest", FunctionSet.INBOX),
+
+    /**
      * Lists the mailbox's items (sealed keys and summaries) changed after a cursor.
      */
     INBOX_LIST("inboxList", FunctionSet.INBOX),
