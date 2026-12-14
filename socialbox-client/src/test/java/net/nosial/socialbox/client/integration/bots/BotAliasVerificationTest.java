@@ -68,7 +68,7 @@ public class BotAliasVerificationTest extends ChatTestSupport
         // An invitation to a "bridged" chat from someone who is no bot is void
         ChatInvite invite = new ChatInvite(ChatType.DIRECT, null, Uuids.generate(), ChatCryptography.generateKey(), 1, null, null, null, null,
                 SpaceRole.MEMBER, null, alice.address(), JOHN, null);
-        alice.client().inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(bob.address()), null, null, "Chat", null, null,
+        alice.client().inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(bob.address()), null, null, "Chat", null,
                 Codec.toMap(invite), null, null, null, null, null));
         OpenedMessage forgedInvite = eventually(() ->
         {

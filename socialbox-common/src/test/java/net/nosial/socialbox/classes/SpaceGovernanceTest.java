@@ -160,7 +160,7 @@ public class SpaceGovernanceTest
         BoardState deleted = state.apply(board(state, OWNER, BoardEntryType.DELETE, null, null, null));
         assertTrue(deleted.isDeleted());
         assertNotNull(BoardRules.checkEntry(deleted, board(deleted, OWNER, BoardEntryType.SETTINGS, null, null, null)));
-        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, OWNER, BoardContent.of("x", null, null, null), KEY);
+        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, OWNER, BoardContent.of("x", null, null), KEY);
         assertNotNull(BoardRules.checkItem(deleted, post, null, 0));
         BoardState personal = BoardState.personal(BoardAddress.parse("!alice@coffee.com"));
         assertNotNull(BoardRules.checkEntry(personal, BoardEntry.create(personal.getBoard(), personal, BoardEntryType.DELETE, OWNER, null, null, null,

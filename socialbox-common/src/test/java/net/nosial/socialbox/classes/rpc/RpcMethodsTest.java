@@ -37,6 +37,9 @@ public class RpcMethodsTest
         assertEquals(0, RpcMethods.entry(StandardMethod.REPORTS_CREATE).ordinal());
         assertEquals(0xb5a0c0de00000009L, RpcMethods.interfaceOf(FunctionSet.MANAGEMENT));
         assertEquals(17, RpcMethods.entry(StandardMethod.MANAGEMENT_LIST_LOG).ordinal());
+        assertEquals(0xb5a0c0de0000000aL, RpcMethods.interfaceOf(FunctionSet.P2P));
+        assertEquals(0, RpcMethods.entry(StandardMethod.P2P_SIGNAL).ordinal());
+        assertEquals(3, RpcMethods.entry(StandardMethod.P2P_GET_ICE_SERVERS).ordinal());
         for(FunctionSet set : FunctionSet.values())
         {
             if(set != FunctionSet.UNKNOWN)

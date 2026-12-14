@@ -71,7 +71,7 @@ public class BoardRulesTest
         BoardSettings local = new BoardSettings("Technology", null, state.getSettings().posting(), true, true, true, false, true);
         state = append(state, OWNER, BoardEntryType.SETTINGS, null, null, null, local);
         assertFalse(BoardRules.canPost(state, REMOTE));
-        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, REMOTE, BoardContent.of("Hi", null, null, null), KEY);
+        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, REMOTE, BoardContent.of("Hi", null, null), KEY);
         assertNotNull(BoardRules.checkItem(state, post, null, 0));
     }
 
@@ -251,14 +251,14 @@ public class BoardRulesTest
     public void testLibrary()
     {
         BoardState state = created(BoardSettings.community("Technology", null));
-        BoardItem file = BoardItem.create(BOARD, BoardItemType.FILE, null, null, VISITOR, BoardContent.of(null, null, null, null), KEY);
+        BoardItem file = BoardItem.create(BOARD, BoardItemType.FILE, null, null, VISITOR, BoardContent.of(null, null, null), KEY);
         assertNull(BoardRules.checkItem(state, file, null, 1));
         assertNotNull(BoardRules.checkItem(state, file, null, 2));
 
         BoardSettings noMedia = new BoardSettings("Technology", null, state.getSettings().posting(), true, true, false, true, true);
         state = append(state, OWNER, BoardEntryType.SETTINGS, null, null, null, noMedia);
         assertNotNull(BoardRules.checkItem(state, file, null, 1));
-        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, VISITOR, BoardContent.of("Hi", null, null, null), KEY);
+        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, VISITOR, BoardContent.of("Hi", null, null), KEY);
         assertNull(BoardRules.checkItem(state, post, null, 0));
     }
 
@@ -338,12 +338,12 @@ public class BoardRulesTest
     {
         BoardState state = created(new BoardSettings("Technology", null, SpacePosting.EVERYONE, true, true, true, true, true,
                 BoardSettings.DEFAULT_CLEANUP, null, 60));
-        BoardContent link = BoardContent.of(null, "see https://example.com", null, List.of());
+        BoardContent link = BoardContent.of(null, "see https://example.com", List.of());
         long now = 1_000_000;
 
-        assertEquals(0, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, "hello", null, List.of()), null, now));
+        assertEquals(0, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, "hello", List.of()), null, now));
         assertEquals(60_000, BoardRules.newcomerWait(state, VISITOR, link, null, now));
-        assertEquals(60_000, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, null, "<a href=\"x\">x</a>", List.of()), null, now));
+        assertEquals(60_000, BoardRules.newcomerWait(state, VISITOR, BoardContent.of(null, "<a href=\"https://example.com\">x</a>", List.of()), null, now));
         assertEquals(0, BoardRules.newcomerWait(state, VISITOR, link, now - 60_000, now));
         assertEquals(0, BoardRules.newcomerWait(state, OWNER, link, null, now));
     }

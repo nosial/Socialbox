@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class PrivateChatTest extends ChatTestSupport
@@ -54,6 +55,51 @@ public class PrivateChatTest extends ChatTestSupport
         alice.client().chats().removeMember(chat, bob.address(), false);
         alice.client().chats().send(chat, ChatContent.text("After the rekey"), null);
         assertError(StandardError.ACCESS_INVALID, () -> bob.client().chats().readPrivate(chat));
+    }
+
+    /**
+     * A private chat hosted on sugar.com gets a member from each other server, then everyone posts at the same time.
+     * Every member decrypts the same complete history.
+     */
+    @Test
+    public void testMembersFromEveryServer()
+    {
+        int messages = 3;
+        TestUser alice = this.register("alice", TestServers.SUGAR);
+        ChatAddress chat = alice.client().chats().createPrivate(TestServers.SUGAR, ChatSettings.privateGroup("Everywhere", null));
+        List<TestUser> members = new ArrayList<>(List.of(alice));
+        for(String domain : TestServers.ALL)
+        {
+            if(!domain.equals(TestServers.SUGAR))
+            {
+                TestUser member = this.register("member", domain);
+                alice.client().chats().invite(chat, member.address());
+                member.client().chats().acceptInvite(this.awaitMessage(member, InboxMessageType.CHAT_INVITE));
+                members.add(member);
+            }
+        }
+
+        parallel(members.size(), index ->
+        {
+            for(int i = 0; i < messages; i++)
+            {
+                members.get(index).client().chats().send(chat, ChatContent.text(index + ":" + i), null);
+            }
+
+            return null;
+        });
+
+        parallel(members.size(), index ->
+        {
+            PrivateChatView view = members.get(index).client().chats().readPrivate(chat);
+            assertEquals(members.size() * messages, view.messages().size());
+            for(TestUser member : members)
+            {
+                assertNotEquals(SpaceRole.VISITOR, view.state().roleOf(member.address()));
+            }
+
+            return null;
+        });
     }
 
     @Test

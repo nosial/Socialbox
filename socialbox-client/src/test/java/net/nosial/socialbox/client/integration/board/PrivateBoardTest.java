@@ -180,7 +180,7 @@ public class PrivateBoardTest extends SocialboxTestCase
      */
     private static BoardRecord datedPost(TestUser user, BoardAddress board, SigningKeyPair key, String title, long time)
     {
-        var content = BoardContent.of(title, null, null, List.of());
+        var content = BoardContent.of(title, null, List.of());
         byte[] hash = Cryptography.hash(Codec.encode(
                 Encoding.MSGPACK, content));
         UUID id = Uuids.generate();

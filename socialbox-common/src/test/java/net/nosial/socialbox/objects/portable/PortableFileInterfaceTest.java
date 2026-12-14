@@ -59,8 +59,8 @@ public class PortableFileInterfaceTest
     public void testPost()
     {
         Author alice = Author.create();
-        BoardContent original = BoardContent.of("Hello", "First", null, List.of());
-        BoardContent edited = BoardContent.of("Hello", "First, edited", null, List.of());
+        BoardContent original = BoardContent.of("Hello", "First", List.of());
+        BoardContent edited = BoardContent.of("Hello", "First, edited", List.of());
         BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, ALICE, original, alice.session());
         BoardItem edit = BoardItem.create(BOARD, BoardItemType.EDIT, post.itemUuid(), post.itemUuid(), ALICE, edited, alice.session());
         PostFileInterface file = new PostFileInterface(BOARD, false, List.of(new PostFileInterface.Signed(encode(post), null, encode(edit), BoardItem.encode(edited))),
@@ -72,7 +72,7 @@ public class PortableFileInterfaceTest
         assertEquals("First, edited", PostFileInterface.contentOf(post2.items().getFirst()).text());
         assertCryptography(() -> PortableFileInterface.read(file.toBytes("secret"), "wrong"));
 
-        byte[] tampered = encode(BoardContent.of("Hello", "Something else", null, List.of()));
+        byte[] tampered = encode(BoardContent.of("Hello", "Something else", List.of()));
         assertFalse(new PostFileInterface(BOARD, false, List.of(new PostFileInterface.Signed(encode(post), null, encode(edit), tampered)), List.of(alice.proof()),
                 List.of(), 0).check());
         assertFalse(new PostFileInterface(BOARD, false, file.items(), List.of(), List.of(), 0).check());

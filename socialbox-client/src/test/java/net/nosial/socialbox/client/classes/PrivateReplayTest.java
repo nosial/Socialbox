@@ -488,7 +488,7 @@ public class PrivateReplayTest
 
         private void item(PeerAddress author, BoardItemType type, UUID parent, UUID root, long time, SigningKeyPair key)
         {
-            BoardContent content = type == BoardItemType.DELETE ? null : BoardContent.of("t", "x" + this.random.nextInt(100), null, List.of());
+            BoardContent content = type == BoardItemType.DELETE ? null : BoardContent.of("t", "x" + this.random.nextInt(100), List.of());
             byte[] hash = Cryptography.hash(content == null ? new byte[0] : Codec.encode(Encoding.MSGPACK, content));
             BoardItem unsigned = new BoardItem(BOARD, Uuids.generate(), type, parent, root, author, hash, time, key.publicKey(), new byte[0]);
             BoardItem item = new BoardItem(BOARD, unsigned.itemUuid(), type, parent, root, author, hash, time, key.publicKey(), key.sign(unsigned.tbs()));

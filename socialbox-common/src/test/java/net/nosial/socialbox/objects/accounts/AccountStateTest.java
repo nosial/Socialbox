@@ -1,6 +1,8 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.exceptions.VerificationException;
@@ -10,8 +12,10 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import org.junit.jupiter.api.Test;
 
+import java.util.HexFormat;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -71,7 +75,7 @@ public class AccountStateTest
 
         AccountLogEntry otherAccount = AccountLogEntry.genesis(PeerAddress.parse("jane@example.com"), account,
                 KeyExchangeKeyPair.generate().publicKey());
-        assertInvalid(() -> AccountState.replay(ADDRESS, List.of(otherAccount)));
+        assertInvalid(() -> AccountVerifier.requireHeld(AccountState.replay(ADDRESS, List.of(otherAccount)), ADDRESS));
     }
 
     @Test
@@ -134,6 +138,103 @@ public class AccountStateTest
         AccountLogEntry dated = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
                 entry.members(), null, null, 0, future, entry.signer(), account.sign(unsigned.tbs()));
         assertInvalid(() -> state.apply(dated));
+    }
+
+    @Test
+    public void testMoveKeepsIdentityAndOrigin()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        AccountState state = genesis(account);
+        byte[] id = state.getAccountId();
+        PeerAddress moved = PeerAddress.parse("john@teapot.com");
+
+        // A move must leave the domain, and only account or recovery keys sign one
+        AccountState before = state;
+        assertInvalid(() -> before.apply(AccountLogEntry.move(before, PeerAddress.parse("johnny@example.com"), account)));
+        assertInvalid(() -> before.apply(AccountLogEntry.move(before, moved, SigningKeyPair.generate())));
+
+        state = state.apply(AccountLogEntry.move(state, moved, account));
+        assertEquals(moved, state.getAddress());
+        assertEquals(ADDRESS, state.getOrigin());
+        assertTrue(state.isKnownAddress(ADDRESS));
+        assertEquals(ADDRESS, state.getAddressAt(0));
+        assertEquals(moved, state.getAddressAt(1));
+        assertArrayEquals(id, state.getAccountId());
+
+        // Later entries carry the new address; the old one is refused
+        AccountState after = state;
+        assertInvalid(() -> after.apply(add(after, account, SigningKeyPair.generate().publicKey())));
+        state = state.apply(AccountLogEntry.create(state, moved, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
+                KeyExchangeKeyPair.generate().publicKey(), null, account));
+        assertEquals(2, state.getSeq());
+    }
+
+    @Test
+    public void testAccountIdVector()
+    {
+        byte[] genesisHash = new byte[32];
+        for(int i = 0; i < 32; i++)
+        {
+            genesisHash[i] = (byte) i;
+        }
+
+        assertEquals("60d5b9bcd76ccdfebb382abb87c8061e8499bbeb1801c36ae5d548fc68cc820d", HexFormat.of().formatHex(AccountState.accountId(genesisHash)));
+    }
+
+    @Test
+    public void testRecoveryKeyOverridesWithinWindow()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        SigningKeyPair recovery = SigningKeyPair.generate();
+        AccountState state = genesis(account);
+        state = state.apply(entry(state, account, AccountLogEntryType.RECOVERY_KEY_SET, recovery.publicKey()));
+        AccountState fork = state;
+
+        // A thief with the identity file moves the account away
+        AccountState stolen = fork.apply(AccountLogEntry.move(fork, PeerAddress.parse("john@evil.com"), account));
+
+        // The recovery key signs only its own entry types
+        assertInvalid(() -> fork.apply(add(fork, recovery, SigningKeyPair.generate().publicKey())));
+
+        SigningKeyPair newAccount = SigningKeyPair.generate();
+        // Dated a second later, since an override must come after the entry it replaces
+        AccountState recovered = fork.apply(dated(AccountLogEntry.create(fork, ADDRESS, AccountLogEntryType.ACCOUNT_KEY_ROTATE, newAccount.publicKey(),
+                SyncCryptography.accountKexKeyPair(ADDRESS, newAccount).publicKey(), null, recovery), System.currentTimeMillis() + 1_000, recovery));
+        assertEquals(newAccount.publicKey(), recovered.getAccountKey());
+        assertEquals(AccountVerifier.Fork.RECOVERED, AccountVerifier.resolve(stolen, recovered));
+        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq()));
+
+        // The thief's branch never overrides the owner's, and two account-signed branches are equivocation
+        assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(recovered, stolen));
+        AccountState other = fork.apply(add(fork, account, SigningKeyPair.generate().publicKey()));
+        assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(stolen, other));
+        assertEquals(AccountVerifier.Fork.EXTENDS, AccountVerifier.resolve(fork, stolen));
+    }
+
+    @Test
+    public void testOverrideWindowCloses()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        SigningKeyPair recovery = SigningKeyPair.generate();
+        long start = System.currentTimeMillis() - ProtocolConstant.OVERRIDE_WINDOW.getValue() - 60_000;
+        AccountLogEntry genesis = dated(AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey()), start, account);
+        AccountState state = AccountState.replay(ADDRESS, List.of(genesis));
+        state = state.apply(dated(entry(state, account, AccountLogEntryType.RECOVERY_KEY_SET, recovery.publicKey()), start, account));
+        AccountState fork = state;
+        AccountState old = fork.apply(dated(add(fork, account, SigningKeyPair.generate().publicKey()), start, account));
+        AccountState late = fork.apply(entry(fork, recovery, AccountLogEntryType.RECOVERY_KEY_SET, SigningKeyPair.generate().publicKey()));
+        assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(old, late));
+    }
+
+    /**
+     * Signs an entry again with another time.
+     */
+    private static AccountLogEntry dated(AccountLogEntry entry, long time, SigningKeyPair signer)
+    {
+        AccountLogEntry unsigned = new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(),
+                entry.members(), entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), time, entry.signer(), new byte[0]);
+        return new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(), entry.members(),
+                entry.blocksHead(), entry.revocationsHead(), entry.chainFrom(), time, entry.signer(), signer.sign(unsigned.tbs()));
     }
 
     /**

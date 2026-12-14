@@ -51,7 +51,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Generation generation = mallory.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Wire money", 1, null, null,
-                Codec.toMap(new MailContent("Urgent", null)), null, null);
+                Codec.toMap(new MailContent("Urgent")), null, null);
         Delivery forged = InboxCryptography.seal(alice.address(), mallory.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
                 generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Wire money", 1, "Urgent", 0, id, id, null), message, mallory.client().transparency().witness(bob.address(), null));
         assertEquals(DeliveryStatus.DELIVERED, mallory.client().inbox().send(List.of(forged)).getFirst().status());
@@ -125,7 +125,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "x", 7, null, null,
-                Codec.toMap(new MailContent("x", null)), Shareable.files(List.of(elsewhere)), null);
+                Codec.toMap(new MailContent("x")), Shareable.files(List.of(elsewhere)), null);
         alice.client().inbox().send(List.of(InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(),
                 generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", 7, "x", 1, id, id, null),
                 message, alice.client().transparency().witness(bob.address(), null))));
@@ -147,7 +147,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Generation generation = state.getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Hello", 1, null, null,
-                Codec.toMap(new MailContent("Hello", null)), null, null);
+                Codec.toMap(new MailContent("Hello")), null, null);
         Witness honest = alice.client().transparency().witness(bob.address(), state);
         Witness split = new Witness(honest.author(), new AccountLogHead(state.getSeq(), Cryptography.hash(new byte[]{7})), honest.authorSize(),
                 honest.authorRoot(), honest.peerSize(), honest.peerRoot());

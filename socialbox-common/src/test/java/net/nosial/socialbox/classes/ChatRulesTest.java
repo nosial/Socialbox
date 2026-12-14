@@ -1,7 +1,6 @@
 package net.nosial.socialbox.classes;
 
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
-import net.nosial.socialbox.enums.chats.ChatEntityType;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceJoin;
@@ -12,7 +11,6 @@ import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
-import net.nosial.socialbox.objects.chats.ChatEntity;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
@@ -174,9 +172,9 @@ public class ChatRulesTest
     @Test
     public void testDirectRekeyCarriesAFullKeyForALaterEpoch()
     {
-        ChatContent good = new ChatContent(null, null, null, null, null, null, new byte[32], 2, null);
-        ChatContent shortKey = new ChatContent(null, null, null, null, null, null, new byte[5], 2, null);
-        ChatContent firstEpoch = new ChatContent(null, null, null, null, null, null, new byte[32], 1, null);
+        ChatContent good = new ChatContent(null, null, null, null, null, new byte[32], 2, null);
+        ChatContent shortKey = new ChatContent(null, null, null, null, null, new byte[5], 2, null);
+        ChatContent firstEpoch = new ChatContent(null, null, null, null, null, new byte[32], 1, null);
         ChatMessage rekey = ChatMessage.create("direct:00", MEMBER, ChatMessageType.REKEY, null, null, good, KEY);
         assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, good, null));
         assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, shortKey, null));
@@ -188,8 +186,7 @@ public class ChatRulesTest
     {
         ChatState state = created(CHAT, new ChatSettings("Lounge", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 0, true, true, true,
                 ChatSettings.DEFAULT_CLEANUP, null, 60));
-        ChatContent link = new ChatContent("look", List.of(new ChatEntity(ChatEntityType.LINK, 0, 4, "https://example.com", null)), null, null,
-                null, null, null, 0, null);
+        ChatContent link = ChatContent.text("look at https://example.com");
         long now = 1_000_000;
 
         assertEquals(0, ChatRules.newcomerWait(state, MEMBER, ChatContent.text("hello"), now, now));

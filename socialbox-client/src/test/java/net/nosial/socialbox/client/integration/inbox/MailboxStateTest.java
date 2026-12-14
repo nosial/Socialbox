@@ -91,7 +91,7 @@ public class MailboxStateTest extends SocialboxTestCase
         byte[] content = Cryptography.randomBytes(2_000);
         Files.write(source, content);
         FileEntry file = alice.client().files().upload(source, "notes.bin", "application/octet-stream", null);
-        alice.client().inbox().send(new MailDraft(InboxMessageType.MAIL, List.of(bob.address()), null, null, "Keep this", "Archive me", null, null,
+        alice.client().inbox().send(new MailDraft(InboxMessageType.MAIL, List.of(bob.address()), null, null, "Keep this", "Archive me", null,
                 Shareable.files(List.of(file.reference())), null, null, null, null));
         MailboxEntry entry = bob.client().inbox().sync().getFirst();
 

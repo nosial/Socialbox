@@ -77,7 +77,7 @@ public class InvitationsTest extends ChatTestSupport
         }, DirectChat.ACTIVE::equals);
 
         // A refusal sent after accepting (a misbehaving client) is ignored by the inviter
-        bob.client().inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(alice.address()), null, null, null, null, null,
+        bob.client().inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(alice.address()), null, null, null, null,
                 Map.of("chat_uuid", chat.chatUuid()), null, null, null, null, null));
         alice.client().chats().applyDecline(this.awaitMessage(alice, InboxMessageType.CHAT_DECLINE));
         assertEquals(DirectChat.ACTIVE, alice.client().chats().direct(chat.chatUuid()).chat().state());

@@ -212,7 +212,7 @@ public class InboxCryptographyTest
         UUID id = Uuids.generate();
         FileReference attachment = new FileReference(ALICE.toString(), UUID.randomUUID(), FileCryptography.generateKey(), "a.txt", "text/plain", 10, 65536);
         return new Message(InboxMessageType.MAIL, id, id, ALICE, List.of(JOHN), null, null, "Hi", 1234, null, null,
-                Codec.toMap(new MailContent("Hello", null)), Shareable.files(List.of(attachment)), null);
+                Codec.toMap(new MailContent("Hello")), Shareable.files(List.of(attachment)), null);
     }
 
     /**

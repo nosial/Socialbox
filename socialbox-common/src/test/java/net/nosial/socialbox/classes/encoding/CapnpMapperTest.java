@@ -130,7 +130,7 @@ public class CapnpMapperTest
         Map<String, Object> subscribe = Map.of("listener", new CapabilityIndex(0), "types", List.of("files"));
         RpcMethods.writeParams(StandardMethod.UPDATES_SUBSCRIBE, subscribe, params.initRoot(AnyPointer.factory));
         Record read = RpcMethods.readParams(StandardMethod.UPDATES_SUBSCRIBE, params.getRoot(AnyPointer.factory).asReader());
-        assertEquals("UpdatesSubscribeParameters[listener=CapabilityIndex[index=0], streams=null, types=[files]]", read.toString());
+        assertEquals("UpdatesSubscribe[listener=CapabilityIndex[index=0], streams=null, types=[files]]", read.toString());
     }
 
     @Test
