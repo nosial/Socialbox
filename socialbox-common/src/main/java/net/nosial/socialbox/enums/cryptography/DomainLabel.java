@@ -33,6 +33,11 @@ public enum DomainLabel
     ACCOUNT_LOG_ENTRY("account-log-entry"),
 
     /**
+     * An account's identity, the hash of its genesis entry's hash, which never changes when the account moves.
+     */
+    ACCOUNT_ID("account-id"),
+
+    /**
      * A host key endorsed by another host key.
      */
     HOST_KEY_ENDORSEMENT("host-key-endorsement"),
@@ -341,6 +346,21 @@ public enum DomainLabel
     CHAT_TYPING("chat-typing"),
 
     /**
+     * A signal of a device to the devices of a call, signed by the device's session (p2p section 2)
+     */
+    P2P_SIGNAL("p2p-signal"),
+
+    /**
+     * A broadcast signal of a call, sealed under the scope's key (p2p section 2.2)
+     */
+    P2P_SEAL("p2p-seal"),
+
+    /**
+     * A directed signal of a call, sealed to the receiving device's call key (p2p section 2.2)
+     */
+    P2P_DIRECT("p2p-direct"),
+
+    /**
      * A public chat's roster event (someone joined or left), signed by its origin's host key
      */
     CHAT_ROSTER("chat-roster"),
@@ -364,6 +384,11 @@ public enum DomainLabel
      * The per-account key a server derives to blind the addresses an account blocks
      */
     BLOCK_SALT("block-salt"),
+
+    /**
+     * The token of a reach pass, a MAC under the account's reach key
+     */
+    REACH_PASS("reach-pass"),
 
     /**
      * The expansion of a key encapsulation seed into its ML-KEM seed and X25519 private key.
