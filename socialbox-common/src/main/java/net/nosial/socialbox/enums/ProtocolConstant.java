@@ -108,7 +108,30 @@ public enum ProtocolConstant implements LimitInterface
     /**
      * Elements of one text field of markup.
      */
-    MARKUP_MAX_ELEMENTS(2_000);
+    MARKUP_MAX_ELEMENTS(2_000),
+
+    /**
+     * Entries one account log may hold. Verifiers refuse a longer log, so an account cannot make its readers verify
+     * without end.
+     */
+    ACCOUNT_LOG_MAX_ENTRIES(4_096),
+
+    /**
+     * Entries one space's governance log may hold, for the same reason.
+     */
+    SPACE_LOG_MAX_ENTRIES(1_000_000),
+
+    /**
+     * Refills a client works for at one server in 12 hours. Servers offer no more, and a client refuses past it, so a
+     * server cannot spend a client's power on proofs of work.
+     */
+    MAX_REFILLS(4),
+
+    /**
+     * How old signed server information may be (ms, 7 days). Servers sign it afresh every hour, so an older copy is a
+     * replay that could hold back changed properties or capabilities.
+     */
+    SERVER_INFO_MAX_AGE(7L * 24 * 3600 * 1000);
 
     private final long value;
 
