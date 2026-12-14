@@ -39,12 +39,25 @@ import java.util.UUID;
  * @param clientVersion The client version.
  * @param archiveKeys The archive keys of the generations the session knew, oldest first (null where unknown); null if
  *                    not exported.
+ * @param origin The address the account was created with, which its key derivations bind; null when it never moved.
  */
 public record SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
                           byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
                           List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
-                          String clientVersion, List<byte[]> archiveKeys)
+                          String clientVersion, List<byte[]> archiveKeys, PeerAddress origin)
 {
+    /**
+     * Creates the session file of an account that never moved.
+     */
+    public SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
+                       byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
+                       List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
+                       String clientVersion, List<byte[]> archiveKeys)
+    {
+        this(address, domain, transport, sessionUuid, clientToServerKey, serverToClientKey, seq, identityKey, encryptionKey, rootSecrets, syncHeads,
+                logHead, clientName, clientVersion, archiveKeys, null);
+    }
+
     /**
      * Returns this session file without its archive keys.
      *
@@ -54,7 +67,7 @@ public record SessionFile(PeerAddress address, String domain, TransportType tran
     {
         return new SessionFile(this.address, this.domain, this.transport, this.sessionUuid, this.clientToServerKey, this.serverToClientKey,
                 this.seq, this.identityKey, this.encryptionKey, this.rootSecrets, this.syncHeads, this.logHead, this.clientName,
-                this.clientVersion, null);
+                this.clientVersion, null, this.origin);
     }
 
     /**
