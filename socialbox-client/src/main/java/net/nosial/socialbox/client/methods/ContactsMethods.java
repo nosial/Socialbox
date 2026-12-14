@@ -1196,7 +1196,7 @@ public final class ContactsMethods extends AbstractMethods
                 TrustGrant grant = pass == null || !pass.isWellFormed() || pass.type() != ReachPassType.CONTACT ? null : pass.grant();
                 PeerAddress grantor = message.message().from();
                 boolean valid = grant != null && grantor.equals(grant.grantor()) && self.equals(grant.grantee()) &&
-                        grant.check(this.resolve(grantor, true), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) == GrantStatus.VALID;
+                        grant.check(this.resolve(grantor, true, entry.stamp().signer()), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) == GrantStatus.VALID;
                 done.add(entry);
                 if(!valid)
                 {
