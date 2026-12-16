@@ -1183,7 +1183,7 @@ public final class InboxMethods extends AbstractMethods
 
         try
         {
-            state = stamp.sender().equals(self) ? this.client.resolveOwnState() : this.client.contacts().resolve(stamp.sender());
+            state = stamp.sender().equals(self) ? this.client.resolveOwnState() : this.client.contacts().resolve(stamp.sender(), false, stamp.signer());
         }
         catch(VerificationException e)
         {
