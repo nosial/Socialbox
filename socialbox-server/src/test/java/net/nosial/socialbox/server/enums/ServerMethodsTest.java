@@ -69,7 +69,7 @@ public class ServerMethodsTest
     {
         assertEquals(Set.of(ServerMethod.ACCOUNTS_GET_SELF, ServerMethod.NOTIFICATIONS_MUTE, ServerMethod.NOTIFICATIONS_LIST_MUTED, ServerMethod.ACCOUNTS_GET_USAGE,
                 ServerMethod.FILES_DELETE, ServerMethod.FILES_GRANT, ServerMethod.FILES_REVOKE, ServerMethod.FILES_LIST_GRANTS,
-                ServerMethod.BOARDS_GET_MY_VOTES, ServerMethod.BOARDS_CREATE, ServerMethod.BOARDS_APPEND, ServerMethod.BOARDS_SEND,
+                ServerMethod.INBOX_REQUEST, ServerMethod.BOARDS_GET_MY_VOTES, ServerMethod.BOARDS_CREATE, ServerMethod.BOARDS_APPEND, ServerMethod.BOARDS_SEND,
                 ServerMethod.BOARDS_VOTE, ServerMethod.CHATS_CREATE, ServerMethod.CHATS_APPEND, ServerMethod.CHATS_JOIN, ServerMethod.CHATS_LEAVE,
                 ServerMethod.CHATS_SEND, ServerMethod.CHATS_REQUEST_JOIN, ServerMethod.CHATS_LIST_REQUESTS, ServerMethod.CHATS_DELETE_REQUEST,
                 ServerMethod.REPORTS_CREATE),
