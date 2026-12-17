@@ -74,6 +74,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -1313,20 +1314,72 @@ public final class InboxMethods extends AbstractMethods
      */
     public void setAnswer(MailboxEntry entry, String answer)
     {
+        this.changeState(entry.stateName(), state -> withAnswer(state, answer));
+    }
+
+    /**
+     * Answers a message once across every device of this account. The answer is claimed in the synced state first, so
+     * of devices answering at once only one acts and the others get CONFLICT. The claim is taken back if the action
+     * fails.
+     *
+     * @param entry The entry.
+     * @param answer The answer ({@code accept}, {@code decline}).
+     * @param action What answering does.
+     * @param <T> The action's result.
+     * @return The action's result.
+     * @throws SocialboxException With CONFLICT if another device answered meanwhile.
+     */
+    public <T> T answerOnce(MailboxEntry entry, String answer, Supplier<T> action)
+    {
+        String before = this.getAnswer(entry);
         this.changeState(entry.stateName(), state ->
         {
-            List<String> flags = new ArrayList<>(state.flags().stream().filter(flag -> !flag.startsWith(MailFolder.ANSWER_PREFIX)).toList());
-            for(String flag : List.of(MailFolder.FLAG_ANSWERED, MailFolder.FLAG_SEEN))
+            String current = state.flags().stream().filter(flag -> flag.startsWith(MailFolder.ANSWER_PREFIX))
+                    .map(flag -> flag.substring(MailFolder.ANSWER_PREFIX.length())).findFirst().orElse(null);
+            if(!Objects.equals(before, current))
             {
-                if(!flags.contains(flag))
-                {
-                    flags.add(flag);
-                }
+                throw new SocialboxException(StandardError.CONFLICT, "The message was already answered on another device");
             }
 
-            flags.add(MailFolder.ANSWER_PREFIX + answer);
-            return new MailboxState(state.folderUuid(), flags, state.labels());
+            return withAnswer(state, answer);
         });
+
+        try
+        {
+            return action.get();
+        }
+        catch(RuntimeException e)
+        {
+            this.changeState(entry.stateName(), state -> withAnswer(state, before));
+            throw e;
+        }
+    }
+
+    /**
+     * Creates a new mailbox state with the specified answer flag applied.
+     *
+     * @param state the mailbox state to update
+     * @param answer the answer value to apply, or null to remove any existing answer flag
+     * @return a new mailbox state containing the updated flags
+     */
+    private static MailboxState withAnswer(MailboxState state, String answer)
+    {
+        List<String> flags = new ArrayList<>(state.flags().stream().filter(flag -> !flag.startsWith(MailFolder.ANSWER_PREFIX)).toList());
+        if(answer == null)
+        {
+            return new MailboxState(state.folderUuid(), flags, state.labels());
+        }
+
+        for(String flag : List.of(MailFolder.FLAG_ANSWERED, MailFolder.FLAG_SEEN))
+        {
+            if(!flags.contains(flag))
+            {
+                flags.add(flag);
+            }
+        }
+
+        flags.add(MailFolder.ANSWER_PREFIX + answer);
+        return new MailboxState(state.folderUuid(), flags, state.labels());
     }
 
     /**
