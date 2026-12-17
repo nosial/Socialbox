@@ -195,8 +195,12 @@ public final class BotManager
         AccountRow peer = AccountManager.getAccount(row.bot());
         IdentityFile identity = identity(row, peer.getAddress());
         SessionIdentity session = SessionIdentity.generate(peer.getAddress());
-        AccountState state = AccountLogManager.getState(peer);
-        startGeneration(peer, identity, List.of(identity.addSession(state, session)), Set.of(), state);
+        DatabaseConnection.withPeerLock(peer.uuid(), () ->
+        {
+            AccountState state = AccountLogManager.getState(peer);
+            startGeneration(peer, identity, List.of(identity.addSession(state, session)), Set.of(), state);
+            return null;
+        });
         return key(peer, session);
     }
 
@@ -213,27 +217,32 @@ public final class BotManager
         Row row = owned(owner, bot);
         AccountRow peer = AccountManager.getAccount(row.bot());
         IdentityFile identity = identity(row, peer.getAddress());
-        AccountState state = AccountLogManager.getState(peer);
-        AccountSession session = state.getSession(sessionKey);
-        if(session == null || !session.isActive())
+        DatabaseConnection.withPeerLock(peer.uuid(), () ->
         {
-            throw new SocialboxException(StandardError.NOT_FOUND, "The bot has no such active key");
-        }
+            AccountState state = AccountLogManager.getState(peer);
+            AccountSession session = state.getSession(sessionKey);
+            if(session == null || !session.isActive())
+            {
+                throw new SocialboxException(StandardError.NOT_FOUND, "The bot has no such active key");
+            }
 
-        boolean last = state.getActiveSessions().size() <= 1;
-        if(last)
-        {
-            SessionIdentity spare = SessionIdentity.generate(peer.getAddress());
-            AccountLogEntry add = identity.addSession(state, spare);
-            AccountState added = state.apply(add);
-            startGeneration(peer, identity, List.of(add, identity.revokeSession(added, sessionKey, RelationshipManager.getHead(peer, true),
-                    RelationshipManager.getHead(peer, false))), Set.of(sessionKey), state);
-        }
-        else
-        {
-            startGeneration(peer, identity, List.of(identity.revokeSession(state, sessionKey, RelationshipManager.getHead(peer, true),
-                    RelationshipManager.getHead(peer, false))), Set.of(sessionKey), state);
-        }
+            boolean last = state.getActiveSessions().size() <= 1;
+            if(last)
+            {
+                SessionIdentity spare = SessionIdentity.generate(peer.getAddress());
+                AccountLogEntry add = identity.addSession(state, spare);
+                AccountState added = state.apply(add);
+                startGeneration(peer, identity, List.of(add, identity.revokeSession(added, sessionKey, RelationshipManager.getHead(peer, true),
+                        RelationshipManager.getHead(peer, false))), Set.of(sessionKey), state);
+            }
+            else
+            {
+                startGeneration(peer, identity, List.of(identity.revokeSession(state, sessionKey, RelationshipManager.getHead(peer, true),
+                        RelationshipManager.getHead(peer, false))), Set.of(sessionKey), state);
+            }
+
+            return null;
+        });
 
         SessionManager.closeSessionsOfIdentity(sessionKey);
         return true;
@@ -274,19 +283,23 @@ public final class BotManager
         }
 
         IdentityFile identity = identity(row, bot.getAddress());
-        AccountState state = AccountLogManager.getState(bot);
-        List<TypedKey> keys = state.getActiveSessions().stream().map(AccountSession::signingKey).toList();
-        AccountLogEntry add = identity.addSession(state, SessionIdentity.generate(bot.getAddress()));
-        List<AccountLogEntry> entries = new ArrayList<>(List.of(add));
-        AccountState current = state.apply(add);
-        for(TypedKey key : keys)
+        List<TypedKey> keys = DatabaseConnection.withPeerLock(bot.uuid(), () ->
         {
-            AccountLogEntry revoke = identity.revokeSession(current, key, RelationshipManager.getHead(bot, true), RelationshipManager.getHead(bot, false));
-            entries.add(revoke);
-            current = current.apply(revoke);
-        }
+            AccountState state = AccountLogManager.getState(bot);
+            List<TypedKey> active = state.getActiveSessions().stream().map(AccountSession::signingKey).toList();
+            AccountLogEntry add = identity.addSession(state, SessionIdentity.generate(bot.getAddress()));
+            List<AccountLogEntry> entries = new ArrayList<>(List.of(add));
+            AccountState current = state.apply(add);
+            for(TypedKey key : active)
+            {
+                AccountLogEntry revoke = identity.revokeSession(current, key, RelationshipManager.getHead(bot, true), RelationshipManager.getHead(bot, false));
+                entries.add(revoke);
+                current = current.apply(revoke);
+            }
 
-        startGeneration(bot, identity, entries, Set.copyOf(keys), state);
+            startGeneration(bot, identity, entries, Set.copyOf(active), state);
+            return active;
+        });
         keys.forEach(SessionManager::closeSessionsOfIdentity);
         DatabaseConnection.update("UPDATE bots SET owner_account_uuid=? WHERE bot_account_uuid=?", owner.uuid().toString(), bot.uuid().toString());
     }
