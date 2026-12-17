@@ -3,7 +3,6 @@ package net.nosial.socialbox.server.integration.bots;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.SocialboxBot;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -50,8 +49,8 @@ public class BotAliasTest extends ChatTestSupport
     @Test
     public void testRegularAccountsSpeakForNoAlias()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         assertFalse(new Alias("not an address", null, null).isWellFormed());
         assertTrue(JOHN.isWellFormed());
 
@@ -75,8 +74,8 @@ public class BotAliasTest extends ChatTestSupport
     @Test
     public void testBotsSpeakForAliases()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", this.home);
+        TestUser bob = this.register("bob", this.remote);
         BotCreated created = owner.client().bots().create(botName("bridge"), "Bridge");
         PeerAddress address = created.bot().address();
         owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX));
@@ -103,9 +102,9 @@ public class BotAliasTest extends ChatTestSupport
     @Test
     public void testTrustedBotOpensAliasChats()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        TestUser dave = this.register("dave", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", this.home);
+        TestUser carol = this.register("carol", this.home);
+        TestUser dave = this.register("dave", this.remote);
         BotCreated created = owner.client().bots().create(botName("relay"), "Relay");
         PeerAddress address = created.bot().address();
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
@@ -155,9 +154,9 @@ public class BotAliasTest extends ChatTestSupport
     @Test
     public void testUntrustedBotsAreRefused()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        TestUser dave = this.register("dave", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", this.home);
+        TestUser carol = this.register("carol", this.home);
+        TestUser dave = this.register("dave", this.remote);
         BotCreated created = owner.client().bots().create(botName("ghost"), "Ghost");
         PeerAddress address = created.bot().address();
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
@@ -190,8 +189,8 @@ public class BotAliasTest extends ChatTestSupport
     @Test
     public void testBotAdministratorPostsWithAlias()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser reader = this.register("reader", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", this.home);
+        TestUser reader = this.register("reader", this.remote);
         BotCreated created = owner.client().bots().create(botName("news"), "News");
         PeerAddress address = created.bot().address();
         BoardAddress board = owner.client().boards().create(uniqueName("news"), BoardSettings.community("News", null)).board();
