@@ -1,7 +1,6 @@
 package net.nosial.socialbox.client.integration.chats;
 
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
@@ -21,10 +20,10 @@ public class ChatReinviteTest extends ChatTestSupport
     @Test
     public void testRekeyWhileInvited()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Moving", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Moving", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().invite(chat, carol.address());
@@ -48,9 +47,9 @@ public class ChatReinviteTest extends ChatTestSupport
     @Test
     public void testInviteAgain()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Again", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Again", null));
         alice.client().chats().invite(chat, bob.address());
         long seq = alice.client().chats().readPrivate(chat).state().getSeq();
         alice.client().chats().invite(chat, bob.address());
