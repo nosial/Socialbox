@@ -27,9 +27,9 @@ public class RemoteFilesTest extends SocialboxTestCase
     @Test
     public void testGrantedToAnotherDomain() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.remote);
         byte[] content = Cryptography.randomBytes(3 * 65536 + 99);
         Path source = this.directory.resolve("shared.bin");
         Files.write(source, content);
@@ -39,7 +39,7 @@ public class RemoteFilesTest extends SocialboxTestCase
         assertArrayEquals(content, john.client().files().downloadBytes(entry.reference()));
         assertError(StandardError.NOT_FOUND, () -> carol.client().files().downloadBytes(entry.reference()));
 
-        SocialboxClient remote = john.client().forDomain(TestServers.COFFEE);
+        SocialboxClient remote = john.client().forDomain(this.home);
         assertError(StandardError.FORBIDDEN, () -> remote.files().create(ProtocolConstant.FILES_CHUNK_SIZE.getInt(), 1, 256 + 28, null));
         assertError(StandardError.NOT_FOUND, () -> remote.files().grant(entry.reference().fileUuid(), List.of(carol.address())));
 

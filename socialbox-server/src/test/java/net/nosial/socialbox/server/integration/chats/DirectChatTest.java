@@ -6,7 +6,6 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
@@ -36,8 +35,8 @@ public class DirectChatTest extends ChatTestSupport
     @Test
     public void testConversation()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         assertEquals(DirectChat.PENDING, chat.state());
 
@@ -86,8 +85,8 @@ public class DirectChatTest extends ChatTestSupport
     @Test
     public void testRelayIsTemporaryAndHandoffCatchesUp()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         DirectChat chat = this.start(alice, bob);
         alice.client().chats().sendDirect(chat.chatUuid(), ChatContent.text("Remember this"), null);
         this.awaitMessages(bob.client(), chat.chatUuid(), 1);
@@ -108,8 +107,8 @@ public class DirectChatTest extends ChatTestSupport
     @Test
     public void testOneChatPerPairOnTheServer()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         UUID first = minutesAgo(2);
         alice.client().call(StandardMethod.CHATS_OPEN_DIRECT, Map.of("chat_uuid", first, "peer", bob.address()), Boolean.class);
         alice.client().call(StandardMethod.CHATS_OPEN_DIRECT, Map.of("chat_uuid", first, "peer", bob.address()), Boolean.class);
@@ -134,15 +133,15 @@ public class DirectChatTest extends ChatTestSupport
     @Test
     public void testDeclineAndRefusal()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         OpenedMessage invitation = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
         bob.client().chats().declineInvite(invitation);
         alice.client().chats().applyDecline(this.awaitMessage(alice, InboxMessageType.CHAT_DECLINE));
         assertEquals(DirectChat.DECLINED, alice.client().chats().direct(chat.chatUuid()).chat().state());
 
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser carol = this.register("carol", this.home);
         DirectChat unwanted = carol.client().chats().startDirect(alice.address());
         assertNotNull(unwanted);
         assertError(StandardError.NOT_FOUND, () -> carol.client().chats().sendDirect(Uuids.generate(), ChatContent.text("Spam"), null));

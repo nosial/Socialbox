@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.SessionIdentity;
 import net.nosial.socialbox.enums.SessionFlag;
@@ -20,7 +19,7 @@ public class SecurityTest extends SocialboxTestCase
     @Test
     public void testSecondFactorsCannotBeBypassedRemotely()
     {
-        TestUser john = this.register("john", TestServers.COFFEE);
+        TestUser john = this.register("john", this.home);
         assertTrue(john.client().settings().setPassword("correct horse battery staple"));
 
         SocialboxClient home = this.signIn(john.identity());
@@ -31,17 +30,17 @@ public class SecurityTest extends SocialboxTestCase
         AccountState state = home.resolveAccountState(john.address());
         assertError(StandardError.AUTHENTICATION_REQUIRED, () -> home.settings().appendAccountLog(
                 List.of(john.identity().addSession(state, stolen))));
-        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(stolen).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(stolen).server(this.remote).connect()));
 
         home.completeChallenges(challengeHandler("correct horse battery staple", null));
         assertTrue(home.getSessionState().authenticated());
-        assertTrue(this.track(SocialboxClient.builder().session(stolen).server(TestServers.TEAPOT).connect()).ping());
+        assertTrue(this.track(SocialboxClient.builder().session(stolen).server(this.remote).connect()).ping());
     }
 
     @Test
     public void testStolenSessionCannotChangeSecondFactors()
     {
-        TestUser jane = this.register("jane", TestServers.COFFEE);
+        TestUser jane = this.register("jane", this.home);
         SocialboxClient stolen = this.track(SocialboxClient.restore(jane.client().exportSession(false), null));
         assertError(StandardError.FORBIDDEN, () -> stolen.settings().setPassword("attacker password"));
         assertError(StandardError.FORBIDDEN, () -> stolen.settings().setOtp(null));

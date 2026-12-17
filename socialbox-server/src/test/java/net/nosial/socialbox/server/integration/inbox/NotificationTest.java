@@ -1,7 +1,6 @@
 package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
@@ -27,8 +26,8 @@ public class NotificationTest extends SocialboxTestCase
     @Test
     public void testCommentNotifiesAuthor()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("talk"), BoardSettings.community("Talk", null)).board();
         BoardItemView post = alice.client().boards().post(board, "What do you think?", "Tell me", List.of());
         john.client().boards().comment(board, post, "I think it's great");
@@ -36,7 +35,7 @@ public class NotificationTest extends SocialboxTestCase
         NotificationEntry entry = this.awaitNotification(alice, threadOf(board, post));
         NotificationContent notification = entry.content();
         assertTrue(entry.isVerified(), String.valueOf(entry.entry().verification().reason()));
-        assertEquals(PeerAddress.host(TestServers.COFFEE), entry.sender());
+        assertEquals(PeerAddress.host(this.home), entry.sender());
         assertEquals(List.of(john.address().toString()), names(entry));
         assertEquals("boards.comment", notification.category());
         assertEquals("What do you think?", notification.title());
@@ -51,9 +50,9 @@ public class NotificationTest extends SocialboxTestCase
     @Test
     public void testRemoteParticipantIsNotified()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("remote"), BoardSettings.community("Remote", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Cross-server", null, List.of());
         BoardItemView comment = john.client().boards().comment(board, post, "Hello from teapot");
@@ -61,7 +60,7 @@ public class NotificationTest extends SocialboxTestCase
 
         NotificationEntry entry = this.awaitNotification(john, threadOf(board, post));
         assertTrue(entry.isVerified(), String.valueOf(entry.entry().verification().reason()));
-        assertEquals(TestServers.COFFEE, entry.entry().item().origin());
+        assertEquals(this.home, entry.entry().item().origin());
         assertEquals("boards.reply", entry.content().category());
         assertEquals(List.of(carol.address().toString()), names(entry));
     }
@@ -69,8 +68,8 @@ public class NotificationTest extends SocialboxTestCase
     @Test
     public void testMuteAndUnmute() throws InterruptedException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("quiet"), BoardSettings.community("Quiet", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Leave me alone", null, List.of());
         UUID thread = threadOf(board, post);
@@ -92,8 +91,8 @@ public class NotificationTest extends SocialboxTestCase
     @Test
     public void testNotificationsTurnedOff() throws InterruptedException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         var settings = alice.client().inbox().getSettings();
         alice.client().inbox().setSettings(new InboxSettings(settings.message(), settings.share(),
                 settings.invitation(), false));

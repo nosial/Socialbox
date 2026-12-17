@@ -5,7 +5,6 @@ import net.nosial.socialbox.classes.cryptography.FileCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.interfaces.TransferListenerInterface;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
@@ -51,7 +50,7 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testUploadAndDownload() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
         byte[] content = Cryptography.randomBytes(ProtocolConstant.FILES_CHUNK_SIZE.getInt() + 1234);
         Path source = this.directory.resolve("report.bin");
         Files.write(source, content);
@@ -80,7 +79,7 @@ public class FilesTest extends SocialboxTestCase
     public void testLargeFile() throws IOException
     {
         long size = parseSize(System.getProperty("socialbox.tests.large", "16m"));
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         Path source = this.directory.resolve("large.bin");
         MessageDigest expected = digest();
         try(OutputStream out = Files.newOutputStream(source))
@@ -118,7 +117,7 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testResume() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
         byte[] content = Cryptography.randomBytes(3 * chunkSize + 10);
         Path source = this.directory.resolve("resume.bin");
@@ -147,7 +146,7 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testProgress() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         byte[] content = Cryptography.randomBytes(2 * ProtocolConstant.FILES_CHUNK_SIZE.getInt() + 777);
         Path source = this.directory.resolve("progress.bin");
         Files.write(source, content);
@@ -168,7 +167,7 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testConcurrentTransfers() throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         int count = 6;
         List<byte[]> contents = new ArrayList<>();
         List<Path> sources = new ArrayList<>();
@@ -264,7 +263,7 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testShapes()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().files().create(chunkSize * 2, 1, 256 + 28, null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().files().create(chunkSize, 1, 300, null));
@@ -285,8 +284,8 @@ public class FilesTest extends SocialboxTestCase
     @Test
     public void testAccess() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         byte[] content = Cryptography.randomBytes(1000);
         Path source = this.directory.resolve("secret.txt");
         Files.write(source, content);
@@ -296,7 +295,7 @@ public class FilesTest extends SocialboxTestCase
         assertError(StandardError.NOT_FOUND, () -> bob.client().files().open(fileUuid));
         assertError(StandardError.NOT_FOUND, () -> bob.client().files().open(UUID.randomUUID()));
         assertTrue(bob.client().files().delete(List.of(fileUuid)).isEmpty());
-        assertError(StandardError.NOT_FOUND, () -> this.anonymous(TestServers.COFFEE, TransportType.TCP).files().open(fileUuid));
+        assertError(StandardError.NOT_FOUND, () -> this.anonymous(this.home, TransportType.TCP).files().open(fileUuid));
 
         alice.client().files().grant(fileUuid, List.of(bob.address()));
         assertEquals(1, alice.client().files().listGrants(fileUuid).size());

@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.sync;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.SessionFile;
 import net.nosial.socialbox.objects.sync.SyncRecord;
@@ -24,7 +23,7 @@ public class SyncStoreTest extends SocialboxTestCase
     @Test
     public void testSyncAcrossSessions()
     {
-        TestUser user = this.register("sync", TestServers.COFFEE);
+        TestUser user = this.register("sync", this.home);
         byte[] secret = "my private notes".getBytes(StandardCharsets.UTF_8);
         user.client().sync().put(NOTES, "notes", secret);
         assertEquals(List.of("notes"), user.client().sync().list(NOTES));
@@ -51,7 +50,7 @@ public class SyncStoreTest extends SocialboxTestCase
     @Test
     public void testSessionWithoutRootSecrets()
     {
-        TestUser user = this.register("nosecrets", TestServers.COFFEE);
+        TestUser user = this.register("nosecrets", this.home);
         user.client().sync().put(NOTES, "key", "value".getBytes(StandardCharsets.UTF_8));
         SessionFile session = user.client().exportSession(false);
         assertNull(session.rootSecrets());

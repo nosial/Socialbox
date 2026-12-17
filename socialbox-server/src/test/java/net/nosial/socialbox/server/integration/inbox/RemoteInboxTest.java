@@ -34,9 +34,9 @@ public class RemoteInboxTest extends SocialboxTestCase
     @Test
     public void testAcrossDomains() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.remote);
         byte[] content = Cryptography.randomBytes(2 * 65536 + 5);
         Path source = this.directory.resolve("plan.pdf");
         Files.write(source, content);
@@ -49,7 +49,7 @@ public class RemoteInboxTest extends SocialboxTestCase
 
         MailboxEntry atJohn = eventually(() -> john.client().inbox().sync(), entries -> !entries.isEmpty()).getFirst();
         assertTrue(atJohn.verification().isVerified(), String.valueOf(atJohn.verification()));
-        assertEquals(TestServers.COFFEE, atJohn.item().origin());
+        assertEquals(this.home, atJohn.item().origin());
         OpenedMessage forJohn = john.client().inbox().open(atJohn);
         assertTrue(forJohn.message().bcc().isEmpty());
         assertEquals(1, forJohn.attachments().size());
@@ -67,7 +67,7 @@ public class RemoteInboxTest extends SocialboxTestCase
         for(DeliveryResult outcome : outcomes)
         {
             assertTrue(outcome.receipt().verifySignature());
-            assertTrue(alice.client().getResolver().isTrustedKey(TestServers.TEAPOT, outcome.receipt().hostKey()));
+            assertTrue(alice.client().getResolver().isTrustedKey(this.remote, outcome.receipt().hostKey()));
         }
 
         alice.client().files().deleteEntry(file);
@@ -116,13 +116,13 @@ public class RemoteInboxTest extends SocialboxTestCase
     @Test
     public void testUnknownRecipient()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         SendResult sent = alice.client().inbox().send(MailDraft.mail(List.of(john.address()), "Hi", "Hello"));
         eventually(() -> alice.client().inbox().listDeliveries(List.of(sent.results().getFirst().deliveryUuid())),
                 results -> results.getFirst().status() == DeliveryStatus.DELIVERED);
 
-        assertError(StandardError.PEER_NOT_FOUND, () -> alice.client().inbox().send(MailDraft.mail(List.of(randomAddress("ghost", TestServers.TEAPOT)),
+        assertError(StandardError.PEER_NOT_FOUND, () -> alice.client().inbox().send(MailDraft.mail(List.of(randomAddress("ghost", this.remote)),
                 "Hi", "Anyone?")));
     }
 }

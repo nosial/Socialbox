@@ -1,7 +1,6 @@
 package net.nosial.socialbox.client.integration.inbox;
 
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.NotificationsMethods;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
@@ -26,9 +25,9 @@ public class NotificationStateTest extends SocialboxTestCase
     @Test
     public void testNotificationsStackByThread()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("busy"), BoardSettings.community("Busy", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Busy thread", null, List.of());
         john.client().boards().comment(board, post, "First");
@@ -48,8 +47,8 @@ public class NotificationStateTest extends SocialboxTestCase
     @Test
     public void testReadAndDismiss()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("marks"), BoardSettings.community("Marks", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Read me", null, List.of());
         john.client().boards().comment(board, post, "Hi");
@@ -69,12 +68,12 @@ public class NotificationStateTest extends SocialboxTestCase
     @Test
     public void testInvitationActions()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("club"), BoardSettings.community("Club", null)).board();
         alice.client().boards().invite(board, john.address(), List.of(SpacePermission.PIN));
 
-        UUID thread = NotificationsMethods.threadUuid(TestServers.COFFEE, board.container());
+        UUID thread = NotificationsMethods.threadUuid(this.home, board.container());
         NotificationEntry entry = this.awaitNotification(john, thread);
         assertEquals("boards.invited", entry.content().category());
         NotificationAction accept = entry.content().getAction("accept");

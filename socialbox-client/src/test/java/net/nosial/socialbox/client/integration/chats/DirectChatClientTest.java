@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
@@ -27,8 +26,8 @@ public class DirectChatClientTest extends ChatTestSupport
     @Test
     public void testOneConversationPerPerson()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         DirectChat fromAlice = alice.client().chats().startDirect(bob.address());
         DirectChat fromBob = bob.client().chats().startDirect(alice.address());
         assertTrue(Objects.equals(fromAlice.chatUuid(), alice.client().chats().startDirect(bob.address()).chatUuid()));
@@ -55,9 +54,9 @@ public class DirectChatClientTest extends ChatTestSupport
     @Test
     public void testStartDirectSparesSiblingRegistration()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.remote);
         SocialboxClient phone = this.signIn(alice.identity());
 
         // The phone registered a chat with Bob but has not written it to sync yet

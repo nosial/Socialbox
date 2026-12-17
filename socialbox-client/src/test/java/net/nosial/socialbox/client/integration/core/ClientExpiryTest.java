@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.core;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.SyncMethods;
 import net.nosial.socialbox.client.objects.SessionIdentity;
@@ -28,7 +27,7 @@ public class ClientExpiryTest extends SocialboxTestCase
     @Test
     public void testInactiveSessionIsExcluded()
     {
-        TestUser user = this.register("expiry", TestServers.COFFEE);
+        TestUser user = this.register("expiry", this.home);
         SocialboxClient a = user.client();
         SessionIdentity bIdentity = SessionIdentity.generate(user.address());
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), bIdentity)));
@@ -58,7 +57,7 @@ public class ClientExpiryTest extends SocialboxTestCase
     @Test
     public void testForgedHeartbeatsAreIgnored()
     {
-        TestUser user = this.register("forged", TestServers.TEAPOT);
+        TestUser user = this.register("forged", this.remote);
         SocialboxClient a = user.client();
         SessionIdentity bIdentity = SessionIdentity.generate(user.address());
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), bIdentity)));

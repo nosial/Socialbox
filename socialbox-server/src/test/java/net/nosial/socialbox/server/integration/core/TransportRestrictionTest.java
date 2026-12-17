@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.SessionFile;
 import net.nosial.socialbox.enums.TransportType;
@@ -16,7 +15,7 @@ public class TransportRestrictionTest extends SocialboxTestCase
     @Test
     public void testSubscribeOnEveryTransport()
     {
-        TestUser user = this.register("transport", TestServers.COFFEE, TransportType.HTTP);
+        TestUser user = this.register("transport", this.home, TransportType.HTTP);
         assertTrue(user.client().getAllowedMethodNames().contains("updatesSubscribe"));
         assertFalse(user.client().updates().subscribe(null, null).streams().isEmpty());
         assertTrue(user.client().getAllowedMethodNames().contains("updatesPoll"));
@@ -32,7 +31,7 @@ public class TransportRestrictionTest extends SocialboxTestCase
     @Test
     public void testSessionMovesBetweenTransports()
     {
-        TestUser user = this.register("moving", TestServers.TEAPOT, TransportType.TCP);
+        TestUser user = this.register("moving", this.remote, TransportType.TCP);
         SessionFile session = user.client().exportSession(false);
         user.client().close();
 

@@ -3,7 +3,6 @@ package net.nosial.socialbox.server.integration.core;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
@@ -20,7 +19,7 @@ public class SettingsTest extends SocialboxTestCase
     @Test
     public void testInformationFieldLifecycle()
     {
-        SocialboxClient client = this.register("fields", TestServers.COFFEE).client();
+        SocialboxClient client = this.register("fields", this.home).client();
         assertFalse(client.settings().informationFieldExists(InformationFieldName.EMAIL_ADDRESS));
         assertTrue(client.settings().addInformationField(InformationFieldName.EMAIL_ADDRESS, "john@example.org", null));
         assertFalse(client.settings().addInformationField(InformationFieldName.EMAIL_ADDRESS, "other@example.org", null));
@@ -45,7 +44,7 @@ public class SettingsTest extends SocialboxTestCase
     @Test
     public void testFieldValidation()
     {
-        SocialboxClient client = this.register("validation", TestServers.TEAPOT).client();
+        SocialboxClient client = this.register("validation", this.remote).client();
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> client.settings().addInformationField(InformationFieldName.EMAIL_ADDRESS, "not-an-email", null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> client.settings().addInformationField(InformationFieldName.PHONE_NUMBER, "12", null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> client.settings().addInformationField(InformationFieldName.BIRTHDAY, "2000-13-45", null));
@@ -68,14 +67,14 @@ public class SettingsTest extends SocialboxTestCase
     @Test
     public void testRequiredFieldCannotBeDeleted()
     {
-        SocialboxClient client = this.register("required", TestServers.COFFEE).client();
+        SocialboxClient client = this.register("required", this.home).client();
         assertError(StandardError.FORBIDDEN, () -> client.settings().deleteInformationField(InformationFieldName.DISPLAY_NAME));
     }
 
     @Test
     public void testPasswordManagement()
     {
-        TestUser user = this.register("passwords", TestServers.COFFEE);
+        TestUser user = this.register("passwords", this.home);
         SocialboxClient client = user.client();
         assertError(StandardError.NOT_FOUND, () -> client.settings().deletePassword("anything"));
         assertTrue(client.settings().setPassword("first password"));
@@ -86,5 +85,19 @@ public class SettingsTest extends SocialboxTestCase
         assertError(StandardError.INCORRECT_ANSWER, () -> client.settings().deletePassword("first password"));
         assertTrue(client.settings().deletePassword("second password"));
         assertTrue(this.signIn(user.identity()).getSessionInfo().authenticated());
+    }
+
+    @Test
+    public void testPresenceFields()
+    {
+        TestUser alice = this.register("alice", this.home);
+        assertTrue(alice.client().settings().addInformationField(InformationFieldName.STATUS, "BUSY", null));
+        assertTrue(alice.client().settings().addInformationField(InformationFieldName.ACCENT_COLOR, "TEAL", PrivacyState.PUBLIC));
+        assertTrue(alice.client().settings().addInformationField(InformationFieldName.LAST_SEEN, String.valueOf(System.currentTimeMillis()), null));
+        assertEquals("BUSY", alice.client().settings().getInformationField(InformationFieldName.STATUS).value());
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().settings().updateInformationField(InformationFieldName.STATUS,
+                "SLEEPING"));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().settings().updateInformationField(InformationFieldName.LAST_SEEN,
+                String.valueOf(System.currentTimeMillis() + 86_400_000L)));
     }
 }

@@ -4,7 +4,6 @@ import net.nosial.socialbox.client.RpcBatch;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -34,11 +33,11 @@ public class ErrorsTest extends SocialboxTestCase
     {
         for(TransportType transport : new TransportType[]{TransportType.HTTP, TransportType.TCP})
         {
-            TestUser alice = this.register("alice", TestServers.COFFEE, transport);
+            TestUser alice = this.register("alice", this.home, transport);
             RpcBatch batch = alice.client().batch();
             RpcBatch.Result<Boolean> first = batch.add(StandardMethod.PING, null, Boolean.class);
             RpcBatch.Result<Peer> missing = batch.add(StandardMethod.PEERS_RESOLVE, AbstractMethods.parameters("peer",
-                    randomAddress("nobody", TestServers.COFFEE)), Peer.class);
+                    randomAddress("nobody", this.home)), Peer.class);
             RpcBatch.Result<Peer> self = batch.add(StandardMethod.PEERS_RESOLVE, AbstractMethods.parameters("peer", alice.address()), Peer.class);
             batch.send();
 
@@ -50,7 +49,7 @@ public class ErrorsTest extends SocialboxTestCase
             assertNotNull(self.get());
             assertEquals(alice.address(), self.get().address());
 
-            RpcException single = assertThrows(RpcException.class, () -> alice.client().resolvePeer(randomAddress("nobody", TestServers.COFFEE)));
+            RpcException single = assertThrows(RpcException.class, () -> alice.client().resolvePeer(randomAddress("nobody", this.home)));
             assertEquals(missing.getError().getError(), single.getError());
         }
     }
@@ -58,7 +57,7 @@ public class ErrorsTest extends SocialboxTestCase
     @Test
     public void testTransportErrorsMapToHttp() throws Exception
     {
-        SocialboxClient client = this.anonymous(TestServers.COFFEE, TransportType.HTTP);
+        SocialboxClient client = this.anonymous(this.home, TransportType.HTTP);
         String endpoint = client.getServer().record().getEndpoint(TransportType.HTTP).toString();
         HttpResponse<String> response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(endpoint + "/"))
                 .header("Content-Type", "application/vnd.socialbox.sealed").header("Socialbox-Mode", "rpc").POST(HttpRequest.BodyPublishers.ofByteArray(new byte[64])).build(),
@@ -68,7 +67,7 @@ public class ErrorsTest extends SocialboxTestCase
 
         SocialboxException closed = assertThrows(SocialboxException.class, () ->
         {
-            SocialboxClient other = this.anonymous(TestServers.COFFEE, TransportType.HTTP);
+            SocialboxClient other = this.anonymous(this.home, TransportType.HTTP);
             other.close();
             other.ping();
         });

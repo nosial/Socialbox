@@ -6,7 +6,6 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.boards.PrivateBoardView;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -43,10 +42,10 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testInviteReadAndRemove()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Secret club", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.home);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Secret club", null));
         assertTrue(board.isPrivate());
         alice.client().boards().postPrivate(board, "Welcome", "Only members read this", List.of());
 
@@ -71,9 +70,9 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testDemotedAdministratorLosesTheKey()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Staff", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Staff", null));
         alice.client().boards().invitePrivate(board, john.address());
         john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
 
@@ -90,9 +89,9 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testInviteeGetsKeysOfARekey()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Pending", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Pending", null));
         alice.client().boards().invitePrivate(board, john.address());
         alice.client().boards().rekeyPrivate(board, null);
         alice.client().boards().postPrivate(board, "Written after the rekey", null, List.of());
@@ -105,9 +104,9 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testMembersCannotPromoteThemselves()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Flat", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Flat", null));
         alice.client().boards().invitePrivate(board, john.address());
         john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
         assertVerification(VerificationException.Reason.SPACE_LOG_INVALID, () -> john.client().boards().appendPrivate(board, BoardEntryType.ROLE, john.address(),
@@ -119,9 +118,9 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testTransfer()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Handover", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Handover", null));
         alice.client().boards().invitePrivate(board, john.address());
         john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
 
@@ -140,9 +139,9 @@ public class PrivateBoardTest extends SocialboxTestCase
     @Test
     public void testBackdatedPrivateItemsIgnored()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Hush", null));
         var welcome = alice.client().boards().postPrivate(board, "Welcome", null, List.of());
         alice.client().boards().invitePrivate(board, bob.address());
         bob.client().boards().acceptInvite(this.invitation(bob, InboxMessageType.BOARD_INVITE));

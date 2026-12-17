@@ -2,7 +2,6 @@ package net.nosial.socialbox.client.integration.history;
 
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.files.archive.ArchiveSet;
 import org.junit.jupiter.api.Test;
@@ -40,7 +39,7 @@ public class HistoryNamesTest extends SocialboxTestCase
     @Test
     public void testSeparateArchives(@TempDir Path directory) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         try(LocalHistory history = alice.client().openHistory(directory))
         {
             history.keep("!tech@coffee.com", "item", 1000, "board post");

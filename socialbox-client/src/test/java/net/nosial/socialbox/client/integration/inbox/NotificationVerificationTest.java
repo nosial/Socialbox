@@ -4,7 +4,6 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.MessageVerification;
@@ -28,9 +27,9 @@ public class NotificationVerificationTest extends SocialboxTestCase
     @Test
     public void testAccountsCannotImpersonateTheirHost()
     {
-        TestUser mallory = this.register("mallory", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        PeerAddress host = PeerAddress.host(TestServers.COFFEE);
+        TestUser mallory = this.register("mallory", this.home);
+        TestUser bob = this.register("bob", this.home);
+        PeerAddress host = PeerAddress.host(this.home);
         Delivery forged = this.notification(mallory, bob, host, InboxMessageType.NOTIFICATION);
         mallory.client().inbox().send(List.of(forged));
         MailboxEntry entry = eventually(() -> bob.client().inbox().sync(), entries -> !entries.isEmpty()).getFirst();
@@ -41,8 +40,8 @@ public class NotificationVerificationTest extends SocialboxTestCase
     @Test
     public void testCategoriesCannotBeSwapped()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         Delivery mail = this.notification(alice, bob, alice.address(), InboxMessageType.MAIL);
         Delivery relabeled = new Delivery(mail.deliveryUuid(), mail.recipient(), mail.generation(), mail.key(), mail.summary(), mail.body(),
                 InboxCategory.NOTIFICATION, false);

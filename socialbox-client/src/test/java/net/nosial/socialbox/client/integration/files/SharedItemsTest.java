@@ -2,7 +2,6 @@ package net.nosial.socialbox.client.integration.files;
 
 import net.nosial.socialbox.classes.FolderTree;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -39,9 +38,9 @@ public class SharedItemsTest extends SocialboxTestCase
     @Test
     public void testSharedContactsAndSpaces()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("share"), ChatSettings.group("Shared", null)).chat();
 
         // Shared things go to Shared; Bob files contacts in a subfolder of his own
@@ -81,7 +80,7 @@ public class SharedItemsTest extends SocialboxTestCase
     @Test
     public void testNestedFolders()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
         Folder files = alice.client().inbox().createFolder("Files", MailFolder.SHARED);
         Folder work = alice.client().inbox().createFolder("Work", files.folderUuid());
         Folder reports = alice.client().inbox().createFolder("Reports", work.folderUuid());

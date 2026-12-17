@@ -9,7 +9,6 @@ import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.integration.support.Deliveries;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -44,9 +43,9 @@ public class InboxVerificationTest extends SocialboxTestCase
     @Test
     public void testForgedSender()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser mallory = this.register("mallory", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser mallory = this.register("mallory", this.home);
+        TestUser bob = this.register("bob", this.home);
 
         Generation generation = mallory.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
@@ -63,9 +62,9 @@ public class InboxVerificationTest extends SocialboxTestCase
     @Test
     public void testForwardedAsOriginal()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
         alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "For Bob only", "Secret"));
         MailboxEntry received = bob.client().inbox().sync().getFirst();
         InboxCryptography.OpenedSummary summary = InboxCryptography.openSummary(received.messageKey(), received.item().deliveryUuid(), received.item().summary());
@@ -88,8 +87,8 @@ public class InboxVerificationTest extends SocialboxTestCase
     @Test
     public void testReplayAndTampering()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "Once", 5, null, null,
@@ -117,9 +116,9 @@ public class InboxVerificationTest extends SocialboxTestCase
     @Test
     public void testForeignAttachmentHosts()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        FileReference elsewhere = new FileReference("carol@" + TestServers.TEAPOT, UUID.randomUUID(), new byte[32], "x", "text/plain", 1, 65536);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        FileReference elsewhere = new FileReference("carol@" + this.remote, UUID.randomUUID(), new byte[32], "x", "text/plain", 1, 65536);
         assertThrows(IllegalArgumentException.class, () -> alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "x", "x").withAttachments(List.of(elsewhere))));
 
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
@@ -137,10 +136,11 @@ public class InboxVerificationTest extends SocialboxTestCase
     @Test
     public void testWitnessRevealsSplitView()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Hi", "Genuine"));
-        MailboxEntry genuine = bob.client().inbox().sync().getFirst();
+        // Bob may be on another domain, where the mail arrives through the outbox
+        MailboxEntry genuine = eventually(() -> bob.client().inbox().sync(), entries -> !entries.isEmpty()).getFirst();
         assertEquals(MessageVerification.Status.VERIFIED, genuine.verification().status());
 
         AccountState state = alice.client().resolveAccountState(bob.address());

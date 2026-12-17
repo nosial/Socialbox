@@ -1,7 +1,6 @@
 package net.nosial.socialbox.server.integration.board;
 
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.objects.ResolvedLink;
@@ -35,8 +34,8 @@ public class PublicLinksTest extends ChatTestSupport
     @Test
     public void testPublicLinks() throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("links"), BoardSettings.community("Links", null)).board();
         BoardItemView post = alice.client().boards().post(board, "Linked", "Read me", List.of());
         Hotlink link = Hotlink.parse(board + "#" + post.item().itemUuid());
@@ -64,8 +63,8 @@ public class PublicLinksTest extends ChatTestSupport
     @Test
     public void testAccountSpaceAndFileLinks() throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         assertEquals(alice.address(), bob.client().links().resolve(alice.address().toString()).peer().address());
 
         BoardAddress board = alice.client().boards().create(uniqueName("files"), BoardSettings.community("Files", null)).board();

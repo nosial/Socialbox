@@ -7,7 +7,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.ContactsMethods;
 import net.nosial.socialbox.client.objects.contacts.Relationship;
@@ -58,9 +57,9 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testBlockInvisibleToSender()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
         bob.client().contacts().block(alice.address());
         assertTrue(bob.client().contacts().isBlocked(alice.address()));
         assertNull(bob.client().contacts().get(alice.address()));
@@ -83,8 +82,8 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testBlockedDirectChat()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         eventually(() ->
@@ -110,8 +109,8 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testBlocksDoNotApplyInSharedSpaces()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("shared"), ChatSettings.group("Shared", null)).chat();
         bob.client().chats().join(chat);
         bob.client().contacts().block(alice.address());
@@ -124,9 +123,9 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testListsHoldNoAddresses()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
         bob.client().contacts().block(alice.address());
         bob.client().inbox().send(MailDraft.mail(List.of(carol.address()), "Hi", "Hi"));
         bob.client().contacts().setTrust(carol.address(), ContactTrust.TRUSTED);
@@ -146,10 +145,10 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testBlockedBotEventsAreTaken()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser user = this.register("user", TestServers.COFFEE);
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser owner = this.register("owner", this.home);
+        TestUser user = this.register("user", this.home);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         BotCreated created = owner.client().bots().create(uniqueName("silent") + "bot", "Silent");
         PeerAddress address = created.bot().address();
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
@@ -189,8 +188,8 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testGrantAndRevocation()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Hi", "Hi"));
         assertNull(bob.client().contacts().check(alice.address()));
         alice.client().contacts().setTrust(bob.address(), ContactTrust.TRUSTED);
@@ -221,9 +220,9 @@ public class RelationshipsTest extends ChatTestSupport
     @Test
     public void testForgedGrantRefused()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser mallory = this.register("mallory", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser mallory = this.register("mallory", this.remote);
         ContactsMethods contacts = mallory.client().contacts();
 
         TrustGrant forged = TrustGrant.create(alice.address(), mallory.address(), List.of(TrustScope.CHATS), 0, Cryptography.generateSigningKeyPair());

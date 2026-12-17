@@ -3,7 +3,6 @@ package net.nosial.socialbox.server.integration.core;
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
@@ -31,14 +30,14 @@ public class RateLimitsTest extends SocialboxTestCase
     @Test
     public void testReadingIsGenerous()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.remote);
         for(int i = 0; i < 600; i++)
         {
             alice.client().resolvePeer(bob.address());
         }
 
-        PeerAddress nobody = randomAddress("nobody", TestServers.COFFEE);
+        PeerAddress nobody = randomAddress("nobody", this.home);
         List<Peer> peers = alice.client().resolvePeers(List.of(bob.address(), nobody, alice.address()));
         assertEquals(bob.address(), peers.get(0).address());
         assertNull(peers.get(1));
@@ -48,8 +47,8 @@ public class RateLimitsTest extends SocialboxTestCase
     @Test
     public void testInvitationsPerPair()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         int refused = 0;
         for(int i = 0; i < 25; i++)
         {

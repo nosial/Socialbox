@@ -6,7 +6,6 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.UpdateStream;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.client.methods.SyncMethods;
@@ -45,8 +44,8 @@ public class UpdatesTest extends SocialboxTestCase
     @Test
     public void testCombinedPoll()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.home, TransportType.HTTP);
         ChatAddress chat = alice.client().chats().create(uniqueName("updates"), ChatSettings.group("Updates", null)).chat();
         bob.client().chats().join(chat);
         List<UpdateCursor> heads = List.of(UpdateCursor.of(UpdateStreams.INBOX, null), UpdateCursor.of(UpdateStreams.SYNC, null),
@@ -77,7 +76,7 @@ public class UpdatesTest extends SocialboxTestCase
     @Test
     public void testHttpWaitsForPushes() throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.TEAPOT, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.remote, TransportType.HTTP);
         SocialboxClient laptop = this.signIn(bob.identity());
         long cursor = bob.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.SYNC, null)), null, null).streams().getFirst().cursor();
         List<UpdateCursor> streams = List.of(UpdateCursor.of(UpdateStreams.ACCOUNT, 0L), UpdateCursor.of(UpdateStreams.SYNC, cursor));
@@ -120,7 +119,7 @@ public class UpdatesTest extends SocialboxTestCase
     @Test
     public void testPushedByDefault() throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.WEBSOCKET);
+        TestUser bob = this.register("bob", this.home, TransportType.WEBSOCKET);
         SocialboxClient laptop = this.signIn(bob.identity());
         CompletableFuture<UpdatePage> pushed = new CompletableFuture<>();
         bob.client().addUpdateListener(page ->
@@ -148,7 +147,7 @@ public class UpdatesTest extends SocialboxTestCase
     {
         for(TransportType transport : new TransportType[]{TransportType.HTTP, TransportType.TCP, TransportType.WEBSOCKET})
         {
-            TestUser bob = this.register("bob", TestServers.TEAPOT, transport);
+            TestUser bob = this.register("bob", this.remote, transport);
             SocialboxClient laptop = this.signIn(bob.identity());
             List<UpdatePage> pages = new CopyOnWriteArrayList<>();
             try(UpdateStream stream = bob.client().openUpdateStream())
@@ -185,7 +184,7 @@ public class UpdatesTest extends SocialboxTestCase
     @Test
     public void testOptOutAndReplay() throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
+        TestUser bob = this.register("bob", this.home, TransportType.TCP);
         SocialboxClient laptop = this.signIn(bob.identity());
         List<UpdatePage> pushed = new CopyOnWriteArrayList<>();
         bob.client().addUpdateListener(pushed::add);
@@ -210,7 +209,7 @@ public class UpdatesTest extends SocialboxTestCase
     @Test
     public void testSelection() throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.home, TransportType.HTTP);
         bob.client().updates().set(List.of(UpdateStreams.ACCOUNT), List.of(EventType.INBOX_SETTINGS.getName()));
         UpdateBatch selected = bob.client().updates().poll(null, null, null);
         assertEquals(List.of(UpdateStreams.ACCOUNT), selected.streams().stream().map(UpdatePage::stream).toList());
@@ -222,9 +221,33 @@ public class UpdatesTest extends SocialboxTestCase
                 .streams().getFirst(), current -> !current.items().isEmpty());
         assertTrue(page.items().stream().allMatch(item -> Codec.convert(item, Event.class).type() == EventType.INBOX_SETTINGS));
 
-        SocialboxClient stranger = this.anonymous(TestServers.COFFEE, TransportType.HTTP);
+        SocialboxClient stranger = this.anonymous(this.home, TransportType.HTTP);
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> stranger.updates().poll(List.of(UpdateCursor.of(UpdateStreams.INBOX, 0L)), null, null));
         bob.client().updates().set(List.of(), List.of());
         assertTrue(bob.client().updates().poll(null, null, null).streams().size() >= 3);
+    }
+
+    /**
+     * A selection names each stream once and only event types that exist. A refused selection leaves the previous
+     * one in place, unsubscribing from a stream nobody has is answered cleanly, and only accounts keep a selection
+     * (core section 13).
+     */
+    @Test
+    public void testSelectionValidation()
+    {
+        TestUser bob = this.register("bob", this.remote);
+        int defaults = bob.client().updates().poll(null, null, null).streams().size();
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().updates().set(List.of(UpdateStreams.SYNC, UpdateStreams.SYNC), null));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().updates().set(null, List.of("notAnEvent")));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().updates().set(null, List.of(EventType.INBOX_SETTINGS.getName(), "")));
+        assertCleanAnswer("an unknown stream", () -> bob.client().updates().set(List.of("nonsense/" + uniqueName("stream")), null));
+        bob.client().updates().set(List.of(), List.of());
+        assertEquals(defaults, bob.client().updates().poll(null, null, null).streams().size());
+
+        assertCleanAnswer("unsubscribing from nothing", () -> bob.client().updates().unsubscribe(List.of("nonsense/" + uniqueName("stream"))));
+        assertCleanAnswer("unsubscribing twice", () -> bob.client().updates().unsubscribe(null));
+        assertCleanAnswer("unsubscribing twice", () -> bob.client().updates().unsubscribe(null));
+        assertNoAccountRefusal(() -> this.anonymous(this.remote, TransportType.TCP).updates().set(List.of(UpdateStreams.SYNC), null));
+        assertTrue(bob.client().ping());
     }
 }

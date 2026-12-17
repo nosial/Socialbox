@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.core;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.Session;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.SyncMethods;
 import net.nosial.socialbox.client.objects.IdentityFile;
@@ -27,7 +26,7 @@ public class SessionRestoreTest extends SocialboxTestCase
     @Test
     public void testRestoreSession()
     {
-        TestUser user = this.register("export", TestServers.COFFEE);
+        TestUser user = this.register("export", this.home);
         byte[] exported = user.client().exportSession(true).export(null);
         user.client().close();
 
@@ -41,7 +40,7 @@ public class SessionRestoreTest extends SocialboxTestCase
     @Test
     public void testProtectedFiles(@TempDir Path directory) throws IOException
     {
-        TestUser user = this.register("protected", TestServers.TEAPOT);
+        TestUser user = this.register("protected", this.remote);
         Path sessionPath = directory.resolve("session.json");
         user.client().exportSession(false).save(sessionPath, "session passphrase");
         assertCryptography(() -> SessionFile.load(sessionPath, "wrong"));
@@ -59,7 +58,7 @@ public class SessionRestoreTest extends SocialboxTestCase
     @Test
     public void testRestoreFromOldSessionFile() throws ReflectiveOperationException
     {
-        TestUser user = this.register("old", TestServers.COFFEE);
+        TestUser user = this.register("old", this.home);
         // A long-lived session's counter is well past two replay windows
         Field field = SocialboxClient.class.getDeclaredField("session");
         field.setAccessible(true);

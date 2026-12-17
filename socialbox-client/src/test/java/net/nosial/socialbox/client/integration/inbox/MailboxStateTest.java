@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.inbox;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.InboxMethods;
 import net.nosial.socialbox.client.objects.inbox.ContactRule;
@@ -35,8 +34,8 @@ public class MailboxStateTest extends SocialboxTestCase
     @Test
     public void testEverySession()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         SocialboxClient laptop = this.signIn(bob.identity());
         alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Report", "Attached soon"));
 
@@ -61,8 +60,8 @@ public class MailboxStateTest extends SocialboxTestCase
     @Test
     public void testRoutingAndBlocks() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         Path source = Files.createTempFile("route", ".bin");
         Files.write(source, Cryptography.randomBytes(1_000));
         FileEntry file = alice.client().files().upload(source, "notes.bin", "application/octet-stream", null);
@@ -85,8 +84,8 @@ public class MailboxStateTest extends SocialboxTestCase
     @Test
     public void testMailFile() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         Path source = Files.createTempFile("mailfile", ".bin");
         byte[] content = Cryptography.randomBytes(2_000);
         Files.write(source, content);
@@ -114,7 +113,7 @@ public class MailboxStateTest extends SocialboxTestCase
     @Test
     public void testDrafts()
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser bob = this.register("bob", this.home);
         String id = bob.client().inbox().saveDraft(null, MailDraft.mail(List.of(bob.address()), "Note", "Remember the milk"));
         SocialboxClient laptop = this.signIn(bob.identity());
         assertEquals("Remember the milk", laptop.inbox().listDrafts().get(id).text());

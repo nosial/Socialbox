@@ -31,8 +31,8 @@ public class StorageCleanupTest extends SocialboxTestCase
     @Test
     public void testCleanupKeepsOtherDevicesWorking(@TempDir Path directory) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         SocialboxClient phone = alice.client();
         SocialboxClient laptop = this.signIn(alice.identity());
         for(int i = 0; i < 3; i++)
@@ -113,6 +113,7 @@ public class StorageCleanupTest extends SocialboxTestCase
     @Test
     public void testSyncNeverWedges()
     {
+        // Pinned to teapot, whose configuration caps the sync store at 1,000 records
         TestUser alice = this.register("alice", TestServers.TEAPOT);
         SocialboxClient phone = alice.client();
         SocialboxClient laptop = this.signIn(alice.identity());
@@ -180,8 +181,8 @@ public class StorageCleanupTest extends SocialboxTestCase
     @Test
     public void testOnlyOwnAccount()
     {
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        assertThrows(SocialboxException.class, () -> bob.client().forDomain(TestServers.COFFEE).requestCleanup());
+        TestUser bob = this.register("bob", this.remote);
+        assertThrows(SocialboxException.class, () -> bob.client().forDomain(this.home).requestCleanup());
         CleanupResult result = bob.client().requestCleanup(CleanupScope.FILES, CleanupScope.DIRECT);
         assertEquals(List.of("files", "direct"), result.freed().stream().map(CleanupResult.Freed::scope).toList());
         assertTrue(result.usage().stream().anyMatch(entry -> entry.scope().equals("sync")));

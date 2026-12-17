@@ -58,7 +58,7 @@ public class ConnectionTest extends SocialboxTestCase
     @Test
     public void testAnonymousAllowedMethods()
     {
-        SocialboxClient client = this.anonymous(TestServers.COFFEE, TransportType.TCP);
+        SocialboxClient client = this.anonymous(this.home, TransportType.TCP);
         List<String> methods = client.getAllowedMethodNames();
         assertTrue(methods.contains("ping"));
         assertTrue(methods.contains("peersResolve"));
@@ -70,14 +70,14 @@ public class ConnectionTest extends SocialboxTestCase
     @Test
     public void testUnknownMethod()
     {
-        SocialboxClient client = this.anonymous(TestServers.COFFEE, TransportType.TCP);
+        SocialboxClient client = this.anonymous(this.home, TransportType.TCP);
         assertError(StandardError.RPC_METHOD_NOT_FOUND, () -> client.call("doesNotExist", null, 0));
     }
 
     @Test
     public void testConcurrentRequests() throws InterruptedException
     {
-        SocialboxClient client = this.anonymous(TestServers.TEAPOT, TransportType.TCP);
+        SocialboxClient client = this.anonymous(this.remote, TransportType.TCP);
         List<Thread> threads = new ArrayList<>();
         AtomicInteger successes = new AtomicInteger();
         for(int i = 0; i < 50; i++)

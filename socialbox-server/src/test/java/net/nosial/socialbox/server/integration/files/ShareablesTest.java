@@ -1,7 +1,6 @@
 package net.nosial.socialbox.server.integration.files;
 
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -35,8 +34,8 @@ public class ShareablesTest extends SocialboxTestCase
     @Test
     public void testAliases()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         Alias gmail = new Alias("someone@gmail.com", "Someone", "email");
         alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Bridged", "From elsewhere")
                 .withAliases(List.of(new MessageAlias(AliasRole.FROM, gmail))));
@@ -50,7 +49,7 @@ public class ShareablesTest extends SocialboxTestCase
     @Test
     public void testFileTrash() throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
         Path source = this.directory.resolve("note.txt");
         Files.writeString(source, "hello");
         Folder folder = alice.client().files().createFolder("Notes", null);
@@ -70,9 +69,9 @@ public class ShareablesTest extends SocialboxTestCase
     @Test
     public void testJoinRequests()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
         ChatSettings open = ChatSettings.group("Club", null);
         ChatSettings inviteOnly = new ChatSettings(open.title(), open.description(), open.posting(), SpaceJoin.INVITE, open.files(), open.reactions(),
                 open.slowMode(), open.history(), open.listed(), open.remote());

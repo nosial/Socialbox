@@ -31,9 +31,9 @@ public class PrivateChatTest extends ChatTestSupport
     @Test
     public void testInviteTalkAndRemove()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Secret", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Secret", null));
         assertTrue(chat.isPrivate());
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
@@ -47,7 +47,7 @@ public class PrivateChatTest extends ChatTestSupport
         assertEquals(Map.of("🔒", 1L), view.messages().getFirst().reactions());
 
         // The origin cannot read or even list the chat without the key
-        SocialboxClient stranger = this.anonymous(TestServers.COFFEE, TransportType.TCP);
+        SocialboxClient stranger = this.anonymous(this.home, TransportType.TCP);
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> stranger.call(StandardMethod.SPACES_GET_RECORDS, Map.of("space", chat.toString()),
                 Object.class));
         assertError(StandardError.NOT_FOUND, () -> alice.client().chats().resolve(chat));
@@ -65,12 +65,12 @@ public class PrivateChatTest extends ChatTestSupport
     public void testMembersFromEveryServer()
     {
         int messages = 3;
-        TestUser alice = this.register("alice", TestServers.SUGAR);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.SUGAR, ChatSettings.privateGroup("Everywhere", null));
+        TestUser alice = this.register("alice", this.fourth);
+        ChatAddress chat = alice.client().chats().createPrivate(this.fourth, ChatSettings.privateGroup("Everywhere", null));
         List<TestUser> members = new ArrayList<>(List.of(alice));
         for(String domain : TestServers.ALL)
         {
-            if(!domain.equals(TestServers.SUGAR))
+            if(!domain.equals(this.fourth))
             {
                 TestUser member = this.register("member", domain);
                 alice.client().chats().invite(chat, member.address());
@@ -105,18 +105,18 @@ public class PrivateChatTest extends ChatTestSupport
     @Test
     public void testMemberLimit()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Small", null));
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Small", null));
         long max = alice.client().getServer().information().getProperty(ServerProperty.MAX_PRIVATE_MEMBERS);
         List<TestUser> invited = new ArrayList<>();
         for(int i = 1; i < max; i++)
         {
-            TestUser user = this.register("member", TestServers.COFFEE);
+            TestUser user = this.register("member", this.home);
             alice.client().chats().invite(chat, user.address());
             invited.add(user);
         }
 
-        TestUser late = this.register("late", TestServers.COFFEE);
+        TestUser late = this.register("late", this.home);
         assertError(StandardError.LIMIT_EXCEEDED, () -> alice.client().chats().invite(chat, late.address()));
         alice.client().chats().withdrawInvite(chat, invited.getFirst().address());
         alice.client().chats().invite(chat, late.address());
@@ -125,9 +125,9 @@ public class PrivateChatTest extends ChatTestSupport
     @Test
     public void testMembersCannotPromoteThemselves()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Flat", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Flat", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         assertVerification(VerificationException.Reason.SPACE_LOG_INVALID, () -> bob.client().chats().setRole(chat, bob.address(), SpaceRole.ADMIN, List.of()));

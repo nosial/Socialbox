@@ -4,7 +4,6 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.ServerResolver;
 import net.nosial.socialbox.client.classes.stores.MemoryHostKeyStore;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -21,8 +20,8 @@ public class ClientOptionsTest extends SocialboxTestCase
     @Test
     public void testInboxWindow()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         for(int i = 0; i < 5; i++)
         {
             alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Mail " + i, "Text " + i));
@@ -45,12 +44,12 @@ public class ClientOptionsTest extends SocialboxTestCase
     @Test
     public void testOwnHostKeyStore()
     {
-        IdentityFile identity = IdentityFile.generate(randomAddress("carol", TestServers.TEAPOT));
+        IdentityFile identity = IdentityFile.generate(randomAddress("carol", this.remote));
         MemoryHostKeyStore own = new MemoryHostKeyStore();
         ServerResolver shared = ServerResolver.getDefault();
-        shared.getHostKeyStore().setPinnedKeys(TestServers.TEAPOT, List.of());
+        shared.getHostKeyStore().setPinnedKeys(this.remote, List.of());
         this.track(SocialboxClient.builder().identity(identity).hostKeyStore(own).challengeHandler(challengeHandler(null, null)).connect());
-        assertFalse(own.getPinnedKeys(TestServers.TEAPOT).isEmpty());
-        assertEquals(List.of(), shared.getHostKeyStore().getPinnedKeys(TestServers.TEAPOT));
+        assertFalse(own.getPinnedKeys(this.remote).isEmpty());
+        assertEquals(List.of(), shared.getHostKeyStore().getPinnedKeys(this.remote));
     }
 }

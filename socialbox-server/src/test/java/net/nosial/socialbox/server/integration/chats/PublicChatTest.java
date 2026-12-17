@@ -49,8 +49,8 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testConversation()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("lounge"), ChatSettings.group("Lounge", null)).chat();
         assertError(StandardError.FORBIDDEN, () -> bob.client().chats().send(chat, ChatContent.text("Not joined"), null));
 
@@ -81,10 +81,10 @@ public class PublicChatTest extends ChatTestSupport
     {
         int members = 2 * TestServers.ALL.size();
         int messages = 4;
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("busy"), ChatSettings.group("Busy", null)).chat();
         ChatMessage seed = alice.client().chats().send(chat, ChatContent.text("Say hello"), null);
-        List<TestUser> users = parallel(members, index -> this.register("member", TestServers.ALL.get(index % TestServers.ALL.size())));
+        List<TestUser> users = this.registerAcross("member", members);
 
         parallel(members, index ->
         {
@@ -121,9 +121,9 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testMentions()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("talk"), ChatSettings.group("Talk", null)).chat();
         bob.client().chats().join(chat);
         bob.client().chats().send(chat, new ChatContent("Hey alice and carol", List.of(alice.address(), carol.address()),
@@ -144,8 +144,8 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testRules()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatSettings slow = new ChatSettings("Slow", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 60, true, true, true);
         ChatAddress chat = alice.client().chats().create(uniqueName("slow"), slow).chat();
         bob.client().chats().join(chat);
@@ -164,8 +164,8 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testLive()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser carol = this.register("carol", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("live"), ChatSettings.group("Live", null)).chat();
         List<ChatLive> pushed = new CopyOnWriteArrayList<>();
         carol.client().chats().join(chat);
@@ -174,10 +174,10 @@ public class PublicChatTest extends ChatTestSupport
         eventually(() -> pushed, list -> list.stream().anyMatch(live -> live.messages().stream().anyMatch(message -> message.content() != null &&
                 "Live!".equals(message.content().text()))));
 
-        SocialboxClient outsider = this.anonymous(TestServers.COFFEE, TransportType.HTTP);
+        SocialboxClient outsider = this.anonymous(this.home, TransportType.HTTP);
         assertTrue(outsider.updates().poll(List.of(UpdateCursor.of(chat.toString(), 0L)), null, null).streams().stream()
                 .allMatch(page -> page.items().isEmpty()));
-        TestUser dave = this.register("dave", TestServers.COFFEE, TransportType.HTTP);
+        TestUser dave = this.register("dave", this.home, TransportType.HTTP);
         dave.client().chats().join(chat);
         UpdatePage result = dave.client().updates().poll(List.of(UpdateCursor.of(chat.toString(), 0L)), null, null).streams().getFirst();
         assertFalse(result.items().isEmpty());
@@ -188,8 +188,8 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testFiles() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("files"), ChatSettings.group("Files", null)).chat();
         bob.client().chats().join(chat);
         Path photo = this.directory.resolve("photo.png");
@@ -199,6 +199,6 @@ public class PublicChatTest extends ChatTestSupport
         ChatMessageView view = alice.client().chats().listHistory(chat, null, 10).getFirst();
         assertArrayEquals(Files.readAllBytes(photo), alice.client().chats().downloadFile(chat, view.content().files().getFirst()));
         assertEquals(view.message().messageUuid(), alice.client().chats().listFiles(chat, null, 10).getFirst().message().messageUuid());
-        assertEquals(TestServers.COFFEE, alice.client().chats().saveFile(chat, view.content().files().getFirst(), null).reference().host());
+        assertEquals(this.home, alice.client().chats().saveFile(chat, view.content().files().getFirst(), null).reference().host());
     }
 }

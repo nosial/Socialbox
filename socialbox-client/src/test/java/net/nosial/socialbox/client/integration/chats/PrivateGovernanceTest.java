@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.StandardError;
@@ -40,10 +39,10 @@ public class PrivateGovernanceTest extends ChatTestSupport
     @Test
     public void testPrivateChat() throws InterruptedException
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser admin = this.register("admin", TestServers.TEAPOT);
-        TestUser user = this.register("user", TestServers.COFFEE);
-        ChatAddress chat = owner.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Secret", null));
+        TestUser owner = this.register("owner", this.home);
+        TestUser admin = this.register("admin", this.remote);
+        TestUser user = this.register("user", this.home);
+        ChatAddress chat = owner.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Secret", null));
         owner.client().chats().invite(chat, admin.address(), SpaceRole.ADMIN, List.of(SpacePermission.BAN, SpacePermission.MEMBERS));
         OpenedMessage invitation = this.awaitMessage(admin, InboxMessageType.CHAT_INVITE);
         ChatInvite invite = Codec.convert(invitation.message().content(), ChatInvite.class);
@@ -94,9 +93,9 @@ public class PrivateGovernanceTest extends ChatTestSupport
     @Test
     public void testPrivateBoard()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser admin = this.register("admin", TestServers.TEAPOT);
-        BoardAddress board = owner.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Secret", null));
+        TestUser owner = this.register("owner", this.home);
+        TestUser admin = this.register("admin", this.remote);
+        BoardAddress board = owner.client().boards().createPrivate(this.home, BoardSettings.community("Secret", null));
         owner.client().boards().invitePrivate(board, admin.address(), SpaceRole.ADMIN, List.of(SpacePermission.PIN));
         OpenedMessage invitation = this.awaitMessage(admin, InboxMessageType.BOARD_INVITE);
         BoardInvite invite = Codec.convert(invitation.message().content(), BoardInvite.class);

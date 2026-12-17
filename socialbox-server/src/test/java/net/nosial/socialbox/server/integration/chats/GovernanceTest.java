@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -41,12 +40,12 @@ public class GovernanceTest extends ChatTestSupport
     @Test
     public void testPublicChatMatrix() throws InterruptedException
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser promoter = this.register("promoter", TestServers.TEAPOT);
-        TestUser banner = this.register("banner", TestServers.COFFEE);
-        TestUser strong = this.register("strong", TestServers.COFFEE);
-        TestUser user = this.register("user", TestServers.TEAPOT);
-        TestUser other = this.register("other", TestServers.COFFEE);
+        TestUser owner = this.register("owner", this.home);
+        TestUser promoter = this.register("promoter", this.remote);
+        TestUser banner = this.register("banner", this.home);
+        TestUser strong = this.register("strong", this.home);
+        TestUser user = this.register("user", this.remote);
+        TestUser other = this.register("other", this.home);
         ChatAddress chat = owner.client().chats().create(uniqueName("gov"), ChatSettings.group("Governed", null)).chat();
 
         owner.client().chats().invite(chat, promoter.address(), SpaceRole.ADMIN, PROMOTER);
@@ -64,7 +63,7 @@ public class GovernanceTest extends ChatTestSupport
         assertEquals(EnumSet.copyOf(STRONG), state.getAdmins().get(strong.address()));
         assertTrue(owner.client().chats().listMembers(chat, 1).items().containsAll(List.of(promoter.address(), banner.address(), strong.address())));
 
-        assertRefused(() -> promoter.client().chats().invite(chat, this.register("x", TestServers.COFFEE).address(), SpaceRole.ADMIN,
+        assertRefused(() -> promoter.client().chats().invite(chat, this.register("x", this.home).address(), SpaceRole.ADMIN,
                 List.of(SpacePermission.PROMOTE)));
         assertRefused(() -> banner.client().chats().invite(chat, other.address(), SpaceRole.ADMIN, BANNER));
 
@@ -126,7 +125,7 @@ public class GovernanceTest extends ChatTestSupport
         assertTrue(owner.client().chats().resolve(chat).deleted());
         assertTrue(user.client().chats().getState(chat).isDeleted());
         assertError(StandardError.FORBIDDEN, () -> user.client().chats().send(chat, ChatContent.text("Anyone?"), null));
-        assertError(StandardError.FORBIDDEN, () -> this.register("late", TestServers.TEAPOT).client().chats().join(chat));
+        assertError(StandardError.FORBIDDEN, () -> this.register("late", this.remote).client().chats().join(chat));
         assertRefused(() -> owner.client().chats().setRole(chat, user.address(), SpaceRole.ADMIN, BANNER));
         eventually(() -> user.client().chats().listHistory(chat, null, 50), List::isEmpty);
     }
@@ -134,8 +133,8 @@ public class GovernanceTest extends ChatTestSupport
     @Test
     public void testForgedPublicEntries()
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser mallory = this.register("mallory", TestServers.COFFEE);
+        TestUser owner = this.register("owner", this.home);
+        TestUser mallory = this.register("mallory", this.home);
         ChatAddress chat = owner.client().chats().create(uniqueName("forge"), ChatSettings.group("Forge", null)).chat();
         mallory.client().chats().join(chat);
         ChatState state = mallory.client().chats().getState(chat);
@@ -162,10 +161,10 @@ public class GovernanceTest extends ChatTestSupport
     @Test
     public void testBoardMatrix() throws InterruptedException
     {
-        TestUser owner = this.register("owner", TestServers.COFFEE);
-        TestUser promoter = this.register("promoter", TestServers.TEAPOT);
-        TestUser strong = this.register("strong", TestServers.COFFEE);
-        TestUser user = this.register("user", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", this.home);
+        TestUser promoter = this.register("promoter", this.remote);
+        TestUser strong = this.register("strong", this.home);
+        TestUser user = this.register("user", this.remote);
         BoardAddress board = owner.client().boards().create(uniqueName("gov"), BoardSettings.community("Governed", null)).board();
         owner.client().boards().invite(board, promoter.address(), PROMOTER);
         owner.client().boards().invite(board, strong.address(), STRONG);

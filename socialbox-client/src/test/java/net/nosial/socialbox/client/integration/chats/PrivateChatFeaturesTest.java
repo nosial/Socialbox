@@ -6,7 +6,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -48,10 +47,10 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testPrivateTypists()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Hush", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().invite(chat, carol.address());
@@ -69,8 +68,8 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testPublicServiceMessages()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("service"), ChatSettings.group("Before", null)).chat();
         bob.client().chats().join(chat);
         ChatMessage pinned = alice.client().chats().send(chat, ChatContent.text("Rules"), null);
@@ -116,9 +115,9 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testPrivateServiceMessages()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Hush", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().append(chat, ChatEntryType.SETTINGS, null, null, null, ChatSettings.privateGroup("Quiet", null), null);
@@ -135,9 +134,9 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testPrivateMentions()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Hush", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().send(chat, ChatContent.text("Over to you @" + bob.address()), null);
@@ -150,9 +149,9 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testBackdatedPrivateMessageRefused()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Hush", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         bob.client().chats().send(chat, ChatContent.text("Before the mute"), null);
@@ -177,10 +176,10 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
     @Test
     public void testForgedPrivateTypingDropped()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Hush", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Hush", null));
         alice.client().chats().invite(chat, bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().invite(chat, carol.address());

@@ -5,7 +5,6 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.classes.UpdateStream;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.TransportType;
@@ -31,8 +30,8 @@ public class HistoryTest extends SocialboxTestCase
     @Test
     public void testHistoryCollectsAndExports(@TempDir Path directory, @TempDir Path exports) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.TCP);
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
+        TestUser alice = this.register("alice", this.home, TransportType.TCP);
+        TestUser bob = this.register("bob", this.home, TransportType.TCP);
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             UpdateStream stream = history.follow();
@@ -60,10 +59,10 @@ public class HistoryTest extends SocialboxTestCase
     @Test
     public void testHistoryReopensAfterRestart(@TempDir Path directory, @TempDir Path exports) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.TCP);
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
+        TestUser alice = this.register("alice", this.home, TransportType.TCP);
+        TestUser bob = this.register("bob", this.home, TransportType.TCP);
         // A second device's session joined after the first generation, so it reads with the account's key box
-        String space = "#" + uniqueName("lounge") + "@coffee.com";
+        String space = "#" + uniqueName("lounge") + "@" + this.home;
         SocialboxClient laptop = this.signIn(bob.identity());
         try(LocalHistory history = laptop.openHistory(directory))
         {
@@ -83,7 +82,7 @@ public class HistoryTest extends SocialboxTestCase
             assertTrue(history.getCursors().get(UpdateStreams.INBOX) > 0);
             assertEquals(1, count(history.archive(UpdateStreams.INBOX)));
             assertTrue(history.has(space));
-            assertTrue(!history.has("#" + uniqueName("empty") + "@coffee.com"));
+            assertTrue(!history.has("#" + uniqueName("empty") + "@" + this.home));
             String name = history.export(space, exports, null);
             try(ArchiveSet exported = ArchiveSet.read(exports, name, (FileKey) null))
             {
@@ -95,8 +94,8 @@ public class HistoryTest extends SocialboxTestCase
     @Test
     public void testHistoryAfterKeyChangeOnAnotherDevice(@TempDir Path directory) throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
-        String space = "#" + uniqueName("lounge") + "@coffee.com";
+        TestUser bob = this.register("bob", this.home, TransportType.TCP);
+        String space = "#" + uniqueName("lounge") + "@" + this.home;
         SocialboxClient laptop = this.signIn(bob.identity());
         try(LocalHistory history = laptop.openHistory(directory))
         {
@@ -144,9 +143,9 @@ public class HistoryTest extends SocialboxTestCase
     @Test
     public void testForeignHistoryIsSetAside(@TempDir Path directory) throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE, TransportType.TCP);
-        TestUser carol = this.register("carol", TestServers.COFFEE, TransportType.TCP);
-        String space = "#" + uniqueName("lounge") + "@coffee.com";
+        TestUser bob = this.register("bob", this.home, TransportType.TCP);
+        TestUser carol = this.register("carol", this.home, TransportType.TCP);
+        String space = "#" + uniqueName("lounge") + "@" + this.home;
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             history.keep(space, "m1", 1000L, Map.of("text", "bob's"));
@@ -173,8 +172,8 @@ public class HistoryTest extends SocialboxTestCase
     @Test
     public void testContactFile()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         byte[] card = alice.client().contacts().exportCard(alice.address(), "pw");
         Contact contact = bob.client().contacts().importCard(card, "pw");
         assertEquals(alice.address(), contact.address());
