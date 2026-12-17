@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -22,7 +21,7 @@ public class AccountKeyTest extends SocialboxTestCase
     @Test
     public void testNoKeyNoSignIn()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         IdentityFile impostor = new IdentityFile(alice.address(), SigningKeyPair.generate(), System.currentTimeMillis());
         assertThrows(SocialboxException.class, () -> this.track(SocialboxClient.builder().identity(impostor).challengeHandler(challengeHandler(null,
                 null)).connect()).getSelf());
@@ -31,8 +30,8 @@ public class AccountKeyTest extends SocialboxTestCase
     @Test
     public void testRotation()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         bob.client().contacts().resolve(alice.address());
         IdentityFile old = alice.client().exportIdentity(alice.identity());
 
