@@ -41,8 +41,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testCommunityBoard() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         String name = uniqueName("tech");
         BoardInfo info = alice.client().boards().create(name, BoardSettings.community("Technology", "All things tech"));
         BoardAddress board = info.board();
@@ -60,7 +60,7 @@ public class BoardTest extends SocialboxTestCase
         assertEquals(1, john.client().boards().vote(board, post.item().itemUuid(), 1).upvotes());
         assertEquals(2, alice.client().boards().vote(board, post.item().itemUuid(), 1).upvotes());
 
-        Page<BoardItemView> posts = this.anonymous(TestServers.COFFEE, TransportType.TCP).call(StandardMethod.BOARDS_LIST_POSTS,
+        Page<BoardItemView> posts = this.anonymous(this.home, TransportType.TCP).call(StandardMethod.BOARDS_LIST_POSTS,
                 Map.of("board", board.toString()), new TypeReference<>() {});
         assertEquals(1, posts.items().size());
         assertEquals(1, alice.client().boards().listComments(board, post.item().itemUuid()).size());
@@ -71,10 +71,10 @@ public class BoardTest extends SocialboxTestCase
     public void testParallelUsersFromEveryServer()
     {
         int users = 2 * TestServers.ALL.size();
-        TestUser alice = this.register("alice", TestServers.MILK);
+        TestUser alice = this.register("alice", this.third);
         BoardAddress board = alice.client().boards().create(uniqueName("busy"), BoardSettings.community("Busy", null)).board();
         BoardItemView seed = alice.client().boards().post(board, "Vote here", null, List.of());
-        List<TestUser> posters = parallel(users, index -> this.register("poster", TestServers.ALL.get(index % TestServers.ALL.size())));
+        List<TestUser> posters = this.registerAcross("poster", users);
 
         List<BoardItemView> posts = parallel(users, index ->
         {
@@ -92,9 +92,9 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testBroadcastAndRoles()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("news"), BoardSettings.broadcast("News", null)).board();
         assertEquals(BoardMode.BROADCAST, alice.client().boards().resolve(board).settings().mode());
         assertError(StandardError.FORBIDDEN, () -> carol.client().boards().post(board, "Not mine", null, List.of()));
@@ -129,8 +129,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testNoMembership()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("open"), BoardSettings.community("Open", null)).board();
         BoardItemView post = john.client().boards().post(board, "No joining needed", null, List.of());
         alice.client().boards().comment(board, post, "Welcome");
@@ -149,8 +149,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testPersonalBoardAndTimeline()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress personal = BoardAddress.personal(alice.address());
         assertEquals(0, john.client().boards().resolve(personal).posts());
         BoardItemView post = alice.client().boards().post(personal, "My first post", "Hello world", List.of());
@@ -177,8 +177,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testLibrary() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("lib"), BoardSettings.community("Library", null)).board();
 
         Path manual = this.directory.resolve("manual.pdf");
@@ -189,7 +189,7 @@ public class BoardTest extends SocialboxTestCase
         assertEquals(1, files.items().size());
 
         var copy = alice.client().boards().saveFile(board, files.items().getFirst().content().media().getFirst(), null);
-        assertEquals(TestServers.COFFEE, copy.reference().host());
+        assertEquals(this.home, copy.reference().host());
         assertArrayEquals(Files.readAllBytes(manual), alice.client().files().downloadBytes(copy.reference()));
 
         var own = alice.client().files().upload(manual, "mine.pdf", "application/pdf", null);
@@ -205,8 +205,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testTransfer()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
         BoardAddress board = alice.client().boards().create(uniqueName("own"), BoardSettings.community("Owned", null)).board();
         assertError(StandardError.SPACE_LOG_INVALID, () -> alice.client().boards().act(board, BoardEntryType.LEAVE, null, null));
         assertError(StandardError.SPACE_LOG_INVALID, () -> alice.client().boards().transfer(board, john.address()));
