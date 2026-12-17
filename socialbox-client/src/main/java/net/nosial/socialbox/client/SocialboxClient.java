@@ -936,8 +936,8 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Sends what waits in the session's RPC, in as many envelopes as it takes. On HTTP, with a wait, it sends one
-     * envelope (an empty one if nothing waits) that the server holds until it has something for the session.
+     * Sends what waits in the session's RPC, in as many envelopes as it takes. On HTTP, with a wait, it then sends an
+     * empty envelope that the server holds until it has something for the session.
      *
      * @param waitMillis How long an HTTP request may wait for pushes, 0 for none.
      * @throws SocialboxException If the transport failed; the session's RPC then starts over.
@@ -1001,7 +1001,7 @@ public final class SocialboxClient implements AutoCloseable
 
             try
             {
-                carrier.send(envelope, waitMillis);
+                carrier.send(envelope, onlyWaiting ? waitMillis : 0);
             }
             catch(SocialboxException e)
             {
@@ -1014,7 +1014,7 @@ public final class SocialboxClient implements AutoCloseable
                 throw e;
             }
 
-            if(waitMillis > 0)
+            if(onlyWaiting)
             {
                 return;
             }
