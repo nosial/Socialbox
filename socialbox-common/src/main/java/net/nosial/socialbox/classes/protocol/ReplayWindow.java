@@ -48,7 +48,7 @@ public final class ReplayWindow
             }
             else
             {
-                for(long i = this.highest + 1; i <= seq; i++)
+                for(long i = seq; i > this.highest; i--)
                 {
                     this.seen.clear((int) (i % this.size));
                 }
