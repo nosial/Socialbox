@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -36,6 +37,15 @@ public final class RpcState<C>
     private final Runnable wake;
     private final Map<Integer, Question> questions = new HashMap<>();
     private final Map<Integer, Answer> answers = new HashMap<>();
+    // The errors of the last calls that failed, so a call pipelined on one fails with that error as Cap'n Proto says, not as unknown
+    private final Map<Integer, Throwable> broken = new LinkedHashMap<>()
+    {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Throwable> eldest)
+        {
+            return this.size() > 64;
+        }
+    };
     private final Map<Integer, Export<C>> exports = new HashMap<>();
     private final Map<Target<C>, Integer> exportIds = new IdentityHashMap<>();
     private final Map<Integer, Integer> imports = new HashMap<>();
@@ -532,6 +542,7 @@ public final class RpcState<C>
             synchronized(this)
             {
                 this.answers.remove(questionId);
+                this.broken.put(questionId, e);
             }
 
             answer.results.completeExceptionally(e);
@@ -573,6 +584,7 @@ public final class RpcState<C>
                     synchronized(this)
                     {
                         this.answers.remove(questionId);
+                        this.broken.put(questionId, error);
                     }
 
                     answer.results.completeExceptionally(error);
@@ -1146,6 +1158,7 @@ public final class RpcState<C>
                 return null;
             }
 
+            this.broken.remove(questionId);
             Answer answer = new Answer();
             this.answers.put(questionId, answer);
             return answer;
@@ -1210,9 +1223,18 @@ public final class RpcState<C>
         }
 
         Answer answer;
+        Throwable failed;
         synchronized(this)
         {
-            answer = promised == null ? null : this.answers.get((int) promised.getLong(Schema.PROMISED_QUESTION_ID));
+            int questionId = promised == null ? -1 : (int) promised.getLong(Schema.PROMISED_QUESTION_ID);
+            answer = promised == null ? null : this.answers.get(questionId);
+            failed = answer == null ? this.broken.get(questionId) : null;
+        }
+
+        if(failed != null)
+        {
+            Throwable cause = failed instanceof java.util.concurrent.CompletionException && failed.getCause() != null ? failed.getCause() : failed;
+            throw cause instanceof RuntimeException runtime ? runtime : new SocialboxException(StandardError.RPC_BAD_REQUEST, "The call this one follows failed");
         }
 
         if(answer == null)
@@ -1240,7 +1262,7 @@ public final class RpcState<C>
         }
         catch(ExecutionException e)
         {
-            throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "The call this one follows failed");
+            throw e.getCause() instanceof RuntimeException runtime ? runtime : new SocialboxException(StandardError.RPC_BAD_REQUEST, "The call this one follows failed");
         }
     }
 
