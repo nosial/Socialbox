@@ -159,6 +159,8 @@ public final class SocialboxClient implements AutoCloseable
     private final String domain;
     private final PeerAddress address;
     private final PeerAddress origin;
+    // Devices of one account append to its log at once (a fresh sign-in each), so a stale head is retried a few times
+    private static final int LOG_ATTEMPTS = 8;
     private final List<TransportType> transports;
     private final SigningKeyPair identityKeyPair;
     private final KeyExchangeKeyPair encryptionKeyPair;
@@ -2247,8 +2249,8 @@ public final class SocialboxClient implements AutoCloseable
 
     /**
      * Adds this session to the account log with the account key. It fetches and verifies the log, signs a
-     * {@code session_add} for this session's keys and appends it. Retried once if another session moved the head in
-     * between.
+     * {@code session_add} for this session's keys and appends it. Retried a few times if another session moved the head
+     * in between.
      *
      * @throws SocialboxException With UNSUPPORTED_CHALLENGE if the client was not built with the identity file.
      */
@@ -2291,10 +2293,12 @@ public final class SocialboxClient implements AutoCloseable
             }
             catch(SocialboxException e)
             {
-                if(e.getError() != StandardError.ACCOUNT_LOG_INVALID || attempt >= 2)
+                if((e.getError() != StandardError.ACCOUNT_LOG_INVALID && e.getError() != StandardError.CONFLICT) || attempt >= LOG_ATTEMPTS)
                 {
                     throw e;
                 }
+
+                backOff(attempt);
             }
         }
     }
@@ -2704,11 +2708,31 @@ public final class SocialboxClient implements AutoCloseable
             }
             catch(SocialboxException e)
             {
-                if((e.getError() != StandardError.ACCOUNT_LOG_INVALID && e.getError() != StandardError.CONFLICT) || attempt >= 2)
+                if((e.getError() != StandardError.ACCOUNT_LOG_INVALID && e.getError() != StandardError.CONFLICT) || attempt >= LOG_ATTEMPTS)
                 {
                     throw e;
                 }
+
+                backOff(attempt);
             }
+        }
+    }
+
+    /**
+     * Waits a short random time before retrying an append the log moved under, so racing devices spread out.
+     *
+     * @param attempt The attempt that failed.
+     */
+    private static void backOff(int attempt)
+    {
+        try
+        {
+            Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextLong(10, 101) * attempt);
+        }
+        catch(InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new SocialboxException(StandardError.CONFLICT, "Interrupted while retrying the account log");
         }
     }
 
