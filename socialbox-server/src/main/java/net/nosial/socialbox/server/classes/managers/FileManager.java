@@ -486,9 +486,11 @@ public final class FileManager
      * released, and its chunks are removed from disk by the next maintenance pass.
      *
      * @param file The file.
+     * @return True if this call deleted it, false if it was already gone.
      */
-    public static void delete(FileInfo file)
+    public static boolean delete(FileInfo file)
     {
+        boolean[] deleted = new boolean[1];
         DatabaseConnection.transaction(() ->
         {
             String status = DatabaseConnection.queryOne("SELECT status FROM files WHERE file_uuid=? FOR UPDATE", resultSet -> resultSet.getString("status"),
@@ -510,12 +512,12 @@ public final class FileManager
 
             DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=?", file.fileUuid().toString());
             PictureManager.forgetFile(file.fileUuid());
+            deleted[0] = updated > 0;
         });
 
         forgetAccess(file.fileUuid());
+        return deleted[0];
     }
-
-    // Published and kept files
 
     /**
      * Publishes or unpublishes a complete file. A published file may be read by anyone.
