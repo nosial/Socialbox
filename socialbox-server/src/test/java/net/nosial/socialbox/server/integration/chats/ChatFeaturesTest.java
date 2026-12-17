@@ -3,7 +3,6 @@ package net.nosial.socialbox.server.integration.chats;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.UpdateStream;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
@@ -38,15 +37,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.objects.chats.ChatChanges;
 
 public class ChatFeaturesTest extends ChatTestSupport
 {
     @Test
     public void testPublicTypists()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("typing"), ChatSettings.group("Typing", null)).chat();
         bob.client().chats().join(chat);
         carol.client().chats().join(chat);
@@ -69,8 +71,8 @@ public class ChatFeaturesTest extends ChatTestSupport
     @Test
     public void testDirectTypingAcrossServers()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         eventually(() ->
@@ -98,9 +100,9 @@ public class ChatFeaturesTest extends ChatTestSupport
     @Test
     public void testPublicMentions()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("mention"), ChatSettings.group("Mentions", null)).chat();
         bob.client().chats().join(chat);
         carol.client().chats().join(chat);
@@ -125,8 +127,8 @@ public class ChatFeaturesTest extends ChatTestSupport
     @Test
     public void testTypingOverLongPoll()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("polled"), ChatSettings.group("Polled", null)).chat();
         bob.client().chats().join(chat);
         Map<String, Long> streams = new LinkedHashMap<>();
@@ -166,9 +168,9 @@ public class ChatFeaturesTest extends ChatTestSupport
     @Test
     public void testRosterHistory()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("roster"), ChatSettings.group("Roster", null)).chat();
         bob.client().chats().join(chat);
         carol.client().chats().join(chat);
@@ -189,8 +191,8 @@ public class ChatFeaturesTest extends ChatTestSupport
     @Test
     public void testRecordsCarryStoreTime()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Stored", null));
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Stored", null));
         long before = System.currentTimeMillis();
         alice.client().chats().send(chat, ChatContent.text("Stored"), null);
         long after = System.currentTimeMillis();
@@ -206,5 +208,27 @@ public class ChatFeaturesTest extends ChatTestSupport
             assertTrue(stored.isStoredAfter(stored.record().message().time(), skew));
             assertFalse(stored.isStoredAfter(stored.stored() + skew + 1, skew));
         }
+    }
+
+;
+
+    @Test
+    public void testJoinedChatsArePushedWithoutSubscribing() throws Exception
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().create(uniqueName("auto"), ChatSettings.group("Auto", null)).chat();
+        bob.client().chats().join(chat);
+        SocialboxClient remote = bob.client().forDomain(this.home);
+        List<UpdatePage> pushed = new CopyOnWriteArrayList<>();
+        remote.addUpdateListener(pushed::add);
+
+        dropConnection(remote);
+        assertTrue(remote.reconnect());
+        bob.client().chats().resolve(chat);
+        alice.client().chats().send(chat, ChatContent.text("Pushed by itself"), null);
+        eventually(() -> pushed, pages -> pages.stream().anyMatch(page -> chat.toString().equals(page.stream()) && !page.items().isEmpty() &&
+                Codec.convert(page.items().getFirst(), ChatChanges.class).messages().stream().anyMatch(message -> message.content() != null &&
+                        "Pushed by itself".equals(message.content().text()))));
     }
 }
