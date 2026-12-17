@@ -67,12 +67,13 @@ public final class ProxyRelay
      * Opens a tunnel for a session to another Socialbox server.
      *
      * @param session The session, a local account's.
-     * @param domain The target domain.
+     * @param requested The target domain, in any case.
      * @param anonymous Whether the tunneled session is anonymous; its forwards then carry no attestation.
      * @return The ticket.
      */
-    public static ProxyTicket open(SessionRow session, String domain, boolean anonymous)
+    public static ProxyTicket open(SessionRow session, String requested, boolean anonymous)
     {
+        String domain = requested == null ? null : requested.toLowerCase(Locale.ROOT).replaceAll("\\.$", "");
         if(session.getAccountUuid() == null || domain == null || domain.equals(ServerIdentity.getDomain()))
         {
             throw new SocialboxException(StandardError.PROXY_REFUSED, "The proxy tunnels to other servers only");
@@ -81,7 +82,7 @@ public final class ProxyRelay
         DnsRecord record;
         try
         {
-            record = Federation.resolveDomain(domain.toLowerCase(Locale.ROOT));
+            record = Federation.resolveDomain(domain);
             OutboundGuard.requirePublic(record.host());
         }
         catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
