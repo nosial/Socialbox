@@ -52,7 +52,8 @@ public final class FileManager
     private static final String ERROR_CONTAINER = "Uploads to this container are not allowed";
 
     private static final Map<ContainerType, FileContainerProviderInterface> PROVIDERS = new ConcurrentHashMap<>();
-    private static final Cache<String, Boolean> ACCESS = Caffeine.newBuilder()
+    // Each positive decision holds until a deadline, the end of the grant it rests on, so an expiring grant ends on time
+    private static final Cache<String, Long> ACCESS = Caffeine.newBuilder()
             .maximumSize(200_000)
             .expireAfterWrite(Duration.ofMillis(Math.max(1, Configuration.getFilesConfiguration().accessCacheTtl())))
             .build();
@@ -385,7 +386,7 @@ public final class FileManager
                 getProvider(file.container()) != null && getProvider(file.container()).canRead(session, file, proof)));
         if(allowed && file.container() != null)
         {
-            ACCESS.put(session.getUuid() + "/" + file.fileUuid(), true);
+            ACCESS.put(session.getUuid() + "/" + file.fileUuid(), Long.MAX_VALUE);
             OPENED.put(session.getUuid() + "/" + file.fileUuid(), true);
         }
 
@@ -432,17 +433,21 @@ public final class FileManager
         }
 
         String key = session.getUuid() + "/" + file.fileUuid();
-        Boolean cached = ACCESS.getIfPresent(key);
-        if(cached != null)
+        long now = System.currentTimeMillis();
+        Long cached = ACCESS.getIfPresent(key);
+        if(cached != null && cached > now)
         {
-            return cached;
+            return true;
         }
 
         boolean allowed = false;
+        long deadline = Long.MAX_VALUE;
         if(session.getAddress() != null && !session.isHost())
         {
-            allowed = DatabaseConnection.count("SELECT COUNT(*) FROM file_grants WHERE file_uuid=? AND grantee_address=? AND (expires=0 OR expires>?)",
-                    file.fileUuid().toString(), session.getAddress().toString(), System.currentTimeMillis()) > 0;
+            long until = DatabaseConnection.count("SELECT IFNULL(MAX(IF(expires=0, ?, expires)), 0) FROM file_grants WHERE file_uuid=? AND grantee_address=? AND " +
+                    "(expires=0 OR expires>?)", Long.MAX_VALUE, file.fileUuid().toString(), session.getAddress().toString(), now);
+            allowed = until > now;
+            deadline = allowed ? until : Long.MAX_VALUE;
         }
 
         if(!allowed && file.container() != null)
@@ -453,7 +458,7 @@ public final class FileManager
 
         if(allowed)
         {
-            ACCESS.put(key, true);
+            ACCESS.put(key, deadline);
         }
 
         return allowed;
