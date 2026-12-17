@@ -399,7 +399,7 @@ public final class AccountLogManager
         for(KeyBox box : boxes)
         {
             if(box == null || box.recipient() == null || !received.add(box.recipient()) || box.generation() != generation.number() ||
-                    box.box() == null || !box.box().isWellFormed() || !after.getAddress().equals(box.box().recipient()) ||
+                    box.box() == null || !box.box().isWellFormed() || !after.getOrigin().equals(box.box().recipient()) ||
                     box.box().wrappedKey().length != length)
             {
                 throw invalid("Malformed key box");
