@@ -137,7 +137,7 @@ public enum InformationFieldName implements NamedEnumInterface
      */
     private static boolean isPastTimestamp(String value)
     {
-        if(value.length() > 15 || !value.chars().allMatch(Character::isDigit))
+        if(value.length() > 15 || !value.chars().allMatch(c -> c >= '0' && c <= '9'))
         {
             return false;
         }
