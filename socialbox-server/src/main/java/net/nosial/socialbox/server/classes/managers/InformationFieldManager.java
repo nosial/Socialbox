@@ -17,10 +17,11 @@ public final class InformationFieldManager
      * @param name The field name.
      * @param value The value.
      * @param privacy The privacy.
+     * @return True if it was stored, false if the account already had the field.
      */
-    public static void addField(UUID accountUuid, InformationFieldName name, String value, PrivacyState privacy)
+    public static boolean addField(UUID accountUuid, InformationFieldName name, String value, PrivacyState privacy)
     {
-        DatabaseConnection.update("INSERT INTO peer_information (account_uuid, name, value, privacy) VALUES (?, ?, ?, ?)", accountUuid.toString(), name, value, privacy);
+        return DatabaseConnection.update("INSERT IGNORE INTO peer_information (account_uuid, name, value, privacy) VALUES (?, ?, ?, ?)", accountUuid.toString(), name, value, privacy) > 0;
     }
 
     /**
