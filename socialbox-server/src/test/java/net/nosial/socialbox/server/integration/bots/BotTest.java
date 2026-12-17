@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.BotsMethods;
 import net.nosial.socialbox.client.methods.SyncMethods;
@@ -47,8 +46,8 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testCreateAndSignIn()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         BotCreated created = alice.client().bots().create(botName("help"), "Helper");
         PeerAddress address = created.bot().address();
         assertTrue(address.isBot());
@@ -73,8 +72,8 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testFeaturesAndKeys()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         BotCreated created = alice.client().bots().create(botName("mail"), null);
         PeerAddress address = created.bot().address();
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
@@ -97,9 +96,9 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testMailToBots()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
         BotCreated created = alice.client().bots().create(botName("desk"), "Help desk");
         PeerAddress address = created.bot().address();
 
@@ -124,14 +123,14 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testMixedCaseNames()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser carol = this.register("carol", this.remote);
         String base = uniqueName("news");
         BotCreated created = alice.client().bots().create(base.toUpperCase() + "BoT", "News");
         PeerAddress address = created.bot().address();
         assertEquals(base + "bot", address.username());
 
-        Peer resolved = carol.client().resolvePeer(PeerAddress.parse(base.toUpperCase() + "BOT@" + TestServers.COFFEE));
+        Peer resolved = carol.client().resolvePeer(PeerAddress.parse(base.toUpperCase() + "BOT@" + this.home));
         assertTrue(resolved.flags().contains(PeerFlag.BOT));
         assertEquals(address, resolved.address());
         assertTrue(resolved.information().stream().anyMatch(field -> "News".equals(field.value())));
@@ -143,8 +142,8 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testMailFromBots()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         BotCreated created = alice.client().bots().create(botName("news"), null);
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
         bot.inbox().send(MailDraft.mail(List.of(bob.address()), "News", "Today"));
@@ -162,10 +161,10 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testBotsInSpaces()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        TestUser dave = this.register("dave", TestServers.COFFEE);
-        TestUser erin = this.register("erin", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser carol = this.register("carol", this.home);
+        TestUser dave = this.register("dave", this.home);
+        TestUser erin = this.register("erin", this.home);
         BotCreated created = alice.client().bots().create(botName("chat"), null);
         PeerAddress address = created.bot().address();
         alice.client().bots().update(address, List.of(BotFeature.GROUPS));
@@ -203,17 +202,17 @@ public class BotTest extends SocialboxTestCase
     @Test
     public void testBotsCreateNoSpaces()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         BotCreated created = alice.client().bots().create(botName("maker"), null);
         PeerAddress address = created.bot().address();
         alice.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.BOARDS, BotFeature.DIRECT_CHATS));
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
 
-        ChatAddress chat = new ChatAddress(uniqueName("botchat"), TestServers.COFFEE);
+        ChatAddress chat = new ChatAddress(uniqueName("botchat"), this.home);
         ChatEntry chatEntry = ChatEntry.create(chat, null, ChatEntryType.CREATE, address, null, null, null, ChatSettings.group("Bots", null), null,
                 bot.getIdentityKeyPair());
         assertError(StandardError.FORBIDDEN, () -> bot.call(StandardMethod.CHATS_CREATE, Map.of("entry", chatEntry), Object.class));
-        BoardAddress board = new BoardAddress(uniqueName("botboard"), TestServers.COFFEE);
+        BoardAddress board = new BoardAddress(uniqueName("botboard"), this.home);
         BoardEntry boardEntry = BoardEntry.create(board, null, BoardEntryType.CREATE, address, null, null, null,
                 BoardSettings.community("Bots", null), null, bot.getIdentityKeyPair());
         assertError(StandardError.FORBIDDEN, () -> bot.call(StandardMethod.BOARDS_CREATE, Map.of("entry", boardEntry), Object.class));
