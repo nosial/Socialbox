@@ -959,9 +959,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     {
         ChatInvite invite = this.openInvite(message, InboxMessageType.CHAT_INVITE);
         requireOpen(this.invitationStatus(message));
-        String joined = this.join(message, invite);
-        this.client.inbox().setAnswer(message.entry(), "accept");
-        return joined;
+        return this.client.inbox().answerOnce(message.entry(), "accept", () -> this.join(message, invite));
     }
 
     /**
@@ -1035,7 +1033,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * <p>
      * The invitation must still be open. Depending on the invitation type, the decline is sent
      * back to the inviter, appended to the private chat log, or appended to the public chat log.
-     * After the decline is recorded, the inbox message is marked with the answer "decline".
+     * The answer "decline" is claimed on every device first, so only one device declines.
      *
      * @param message the opened inbox message containing the chat invitation to decline
      */
@@ -1043,18 +1041,21 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     {
         ChatInvite invite = this.openInvite(message, InboxMessageType.CHAT_INVITE);
         requireOpen(this.invitationStatus(message));
-        switch(invite.type())
+        this.client.inbox().answerOnce(message.entry(), "decline", () ->
         {
-            case DIRECT -> this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(message.message().from()), null, null, null,
-                    null, Map.of("chat_uuid", invite.chatUuid()), null, null, null, null, null));
-            case PRIVATE -> this.declinePrivate(invite.chat(), invite);
-            case PUBLIC -> this.append(invite.chat(), ChatEntryType.DECLINE, null, null, null, null, null);
-            default ->
+            switch(invite.type())
             {
+                case DIRECT -> this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_DECLINE, List.of(message.message().from()), null, null, null,
+                        null, Map.of("chat_uuid", invite.chatUuid()), null, null, null, null, null));
+                case PRIVATE -> this.declinePrivate(invite.chat(), invite);
+                case PUBLIC -> this.append(invite.chat(), ChatEntryType.DECLINE, null, null, null, null, null);
+                default ->
+                {
+                }
             }
-        }
 
-        this.client.inbox().setAnswer(message.entry(), "decline");
+            return null;
+        });
     }
 
     /**
