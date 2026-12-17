@@ -1036,9 +1036,11 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         BoardInvite invite = this.openInvite(message, InboxMessageType.BOARD_INVITE);
         requireOpen(this.invitationStatus(message));
-        this.declinePrivate(invite.board(), invite);
-
-        this.client.inbox().setAnswer(message.entry(), "decline");
+        this.client.inbox().answerOnce(message.entry(), "decline", () ->
+        {
+            this.declinePrivate(invite.board(), invite);
+            return null;
+        });
     }
 
     /**
@@ -1080,10 +1082,11 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         BoardInvite invite = this.openInvite(message, InboxMessageType.BOARD_INVITE);
         requireOpen(this.invitationStatus(message));
-        this.joinPrivate(message, invite.board(), invite.nonce(), invite.secrets(), invite.logHead());
-
-        this.client.inbox().setAnswer(message.entry(), "accept");
-        return invite.board();
+        return this.client.inbox().answerOnce(message.entry(), "accept", () ->
+        {
+            this.joinPrivate(message, invite.board(), invite.nonce(), invite.secrets(), invite.logHead());
+            return invite.board();
+        });
     }
 
     /**
