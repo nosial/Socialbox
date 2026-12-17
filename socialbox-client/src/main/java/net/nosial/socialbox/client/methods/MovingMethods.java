@@ -294,7 +294,16 @@ public final class MovingMethods extends AbstractMethods
      */
     static byte[] parseCode(String code)
     {
-        byte[] seed = code == null ? null : Totp.base32Decode(code.replace(" ", "").replace("-", "").toUpperCase(Locale.ROOT));
+        byte[] seed;
+        try
+        {
+            seed = code == null ? null : Totp.base32Decode(code.replace(" ", "").replace("-", "").toUpperCase(Locale.ROOT));
+        }
+        catch(IllegalArgumentException e)
+        {
+            seed = null;
+        }
+
         if(seed == null || seed.length != SEED_LENGTH)
         {
             throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "A recovery code is 52 base32 characters");
