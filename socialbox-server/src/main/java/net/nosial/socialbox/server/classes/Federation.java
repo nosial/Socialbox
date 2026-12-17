@@ -436,6 +436,11 @@ public final class Federation
     {
         AccountLogHead pin = AccountPinManager.getPin(address);
         Standing standing = fetchStanding(address, sessionKey, recent, pin);
+        if(standing.status() == StandingStatus.NOT_FOUND)
+        {
+            return new RemoteAccount(AccountState.empty(address), standing);
+        }
+
         AccountState state = REMOTE_STATES.getIfPresent(address);
         if(state == null || state.getSeq() > standing.logSeq())
         {
