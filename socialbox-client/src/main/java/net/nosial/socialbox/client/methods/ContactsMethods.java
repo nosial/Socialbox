@@ -110,6 +110,11 @@ public final class ContactsMethods extends AbstractMethods
      */
     public Contact get(PeerAddress address)
     {
+        if(this.client.getAddress() == null)
+        {
+            return null;
+        }
+
         byte[] value = this.client.sync().get(COLLECTION, address.toString());
         return value == null ? null : Codec.decode(Encoding.MSGPACK, value, Contact.class);
     }
