@@ -20,9 +20,15 @@ import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.extension.TestWatcher;
 import org.junit.jupiter.api.function.Executable;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -54,10 +60,38 @@ public abstract class SocialboxTestCase
     }
 
     private final List<SocialboxClient> clients = new ArrayList<>();
+    protected List<String> servers;
+    protected String home;
+    protected String remote;
+    protected String third;
+    protected String fourth;
 
-    /**
-     * Closes every client the test created.
-     */
+    @RegisterExtension
+    protected final TestWatcher serversOnFailure = new TestWatcher()
+    {
+        @Override
+        public void testFailed(ExtensionContext context, Throwable cause)
+        {
+            System.err.printf("%s failed on servers %s, rerun with -D%s=%d%n", context.getDisplayName(), SocialboxTestCase.this.servers,
+                    TestServers.SEED_PROPERTY, TestServers.SEED);
+        }
+    };
+
+    @BeforeEach
+    public void pickServers(TestInfo info)
+    {
+        this.servers = TestServers.shuffled(info.getTestClass().map(Class::getName).orElse("") + "#" + info.getTestMethod().map(Method::getName).orElse(""));
+        this.home = this.servers.get(0);
+        this.remote = this.servers.get(1);
+        this.third = this.servers.get(2);
+        this.fourth = this.servers.get(3);
+    }
+
+    protected List<TestUser> registerAcross(String prefix, int count)
+    {
+        return parallel(count, index -> this.register(prefix, this.servers.get(index % this.servers.size())));
+    }
+
     @AfterEach
     public void closeClients()
     {
