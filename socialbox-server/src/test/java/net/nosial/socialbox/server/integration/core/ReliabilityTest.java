@@ -4,7 +4,6 @@ import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.enums.HttpHeader;
@@ -37,22 +36,23 @@ public class ReliabilityTest extends SocialboxTestCase
     public void testForgedPeerAttestationIsIgnored() throws Exception
     {
         HttpClient http = HttpClient.newHttpClient();
-        String forged = PeerAttestation.create("teapot.com", "coffee.com", "ffff", "GET", "/ping", null, 60_000, SigningKeyPair.generate()).toHeader();
+        String endpoint = this.anonymous(this.home, TransportType.HTTP).getServer().record().getEndpoint(TransportType.HTTP);
+        String forged = PeerAttestation.create(this.remote, this.home, "ffff", "GET", "/ping", null, 60_000, SigningKeyPair.generate()).toHeader();
         for(String header : List.of("garbage", forged))
         {
-            HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create("http://localhost:8086/ping"))
+            HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(endpoint + "/ping"))
                     .header(HttpHeader.PEER.getName(), header).GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
         }
 
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
         assertTrue(alice.client().ping());
     }
 
     @Test
     public void testCursorBeyondHeadIsReset()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE, TransportType.HTTP);
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
         UpdatePage page = alice.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.INBOX, Long.MAX_VALUE / 2)), null, null)
                 .streams().getFirst();
         assertTrue(page.reset());
@@ -62,8 +62,8 @@ public class ReliabilityTest extends SocialboxTestCase
     @Test
     public void testRemoteResendIsDeliveredOnce() throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser carol = this.register("carol", this.remote);
         Generation generation = alice.client().resolveAccountState(carol.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(carol.address()), null, null, "Once", 5, null, null,
