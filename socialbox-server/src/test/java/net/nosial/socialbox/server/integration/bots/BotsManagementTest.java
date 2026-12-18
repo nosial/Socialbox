@@ -1,0 +1,105 @@
+package net.nosial.socialbox.server.integration.bots;
+
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.enums.bots.BotFeature;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.bots.BotCommand;
+import net.nosial.socialbox.objects.bots.BotCreated;
+import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
+import net.nosial.socialbox.server.integration.support.TestUser;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class BotsManagementTest extends SocialboxTestCase
+{
+    @Test
+    public void testLifecycle()
+    {
+        TestUser alice = this.register("alice", this.home);
+        assertError(StandardError.INVALID_ADDRESS, () -> alice.client().bots().create(uniqueName("helper"), "Not a bot name"));
+        BotCreated created = alice.client().bots().create(botName("life"), "Lifecycle");
+        PeerAddress bot = created.bot().address();
+        assertEquals(List.of(bot), alice.client().bots().list().stream().map(info -> info.address()).toList());
+        assertEquals(bot, alice.client().bots().get(bot).address());
+
+        assertTrue(alice.client().bots().delete(bot));
+        assertError(StandardError.NOT_FOUND, () -> alice.client().bots().get(bot));
+        assertCleanAnswer("deleting twice", () -> alice.client().bots().delete(bot));
+        assertTrue(alice.client().bots().list().isEmpty());
+    }
+
+    @Test
+    public void testOnlyTheOwnerManages()
+    {
+        TestUser alice = this.register("alice", this.remote);
+        TestUser mallory = this.register("mallory", this.remote);
+        BotCreated created = alice.client().bots().create(botName("owned"), "Owned");
+        PeerAddress bot = created.bot().address();
+
+        assertError(StandardError.NOT_FOUND, () -> mallory.client().bots().get(bot));
+        assertError(StandardError.NOT_FOUND, () -> mallory.client().bots().update(bot, List.of()));
+        assertError(StandardError.NOT_FOUND, () -> mallory.client().bots().setCommands(bot, List.of(new BotCommand("evil", null))));
+        assertError(StandardError.NOT_FOUND, () -> mallory.client().bots().issueKey(bot));
+        assertCleanAnswer("a stranger deleting the bot", () -> mallory.client().bots().delete(bot));
+        assertTrue(mallory.client().bots().list().isEmpty());
+
+        SocialboxClient visitor = this.register("visitor", this.third).client().forDomain(this.remote);
+        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.remote, TransportType.TCP)))
+        {
+            assertNoAccountRefusal(() -> caller.bots().list());
+            assertNoAccountRefusal(() -> caller.bots().delete(bot));
+            assertNoAccountRefusal(() -> caller.bots().create(botName("visitor"), null));
+        }
+
+        SocialboxClient botClient = this.track(SocialboxClient.builder().bot(created.key()).connect());
+        assertError(StandardError.BOT_REFUSED, () -> botClient.bots().create(botName("child"), null));
+        assertEquals(bot, alice.client().bots().get(bot).address());
+        assertTrue(alice.client().bots().get(bot).commands().isEmpty());
+    }
+
+    @Test
+    public void testCommands()
+    {
+        TestUser alice = this.register("alice", this.third);
+        PeerAddress bot = alice.client().bots().create(botName("cmd"), null).bot().address();
+        List<BotCommand> kept = List.of(new BotCommand("start", "Starts"), new BotCommand("help", null));
+        alice.client().bots().setCommands(bot, kept);
+
+        for(List<BotCommand> bad : List.of(List.of(new BotCommand("Start", null)), List.of(new BotCommand("with space", null)),
+                List.of(new BotCommand("", null)), List.of(new BotCommand("a".repeat(33), null)), List.of(new BotCommand("long", "x".repeat(257))),
+                List.of(new BotCommand("twice", null), new BotCommand("twice", null)),
+                IntStream.range(0, 101).mapToObj(i -> new BotCommand("c" + i, null)).toList()))
+        {
+            assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().bots().setCommands(bot, bad));
+        }
+
+        assertEquals(List.of("start", "help"), alice.client().bots().get(bot).commands().stream().map(BotCommand::command).toList());
+        alice.client().bots().setCommands(bot, List.of());
+        assertTrue(alice.client().bots().get(bot).commands().isEmpty());
+    }
+
+    @Test
+    public void testFeatures()
+    {
+        TestUser alice = this.register("alice", this.fourth);
+        BotCreated created = alice.client().bots().create(botName("feat"), null);
+        PeerAddress bot = created.bot().address();
+        assertEquals(List.of(BotFeature.GROUPS), alice.client().bots().update(bot, List.of(BotFeature.GROUPS)).enabled());
+        assertEquals(List.of(), alice.client().bots().update(bot, List.of()).enabled());
+        SocialboxClient botClient = this.track(SocialboxClient.builder().bot(created.key()).connect());
+        assertFalse(botClient.getAllowedMethodNames().contains("inboxSend"));
+    }
+
+    private static String botName(String prefix)
+    {
+        return uniqueName(prefix) + "bot";
+    }
+}

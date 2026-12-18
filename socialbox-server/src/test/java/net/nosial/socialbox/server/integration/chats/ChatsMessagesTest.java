@@ -1,0 +1,114 @@
+package net.nosial.socialbox.server.integration.chats;
+
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.chats.ChatChanges;
+import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatMessage;
+import net.nosial.socialbox.objects.chats.ChatMessageView;
+import net.nosial.socialbox.objects.chats.ChatSettings;
+import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.TestUser;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class ChatsMessagesTest extends ChatTestSupport
+{
+    @Test
+    public void testHistoryPages()
+    {
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().create(uniqueName("pages"), ChatSettings.group("Pages", null)).chat();
+        List<UUID> sent = new ArrayList<>();
+        for(int i = 0; i < 5; i++)
+        {
+            sent.add(alice.client().chats().send(chat, ChatContent.text("Message " + i), null).messageUuid());
+        }
+
+        List<UUID> seen = new ArrayList<>();
+        Long before = null;
+        for(int round = 0; round < 10; round++)
+        {
+            List<ChatMessageView> page = alice.client().chats().listHistory(chat, before, 2);
+            if(page.isEmpty())
+            {
+                break;
+            }
+
+            assertTrue(page.size() <= 2);
+            for(int i = 1; i < page.size(); i++)
+            {
+                assertTrue(page.get(i).seq() < page.get(i - 1).seq(), "history is not newest first");
+            }
+
+            page.forEach(view -> seen.add(view.message().messageUuid()));
+            before = page.getLast().seq();
+        }
+
+        assertEquals(sent.reversed(), seen);
+    }
+
+    @Test
+    public void testChangesOnlyForReaders()
+    {
+        TestUser alice = this.register("alice", this.remote);
+        TestUser bob = this.register("bob", this.third);
+        TestUser carol = this.register("carol", this.fourth);
+        ChatAddress chat = alice.client().chats().create(uniqueName("changes"), ChatSettings.group("Changes", null)).chat();
+        bob.client().chats().join(chat);
+        alice.client().chats().send(chat, ChatContent.text("Secret enough"), null);
+
+        ChatChanges first = bob.client().chats().listChanges(chat, 0, 50);
+        assertTrue(first.messages().stream().anyMatch(view -> "Secret enough".equals(view.content().text())));
+        ChatMessage next = alice.client().chats().send(chat, ChatContent.text("Next"), null);
+        ChatChanges second = bob.client().chats().listChanges(chat, first.cursor(), 50);
+        assertTrue(second.cursor() > first.cursor());
+        assertEquals(List.of(next.messageUuid()), second.messages().stream().map(view -> view.message().messageUuid()).toList());
+
+        for(SocialboxClient outsider : List.of(carol.client(), this.anonymous(this.remote, TransportType.HTTP)))
+        {
+            assertTrue(outsider.chats().listChanges(chat, 0, 50).messages().isEmpty(), "an outsider read the chat");
+        }
+    }
+
+    @Test
+    public void testMessagesByIdentifier()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
+        ChatAddress chat = alice.client().chats().create(uniqueName("ids"), ChatSettings.group("Ids", null)).chat();
+        bob.client().chats().join(chat);
+        ChatMessage hello = alice.client().chats().send(chat, ChatContent.text("Hello"), null);
+
+        assertEquals(1, bob.client().chats().getMessages(chat, List.of(hello.messageUuid(), UUID.randomUUID())).size());
+        assertThrows(SocialboxException.class, () -> carol.client().chats().getMessages(chat, List.of(hello.messageUuid())));
+        assertThrows(SocialboxException.class, () -> this.anonymous(this.home, TransportType.TCP).chats().getMessages(chat, List.of(hello.messageUuid())));
+        assertThrows(SocialboxException.class, () -> bob.client().chats().edit(chat, hello.messageUuid(), ChatContent.text("Hijacked")));
+        assertThrows(SocialboxException.class, () -> bob.client().chats().deleteMessage(chat, hello.messageUuid()));
+        assertEquals("Hello", alice.client().chats().getMessages(chat, List.of(hello.messageUuid())).getFirst().content().text());
+        assertTrue(alice.client().chats().listFiles(chat, null, 10).isEmpty());
+    }
+
+    @Test
+    public void testSendNeedsAMembership()
+    {
+        TestUser alice = this.register("alice", this.third);
+        TestUser bob = this.register("bob", this.fourth);
+        ChatAddress chat = alice.client().chats().create(uniqueName("closed"), ChatSettings.group("Closed", null)).chat();
+        assertError(StandardError.FORBIDDEN, () -> bob.client().chats().send(chat, ChatContent.text("Not yet"), null));
+        ChatAddress ghost = ChatAddress.parse(chat.toString().replace(chat.name(), uniqueName("ghost")));
+        assertThrows(SocialboxException.class, () -> bob.client().chats().send(ghost, ChatContent.text("Nobody"), null));
+        assertTrue(alice.client().chats().listHistory(chat, null, 10).isEmpty());
+    }
+}
