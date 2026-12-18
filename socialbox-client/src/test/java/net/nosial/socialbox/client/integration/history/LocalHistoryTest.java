@@ -4,7 +4,6 @@ import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.InboxMethods;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -26,14 +25,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 
 public class LocalHistoryTest extends ChatTestSupport
 {
     @Test
     public void testKeptMail(@TempDir Path directory) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         var settings = bob.client().inbox().getSettings();
         bob.client().inbox().setSettings(new InboxSettings(settings.message(), settings.share(),
                 settings.invitation(), settings.notification(), 2000, settings.bots()));
@@ -72,8 +72,8 @@ public class LocalHistoryTest extends ChatTestSupport
     @Test
     public void testKeptObjectsAndState(@TempDir Path directory) throws Exception
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        String space = "#" + uniqueName("lounge") + "@coffee.com";
+        TestUser bob = this.register("bob", this.home);
+        String space = "#" + uniqueName("lounge") + "@" + this.home;
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             for(int i = 1; i <= 5; i++)
@@ -85,7 +85,7 @@ public class LocalHistoryTest extends ChatTestSupport
             history.forget(space, "m2");
             assertEquals(List.of("message 5", "message 4"), texts(history.before(space, Long.MAX_VALUE, 2, Map.class)));
             assertEquals(List.of("message 3, edited", "message 1"), texts(history.before(space, 4000L, 10, Map.class)));
-            assertTrue(history.before("#" + uniqueName("empty") + "@coffee.com", Long.MAX_VALUE, 10, Map.class).isEmpty());
+            assertTrue(history.before("#" + uniqueName("empty") + "@" + this.home, Long.MAX_VALUE, 10, Map.class).isEmpty());
             history.saveState("direct-chats", Map.of("answer", 42));
         }
 
@@ -100,9 +100,9 @@ public class LocalHistoryTest extends ChatTestSupport
     @Test
     public void testDamagedCursorsRecover(@TempDir Path directory) throws Exception
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        String space = "#" + uniqueName("lounge") + "@coffee.com";
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        String space = "#" + uniqueName("lounge") + "@" + this.home;
         try(LocalHistory history = bob.client().openHistory(directory))
         {
             var stream = history.follow();
@@ -154,8 +154,8 @@ public class LocalHistoryTest extends ChatTestSupport
     @Test
     public void testInvitationRules()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
         assertNotNull(bob.client().chats().readInvite(invite));
@@ -178,5 +178,44 @@ public class LocalHistoryTest extends ChatTestSupport
     private static List<Object> texts(List<Map> objects)
     {
         return objects.stream().map(object -> object.get("text")).toList();
+    }
+
+    @Test
+    public void testMailForgottenByTheServer(@TempDir Path phoneHistory, @TempDir Path laptopHistory) throws Exception
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        InboxSettings settings = bob.client().inbox().getSettings();
+        bob.client().inbox().setSettings(new InboxSettings(settings.message(), settings.share(), settings.invitation(), settings.notification(), 2000, settings.bots()));
+
+        try(LocalHistory phone = bob.client().openHistory(phoneHistory))
+        {
+            alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Remember this", "Kept by the phone"));
+            eventually(() -> bob.client().inbox().sync(), entries -> !entries.isEmpty());
+            assertEquals(1, phone.keepMail(false));
+
+            eventually(() ->
+            {
+                bob.client().inbox().sync();
+                return bob.client().inbox().listEntries();
+            }, List::isEmpty);
+            assertEquals(1, bob.client().inbox().listKeptEntries().size());
+
+            SocialboxClient laptop = this.signIn(bob.identity());
+            try(LocalHistory late = laptop.openHistory(laptopHistory))
+            {
+                laptop.inbox().sync();
+                assertTrue(laptop.inbox().listKeptEntries().isEmpty());
+                bob.client().sync().pull();
+                assertEquals(1, phone.answerHandoffs());
+
+                laptop.sync().pull();
+                assertEquals(1, late.completeHandoffs());
+                List<MailboxEntry> kept = laptop.inbox().listKeptEntries();
+                assertEquals(1, kept.size());
+                assertEquals("Kept by the phone", laptop.inbox().open(kept.getFirst()).mail().text());
+                assertTrue(kept.getFirst().verification().isVerified());
+            }
+        }
     }
 }
