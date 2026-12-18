@@ -5,6 +5,7 @@ import net.nosial.socialbox.enums.InputType;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.objects.Challenge;
 import net.nosial.socialbox.objects.ChallengeInput;
+import net.nosial.socialbox.server.classes.Plugins;
 import net.nosial.socialbox.server.interfaces.ChallengeProviderInterface;
 import net.nosial.socialbox.server.objects.SessionRow;
 
@@ -30,7 +31,8 @@ public final class ChallengeProviders
         {
             if(flag.isChallenge())
             {
-                challenges.add(PROVIDERS.getOrDefault(flag, DEFAULT_PROVIDER).getChallenge(session, flag));
+                ChallengeProviderInterface provider = Plugins.getChallengeProvider(flag);
+                challenges.add((provider == null ? PROVIDERS.getOrDefault(flag, DEFAULT_PROVIDER) : provider).getChallenge(session, flag));
             }
         }
 
@@ -38,13 +40,13 @@ public final class ChallengeProviders
     }
 
     /**
-     * Describes a flag from its metadata.
+     * Describes a flag from its metadata. Plugins that describe a flag can start from this.
      *
      * @param session The session.
      * @param flag The flag.
      * @return The challenge.
      */
-    private static Challenge describe(SessionRow session, SessionFlag flag)
+    public static Challenge describe(SessionRow session, SessionFlag flag)
     {
         Map<String, Object> parameters = flag.getField() == null ? Map.of() : Map.of("field", flag.getField().getName());
         Integer length = flag.getInputType() == InputType.OTP ? Totp.DIGITS : null;
