@@ -2,7 +2,6 @@ package net.nosial.socialbox.client.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.SessionFile;
 import net.nosial.socialbox.client.objects.SessionIdentity;
@@ -20,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import net.nosial.socialbox.client.objects.IdentityFile;
 
 public class KeyRotationTest extends SocialboxTestCase
 {
@@ -28,7 +28,7 @@ public class KeyRotationTest extends SocialboxTestCase
     @Test
     public void testRevokeWithOfflineSession()
     {
-        TestUser user = this.register("rotate", TestServers.COFFEE);
+        TestUser user = this.register("rotate", this.home);
         SocialboxClient a = user.client();
         SocialboxClient b = this.signIn(user.identity());
         SocialboxClient c = this.signIn(user.identity());
@@ -71,7 +71,7 @@ public class KeyRotationTest extends SocialboxTestCase
     @Test
     public void testSessionRotationAndExclusion()
     {
-        TestUser user = this.register("exclude", TestServers.TEAPOT);
+        TestUser user = this.register("exclude", this.remote);
         SocialboxClient a = user.client();
         SessionIdentity phoneKeys = SessionIdentity.generate(user.address());
         SessionIdentity tabletKeys = SessionIdentity.generate(user.address());
@@ -91,5 +91,32 @@ public class KeyRotationTest extends SocialboxTestCase
         assertEquals(new String(new byte[]{1}), new String(a.sync().get(NOTES, "shared")));
 
         assertVerification(VerificationException.Reason.SESSION_EXCLUDED, tablet::requireKeyRing);
+    }
+
+    @Test
+    public void testExportedKeySignsIn()
+    {
+        TestUser alice = this.register("alice", this.home);
+        IdentityFile exported = IdentityFile.fromBytes(alice.client().exportIdentity(alice.identity()).export("passphrase"), "passphrase");
+        assertFalse(exported.hostKeys().isEmpty());
+        assertTrue(exported.logHead().seq() >= 0);
+
+        SocialboxClient laptop = this.track(SocialboxClient.builder().identity(exported).challengeHandler(challengeHandler(null, null)).connect());
+        assertTrue(laptop.getSessionState().authenticated());
+        assertEquals(alice.address(), laptop.getSelf().address());
+    }
+
+    @Test
+    public void testInvalidRevocations()
+    {
+        TestUser user = this.register("badrevoke", this.home);
+        TestUser other = this.register("other", this.home);
+        IdentityFile forger = IdentityFile.generate(user.address());
+        assertVerification(VerificationException.Reason.LOG_INVALID, () -> user.client().settings().revokeSession(forger,
+                user.client().getSessionIdentity().signingKeyPair().publicKey()));
+        assertVerification(VerificationException.Reason.LOG_INVALID, () -> user.client().settings().revokeSession(user.identity(),
+                other.client().getSessionIdentity().signingKeyPair().publicKey()));
+        assertTrue(user.client().ping());
+        assertTrue(other.client().ping());
     }
 }
