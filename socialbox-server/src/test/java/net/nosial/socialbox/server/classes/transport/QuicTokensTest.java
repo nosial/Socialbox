@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.classes.transport;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.quic.Quic;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
@@ -42,4 +43,43 @@ public class QuicTokensTest
         now.set(999_999);
         assertEquals(-1, tokens.validateToken(token, CLIENT), "a token from the future");
     }
+
+    @Test
+    public void testConnectionIdLengths()
+    {
+        AtomicLong now = new AtomicLong(1_000_000);
+        QuicTokens tokens = new QuicTokens(new byte[32], now::get);
+        ByteBuf empty = Unpooled.buffer();
+        tokens.writeToken(empty, Unpooled.EMPTY_BUFFER, CLIENT);
+        assertEquals(24, tokens.validateToken(empty, CLIENT));
+
+        ByteBuf longest = Unpooled.buffer();
+        tokens.writeToken(longest, Unpooled.wrappedBuffer(new byte[Quic.MAX_CONN_ID_LEN]), CLIENT);
+        assertEquals(tokens.maxTokenLength(), longest.readableBytes());
+        assertEquals(24, tokens.validateToken(longest, CLIENT));
+
+        ByteBuf tooLong = longest.copy().writeByte(0);
+        assertEquals(-1, tokens.validateToken(tooLong, CLIENT));
+        assertEquals(-1, tokens.validateToken(Unpooled.EMPTY_BUFFER, CLIENT));
+        assertEquals(-1, tokens.validateToken(empty.copy(0, 23), CLIENT));
+    }
+
+    @Test
+    public void testForgedTimes()
+    {
+        AtomicLong now = new AtomicLong(1_000_000);
+        QuicTokens tokens = new QuicTokens(new byte[32], now::get);
+        for(long time : new long[]{Long.MIN_VALUE, Long.MAX_VALUE, -1, 0})
+        {
+            ByteBuf token = Unpooled.buffer();
+            token.writeLong(time).writeBytes(new byte[16]).writeBytes(new byte[8]);
+            assertEquals(-1, tokens.validateToken(token, CLIENT), String.valueOf(time));
+        }
+
+        now.set(Long.MAX_VALUE);
+        ByteBuf old = Unpooled.buffer();
+        new QuicTokens(new byte[32], () -> Long.MIN_VALUE).writeToken(old, Unpooled.wrappedBuffer(new byte[8]), CLIENT);
+        assertEquals(-1, tokens.validateToken(old, CLIENT));
+    }
+
 }
