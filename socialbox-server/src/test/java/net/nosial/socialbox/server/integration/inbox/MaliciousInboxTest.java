@@ -4,7 +4,6 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -25,15 +24,16 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import net.nosial.socialbox.enums.TransportType;
 
 public class MaliciousInboxTest extends SocialboxTestCase
 {
     @Test
     public void testMalformedDeliveries()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
         UUID id = Uuids.generate();
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, null, 5, null, null,
@@ -67,12 +67,23 @@ public class MaliciousInboxTest extends SocialboxTestCase
     @Test
     public void testOnlyHostsDeliver()
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.TEAPOT);
+        TestUser bob = this.register("bob", this.home);
+        TestUser john = this.register("john", this.remote);
         Map<String, Object> parameters = Map.of("deliveries", List.of());
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> bob.client().call(StandardMethod.INBOX_DELIVER, parameters, Object.class));
-        SocialboxClient visiting = john.client().forDomain(TestServers.COFFEE);
+        SocialboxClient visiting = john.client().forDomain(this.home);
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> visiting.call(StandardMethod.INBOX_DELIVER, parameters, Object.class));
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> visiting.inbox().list(0, null));
+    }
+
+    @Test
+    public void testOnlyAccountsUnsubscribe()
+    {
+        TestUser bob = this.register("bob", this.home);
+        SocialboxClient stranger = this.anonymous(this.home, TransportType.TCP);
+        assertError(StandardError.METHOD_NOT_ALLOWED, () -> stranger.call(StandardMethod.NOTIFICATIONS_MUTE, Map.of("thread_uuids",
+                List.of(Uuids.generate()), "muted", true), Object.class));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().notifications().mute(this.home, List.of(new UUID(0, 0)),
+                true));
     }
 }
