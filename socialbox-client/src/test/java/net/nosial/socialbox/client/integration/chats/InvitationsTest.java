@@ -3,13 +3,13 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.enums.InvitationStatus;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.boards.BoardSettings;
@@ -27,9 +27,9 @@ public class InvitationsTest extends ChatTestSupport
     @Test
     public void testPrivateChatAnsweredOnce()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
-        ChatAddress chat = alice.client().chats().createPrivate(TestServers.COFFEE, ChatSettings.privateGroup("Secret", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Secret", null));
         alice.client().chats().invite(chat, bob.address());
         OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
         assertEquals(InvitationStatus.PENDING, bob.client().chats().invitationStatus(invite));
@@ -50,9 +50,9 @@ public class InvitationsTest extends ChatTestSupport
     @Test
     public void testPrivateBoardDeclinedOnce()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser john = this.register("john", TestServers.COFFEE);
-        BoardAddress board = alice.client().boards().createPrivate(TestServers.COFFEE, BoardSettings.community("Club", null));
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.home);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Club", null));
         alice.client().boards().invitePrivate(board, john.address());
         OpenedMessage invite = this.awaitMessage(john, InboxMessageType.BOARD_INVITE);
         john.client().boards().declineInvite(invite);
@@ -64,8 +64,8 @@ public class InvitationsTest extends ChatTestSupport
     @Test
     public void testDirectChatNotClosedByLateDecline()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
         bob.client().chats().acceptInvite(invite);
@@ -81,5 +81,59 @@ public class InvitationsTest extends ChatTestSupport
                 Map.of("chat_uuid", chat.chatUuid()), null, null, null, null, null));
         alice.client().chats().applyDecline(this.awaitMessage(alice, InboxMessageType.CHAT_DECLINE));
         assertEquals(DirectChat.ACTIVE, alice.client().chats().direct(chat.chatUuid()).chat().state());
+    }
+
+    @Test
+    public void testParallelAnswersSettleOnce()
+    {
+        int devices = 6;
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Race", null));
+        alice.client().chats().invite(chat, bob.address());
+        OpenedMessage invite = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
+        List<SocialboxClient> sessions = parallel(devices, index -> index == 0 ? bob.client() : this.signIn(bob.identity()));
+        List<OpenedMessage> opened = parallel(devices, index ->
+        {
+            SocialboxClient session = sessions.get(index);
+            if(index == 0)
+            {
+                return invite;
+            }
+
+            session.inbox().sync();
+            return session.inbox().open(session.inbox().listEntries().stream().filter(entry -> entry.item().itemUuid().equals(
+                    invite.entry().item().itemUuid())).findFirst().orElseThrow());
+        });
+
+        List<String> outcomes = parallel(devices, index ->
+        {
+            boolean accept = index % 2 == 0;
+            try
+            {
+                if(accept)
+                {
+                    sessions.get(index).chats().acceptInvite(opened.get(index));
+                }
+                else
+                {
+                    sessions.get(index).chats().declineInvite(opened.get(index));
+                }
+
+                return accept ? "accepted" : "declined";
+            }
+            catch(SocialboxException e)
+            {
+                assertEquals(StandardError.CONFLICT, e.getError(), e.getMessage());
+                return null;
+            }
+        });
+
+        List<String> winners = outcomes.stream().filter(outcome -> outcome != null).toList();
+        assertEquals(1, winners.size(), outcomes.toString());
+        boolean member = alice.client().chats().readPrivate(chat).state().roleOf(bob.address()) == SpaceRole.MEMBER;
+        assertEquals(winners.getFirst().equals("accepted"), member);
+        InvitationStatus expected = member ? InvitationStatus.ACCEPTED : InvitationStatus.DECLINED;
+        eventually(() -> bob.client().chats().invitationStatus(invite), status -> status == expected);
     }
 }
