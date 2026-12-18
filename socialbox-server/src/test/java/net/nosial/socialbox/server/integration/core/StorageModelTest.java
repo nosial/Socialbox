@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -26,6 +25,11 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.objects.UsageEntry;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public class StorageModelTest extends SocialboxTestCase
 {
@@ -34,8 +38,8 @@ public class StorageModelTest extends SocialboxTestCase
     @Test
     public void testMailHeldUntilArchived()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         InboxSettings current = bob.client().inbox().getSettings();
         bob.client().inbox().setSettings(new InboxSettings(current.message(), current.share(), current.invitation(), current.notification(), SHORT));
         SocialboxClient laptop = this.signIn(bob.identity());
@@ -56,7 +60,7 @@ public class StorageModelTest extends SocialboxTestCase
     @Test
     public void testBoardCleanup()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         BoardSettings settings = new BoardSettings("Short lived", null, SpacePosting.EVERYONE, true, true, true, true, false, SHORT);
         BoardAddress board = alice.client().boards().create(uniqueName("brief"), settings).board();
         BoardItemView fleeting = alice.client().boards().post(board, "Fleeting", "Gone soon", List.of());
@@ -69,14 +73,14 @@ public class StorageModelTest extends SocialboxTestCase
     @Test
     public void testChatCleanup()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
         ChatSettings brief = new ChatSettings("Brief", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 0, true, true, true, SHORT);
         ChatAddress chat = alice.client().chats().create(uniqueName("brief"), brief).chat();
         alice.client().chats().send(chat, ChatContent.text("Soon gone"), null);
         eventually(() -> alice.client().chats().listHistory(chat, null, 10), List::isEmpty);
 
         ChatSettings secret = new ChatSettings("Secret brief", null, SpacePosting.MEMBERS, SpaceJoin.INVITE, true, true, 0, true, false, true, SHORT);
-        ChatAddress group = alice.client().chats().createPrivate(TestServers.COFFEE, secret);
+        ChatAddress group = alice.client().chats().createPrivate(this.home, secret);
         alice.client().chats().send(group, ChatContent.text("Sealed and soon gone"), null);
         assertEquals(1, alice.client().chats().readPrivate(group).messages().size());
         sleep(8_000);
@@ -96,5 +100,41 @@ public class StorageModelTest extends SocialboxTestCase
         {
             Thread.currentThread().interrupt();
         }
+    }
+
+    @TempDir
+    Path directory;
+
+    @Test
+    public void testUsageByScope() throws Exception
+    {
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.remote, TransportType.HTTP);
+        List<UsageEntry> before = alice.client().getUsage();
+        assertTrue(before.stream().anyMatch(entry -> entry.scope().equals("sync") && entry.bytesLimit() > 0));
+        assertEquals(0, find(before, "files").bytes());
+
+        Path source = this.directory.resolve("data.bin");
+        Files.write(source, new byte[100_000]);
+        alice.client().files().upload(source, "data.bin", "application/octet-stream", null);
+        BoardAddress board = alice.client().boards().create(uniqueName("usage"), BoardSettings.community("Usage", null)).board();
+        alice.client().boards().addFile(board, source, "Mine", null);
+        bob.client().boards().addFile(board, source, "Theirs", null);
+
+        List<UsageEntry> after = alice.client().getUsage();
+        UsageEntry files = find(after, "files");
+        assertEquals(2, files.items());
+        assertTrue(files.bytes() > 200_000 - 1);
+        assertEquals(1, find(after, "files/" + board).items());
+        UsageEntry onBoard = find(after, board.toString());
+        assertTrue(onBoard.bytes() >= 100_000, "Bob's upload is charged to the board");
+        assertEquals(1, alice.client().files().list(board.toString(), 1, null).items().size());
+
+        assertTrue(bob.client().forDomain(this.home).getUsage().isEmpty());
+    }
+
+    private static UsageEntry find(List<UsageEntry> entries, String scope)
+    {
+        return entries.stream().filter(entry -> entry.scope().equals(scope)).findFirst().orElseThrow(() -> new AssertionError("No " + scope));
     }
 }
