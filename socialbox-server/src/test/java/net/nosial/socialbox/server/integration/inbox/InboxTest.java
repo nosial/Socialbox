@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
@@ -25,14 +24,17 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public class InboxTest extends SocialboxTestCase
 {
     @Test
     public void testLocalMail()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         SendResult sent = alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Lunch", "Lunch at noon?"));
         assertEquals(1, sent.results().size());
         assertEquals(DeliveryStatus.DELIVERED, sent.results().getFirst().status());
@@ -59,8 +61,8 @@ public class InboxTest extends SocialboxTestCase
     @Test
     public void testFileShare() throws IOException
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         byte[] content = Cryptography.randomBytes(70_000);
         Path source = Files.createTempFile("share", ".bin");
         Files.write(source, content);
@@ -78,8 +80,8 @@ public class InboxTest extends SocialboxTestCase
     @Test
     public void testIncomingSettings()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         InboxSettings settings = bob.client().inbox().setSettings(new InboxSettings(false, true, true, true));
         assertFalse(settings.message());
         assertFalse(this.signIn(bob.identity()).inbox().getSettings().message());
@@ -91,5 +93,56 @@ public class InboxTest extends SocialboxTestCase
         bob.client().inbox().send(MailDraft.mail(List.of(alice.address()), "From me", "My own copy arrives"));
         bob.client().inbox().sync();
         assertEquals(1, bob.client().inbox().listEntries(MailFolder.SENT).size());
+    }
+
+    @Test
+    public void testBlockingStrangers()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        bob.client().contacts().block(alice.address());
+        assertNull(bob.client().contacts().get(alice.address()));
+        assertTrue(bob.client().contacts().isBlocked(alice.address()));
+        assertTrue(bob.client().contacts().blocked().contains(alice.address()));
+
+        alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Spam", "Buy now"));
+        bob.client().inbox().sync();
+        assertTrue(bob.client().inbox().listEntries().isEmpty());
+
+        bob.client().contacts().unblock(alice.address());
+        alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Hello", "Sorry"));
+        assertTrue(eventually(() -> bob.client().inbox().sync(), entries -> !entries.isEmpty()).stream().anyMatch(entry ->
+                "Hello".equals(entry.summary().subject())));
+        assertFalse(bob.client().contacts().isBlocked(alice.address()));
+    }
+
+    private static final int SENDERS = 8;
+    private static final int MESSAGES = 5;
+
+    @Test
+    public void testParallelSenders()
+    {
+        TestUser recipient = this.register("busy", this.remote);
+        List<TestUser> senders = this.registerAcross("sender", SENDERS);
+
+        parallel(SENDERS, index ->
+        {
+            for(int i = 0; i < MESSAGES; i++)
+            {
+                senders.get(index).client().inbox().send(MailDraft.mail(List.of(recipient.address()), "Message " + i, "Body " + i));
+            }
+
+            return null;
+        });
+
+        List<MailboxEntry> entries = eventually(() ->
+        {
+            recipient.client().inbox().sync();
+            return recipient.client().inbox().listEntries();
+        }, all -> all.size() >= SENDERS * MESSAGES, 30_000L);
+        assertEquals(SENDERS * MESSAGES, entries.size());
+        assertTrue(entries.stream().allMatch(entry -> entry.verification().isVerified()));
+        Set<String> messages = entries.stream().map(entry -> String.valueOf(entry.summary().messageUuid())).collect(Collectors.toSet());
+        assertEquals(SENDERS * MESSAGES, messages.size());
     }
 }
