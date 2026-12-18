@@ -6,7 +6,6 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.ContactsMethods;
 import net.nosial.socialbox.client.objects.contacts.BlockedPeer;
@@ -33,14 +32,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
+import net.nosial.socialbox.enums.boards.BoardSort;
+import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.boards.BoardSettings;
 
 public class RelationshipsVerificationTest extends ChatTestSupport
 {
     @Test
     public void testRemoteBlockEnforcedByClients()
     {
-        TestUser dave = this.register("dave", TestServers.TEAPOT);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser dave = this.register("dave", this.remote);
+        TestUser bob = this.register("bob", this.home);
         bob.client().contacts().block(dave.address());
         dave.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Spam", "Buy now"));
 
@@ -53,11 +56,11 @@ public class RelationshipsVerificationTest extends ChatTestSupport
     @Test
     public void testTamperedBlockList()
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser bob = this.register("bob", this.home);
         ContactsMethods contacts = bob.client().contacts();
-        contacts.block(randomAddress("one", TestServers.COFFEE));
-        contacts.block(randomAddress("two", TestServers.TEAPOT));
-        contacts.block(randomAddress("three", TestServers.COFFEE));
+        contacts.block(randomAddress("one", this.home));
+        contacts.block(randomAddress("two", this.remote));
+        contacts.block(randomAddress("three", this.home));
         AccountState state = bob.client().resolveOwnState();
         List<RelationshipEntry> served = contacts.listBlocks(-1, null).entries();
         assertEquals(3, served.size());
@@ -85,7 +88,7 @@ public class RelationshipsVerificationTest extends ChatTestSupport
                 RelationshipEntryType.UNBLOCK, served.get(0).tag(), null, server)));
 
         // A block the sealed records hold but the served list lacks
-        var ghost = randomAddress("ghost", TestServers.COFFEE);
+        var ghost = randomAddress("ghost", this.home);
         bob.client().sync().put(ContactsMethods.BLOCKS, ghost.toString(), Codec.encode(Encoding.MSGPACK, new BlockedPeer(ghost,
                 RelationshipLog.tag(contacts.listBlocks(-1, null).salt(), ghost), System.currentTimeMillis())));
         assertVerification(VerificationException.Reason.INTEGRITY, contacts::verifyBlocks);
@@ -94,10 +97,10 @@ public class RelationshipsVerificationTest extends ChatTestSupport
     @Test
     public void testListsCheckedFromPinnedHead()
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
+        TestUser bob = this.register("bob", this.home);
         ContactsMethods contacts = bob.client().contacts();
-        contacts.block(randomAddress("one", TestServers.COFFEE));
-        contacts.block(randomAddress("two", TestServers.TEAPOT));
+        contacts.block(randomAddress("one", this.home));
+        contacts.block(randomAddress("two", this.remote));
         AccountState state = bob.client().resolveOwnState();
         List<RelationshipEntry> served = contacts.listBlocks(-1, null).entries();
         RelationshipHead head = pin(bob);
@@ -117,9 +120,8 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         contacts.checkRelationships(true);
         assertNull(contacts.relationshipsProblem());
 
-        // Another device appends; this one's sync sees the pin move and checks from it
         SocialboxClient phone = this.signIn(bob.identity());
-        phone.contacts().block(randomAddress("three", TestServers.COFFEE));
+        phone.contacts().block(randomAddress("three", this.home));
         eventually(() ->
         {
             bob.client().sync().invalidate();
@@ -133,9 +135,9 @@ public class RelationshipsVerificationTest extends ChatTestSupport
     @Test
     public void testTamperedRevocationList()
     {
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.COFFEE);
-        TestUser dave = this.register("dave", TestServers.TEAPOT);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
+        TestUser dave = this.register("dave", this.remote);
         ContactsMethods contacts = bob.client().contacts();
         contacts.grant(carol.address(), List.of(TrustScope.CONTACT), 0);
         contacts.grant(dave.address(), List.of(TrustScope.CONTACT), 0);
@@ -159,9 +161,9 @@ public class RelationshipsVerificationTest extends ChatTestSupport
     @Test
     public void testKnownOnlyOnDirectInteraction()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser bob = this.register("bob", TestServers.COFFEE);
-        TestUser carol = this.register("carol", TestServers.TEAPOT);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("meet"), ChatSettings.group("Meet", null)).chat();
         bob.client().chats().join(chat);
         alice.client().chats().send(chat, ChatContent.text("Hello"), null);
@@ -224,5 +226,21 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         byte[] value = user.client().sync().get(ContactsMethods.RELATIONSHIPS, name);
         assertNotNull(value);
         return Codec.decode(Encoding.MSGPACK, value, RelationshipHead.class);
+    }
+
+    @Test
+    public void testContactsByInteraction()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        BoardAddress board = alice.client().boards().create(uniqueName("talk"), BoardSettings.community("Talk", null)).board();
+        alice.client().boards().post(board, "Hi", "Hello everyone", List.of());
+
+        assertTrue(bob.client().boards().listPosts(board, BoardSort.NEW, 1).items().stream().allMatch(view -> bob.client().boards().verify(view)));
+        assertNull(bob.client().contacts().get(alice.address()));
+        assertNotNull(bob.client().contacts().getPeerCache().get(alice.address()));
+
+        bob.client().inbox().send(MailDraft.mail(List.of(alice.address()), "Hi", "Nice post"));
+        assertNotNull(bob.client().contacts().get(alice.address()));
     }
 }
