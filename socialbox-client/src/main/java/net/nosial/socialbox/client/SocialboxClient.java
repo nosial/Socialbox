@@ -1751,9 +1751,9 @@ public final class SocialboxClient implements AutoCloseable
     public AccountState resolveAccountState(PeerAddress peer, TypedKey sessionKey)
     {
         Reach reach = this.reachFor(peer);
-        AccountState state = AccountVerifier.replay(peer, (asked, after) -> this.getAccountLog(asked, after, reach.pass(), reach.known(), sessionKey));
-        this.transparency.check(peer, state);
-        return state;
+        AccountVerifier.LogSource source = (asked, after) -> this.getAccountLog(asked, after, reach.pass(), reach.known(), sessionKey);
+        AccountState state = AccountVerifier.replay(peer, source);
+        return this.transparency.check(peer, state, from -> AccountVerifier.requireHeld(AccountVerifier.replay(from, source, Long.MAX_VALUE, null), peer));
     }
 
     /**
@@ -2345,22 +2345,21 @@ public final class SocialboxClient implements AutoCloseable
                 state = AccountVerifier.replay(AccountState.empty(address), this::getAccountLog, Long.MAX_VALUE, this.ownEntries::addAll);
             }
 
+            if(cached == null || state.getSeq() != cached.getSeq() || now - this.ownProved > OWN_PROOF_INTERVAL)
+            {
+                state = this.transparency.check(address, state, from -> AccountVerifier.replay(from, this::getAccountLog, Long.MAX_VALUE, this.ownEntries::addAll));
+                this.ownProved = now;
+            }
+
             AccountVerifier.requireHeld(state, address);
             if(cached == null || state.getSeq() != cached.getSeq())
             {
                 this.keepOwnLog();
             }
 
-            if(cached == null || state.getSeq() != cached.getSeq() || now - this.ownProved > OWN_PROOF_INTERVAL)
-            {
-                this.transparency.check(address, state);
-                this.ownProved = now;
-            }
-
             AccountLogHead seen = this.logHead;
             if(seen != null)
             {
-                // The server rolled the log back or forked it
                 AccountVerifier.requireExtends(state, seen.seq(), seen.hash());
             }
 
