@@ -16,15 +16,17 @@
         <module>socialbox-common</module>
         <module>socialbox-client</module>
         <module>socialbox-server</module>
+        <module>socialbox-test-plugin</module>
     </modules>
 
     <properties>
         <maven.compiler.release>26</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <jackson.version>2.23.0</jackson.version>
+        <jackson.version>2.23.1</jackson.version>
+        <jackson3.version>3.3.1</jackson3.version>
         <msgpack.version>0.9.12</msgpack.version>
         <capnproto.version>0.1.16</capnproto.version>
-        <netty.version>4.2.21.Final</netty.version>
+        <netty.version>4.2.22.Final</netty.version>
         <mariadb.version>4.0.0</mariadb.version>
         <hikari.version>7.1.0</hikari.version>
         <caffeine.version>3.3.1</caffeine.version>
@@ -84,6 +86,13 @@
                 <groupId>org.capnproto</groupId>
                 <artifactId>runtime</artifactId>
                 <version>${capnproto.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>tools.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson3.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <dependency>
                 <groupId>io.netty</groupId>
@@ -160,6 +169,7 @@
                         <groups>${socialbox.test.groups}</groups>
                         <excludedGroups>${socialbox.test.excluded}</excludedGroups>
                         <systemPropertyVariables>
+                            <msgpack.universal-buffer>true</msgpack.universal-buffer>
                             <socialbox.dns.mocks>${maven.multiModuleProjectDirectory}/docker/test/dns-mocks.txt</socialbox.dns.mocks>
                         </systemPropertyVariables>
                     </configuration>

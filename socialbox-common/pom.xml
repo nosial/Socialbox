@@ -39,6 +39,11 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>${project.build.directory}/generated-resources/capnp</directory>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -53,7 +58,7 @@
                         <configuration>
                             <target>
                                 <property name="capnp.schemas" location="${project.basedir}/src/main/capnp"/>
-                                <property name="capnp.output" location="${project.build.outputDirectory}/net/nosial/socialbox/schemas.bin"/>
+                                <property name="capnp.output" location="${project.build.directory}/generated-resources/capnp/net/nosial/socialbox/schemas.bin"/>
                                 <dirname property="capnp.output.dir" file="${capnp.output}"/>
                                 <mkdir dir="${capnp.output.dir}"/>
                                 <apply executable="${capnp.command}" dir="${capnp.schemas}" parallel="true" relative="true"

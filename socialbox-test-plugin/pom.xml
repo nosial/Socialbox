@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>net.nosial</groupId>
+        <artifactId>socialbox</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>socialbox-test-plugin</artifactId>
+    <name>Socialbox Test Plugin</name>
+    <description>A server plugin that uses every hook of the plugin system, for the test environment only. Never deploy it.</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>net.nosial</groupId>
+            <artifactId>socialbox-server</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>socialbox-test-plugin</finalName>
+    </build>
+</project>

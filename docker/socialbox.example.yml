@@ -191,3 +191,9 @@ notifications:
   max_domains_in_flight: 32
 
 limits: {}
+
+plugins:
+  directory: "/opt/socialbox/plugins"
+  enabled: []
+  # example_plugin:
+  #   some_setting: "value"
