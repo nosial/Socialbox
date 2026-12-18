@@ -25,7 +25,7 @@ import java.util.UUID;
  * someone else, or delivered again, as if it were original. Signing the category means no server on the way can move a
  * message into another category without the recipient noticing.
  * <p>
- * Hosts sign only notifications: a stamp from {@code host@domain} of any other category is malformed.
+ * Hosts sign only notifications and contact requests, so a stamp from {@code host@domain} of any other category is malformed.
  *
  * @param sender The sender.
  * @param recipient The recipient of this delivery.
@@ -99,7 +99,7 @@ public record InboxStamp(PeerAddress sender, PeerAddress recipient, UUID deliver
     @Override
     public boolean isWellFormed()
     {
-        return this.sender != null && (!this.sender.isHost() || this.category == InboxCategory.NOTIFICATION) && this.recipient != null &&
+        return this.sender != null && (!this.sender.isHost() || this.category == InboxCategory.NOTIFICATION || this.category == InboxCategory.INVITATION) && this.recipient != null &&
                 !this.recipient.isHost() && Uuids.isValid(this.deliveryUuid) && Uuids.isValid(this.messageUuid) && this.category != null && this.category != InboxCategory.UNKNOWN && this.summarySha256 != null &&
                 this.summarySha256.length == Cryptography.HASH_LENGTH && this.bodySha256 != null && this.bodySha256.length == Cryptography.HASH_LENGTH && (this.witness == null || this.witness.isWellFormed()) &&
                 (this.witness != null || this.isFromHost());
