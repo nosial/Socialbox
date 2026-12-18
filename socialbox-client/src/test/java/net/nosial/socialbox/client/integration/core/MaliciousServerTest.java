@@ -13,7 +13,6 @@ import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.SyncMethods;
 import net.nosial.socialbox.client.objects.SessionFile;
@@ -32,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.nosial.socialbox.client.objects.IdentityFile;
 
 public class MaliciousServerTest extends SocialboxTestCase
 {
@@ -40,7 +40,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testPlantedKeyBox()
     {
-        TestUser user = this.register("planted", TestServers.COFFEE);
+        TestUser user = this.register("planted", this.home);
         SocialboxClient client = user.client();
         AccountState state = client.resolveOwnState();
         SessionIdentity session = client.getSessionIdentity();
@@ -57,7 +57,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testInjectedRecord()
     {
-        TestUser user = this.register("inject", TestServers.TEAPOT);
+        TestUser user = this.register("inject", this.remote);
         SocialboxClient client = user.client();
         client.sync().put(NOTES, "real", new byte[]{1});
 
@@ -75,7 +75,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testRolledBackCollection()
     {
-        TestUser user = this.register("rollback", TestServers.COFFEE);
+        TestUser user = this.register("rollback", this.home);
         user.client().sync().put(NOTES, "a", new byte[]{1});
         SessionFile session = user.client().exportSession(true);
         Map<String, Long> newer = new HashMap<>(session.syncHeads());
@@ -92,7 +92,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testRolledBackLog()
     {
-        TestUser user = this.register("logrollback", TestServers.TEAPOT);
+        TestUser user = this.register("logrollback", this.remote);
         SessionFile session = user.client().exportSession(true);
         AccountLogHead head = session.logHead();
         SessionFile sawMore = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(),
@@ -108,7 +108,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testForkRevealedByHeartbeats()
     {
-        TestUser user = this.register("fork", TestServers.COFFEE);
+        TestUser user = this.register("fork", this.home);
         SocialboxClient a = user.client();
         SessionIdentity b = SessionIdentity.generate(user.address());
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), b)));
@@ -122,7 +122,7 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testSyncForkRevealedByHeartbeats()
     {
-        TestUser user = this.register("branch", TestServers.COFFEE);
+        TestUser user = this.register("branch", this.home);
         SocialboxClient a = user.client();
         SessionIdentity b = SessionIdentity.generate(user.address());
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), b)));
@@ -138,23 +138,33 @@ public class MaliciousServerTest extends SocialboxTestCase
     @Test
     public void testTransparency()
     {
-        TestUser alice = this.register("open", TestServers.COFFEE);
-        TestUser bob = this.register("seen", TestServers.TEAPOT);
+        TestUser alice = this.register("open", this.home);
+        TestUser bob = this.register("seen", this.remote);
         AccountState state = alice.client().resolveAccountState(bob.address());
-        TransparencyHead known = alice.client().transparency().known(TestServers.TEAPOT);
+        TransparencyHead known = alice.client().transparency().known(this.remote);
         assertNotNull(known);
 
-        TransparencyProof proof = alice.client().originOf(TestServers.TEAPOT).call(StandardMethod.TRANSPARENCY_GET_PROOF, Map.of("peer", bob.address()), TransparencyProof.class);
+        TransparencyProof proof = alice.client().originOf(this.remote).call(StandardMethod.TRANSPARENCY_GET_PROOF, Map.of("peer", bob.address()), TransparencyProof.class);
         assertTrue(Transparency.verify(proof, bob.address(), known.size(), known.historyRoot()));
         assertEquals(state.getSeq(), proof.seq());
         TransparencyProof altered = new TransparencyProof(proof.head(), proof.seq(), Cryptography.hash(new byte[]{1}), proof.map(), proof.history(), proof.consistency());
         assertFalse(Transparency.verify(altered, bob.address(), 0, null));
         assertFalse(Transparency.verify(proof, alice.address(), 0, null));
 
-        // A new session of bob moves his log, and the domain's history moves on consistently with what alice saw
         SessionIdentity phone = SessionIdentity.generate(bob.address());
         bob.client().settings().appendAccountLog(List.of(bob.identity().addSession(bob.client().resolveOwnState(), phone)));
         alice.client().resolveAccountState(bob.address());
-        assertTrue(alice.client().transparency().known(TestServers.TEAPOT).size() > known.size());
+        assertTrue(alice.client().transparency().known(this.remote).size() > known.size());
+    }
+
+    @Test
+    public void testServerCannotForgeTheAccountLog()
+    {
+        TestUser john = this.register("john", this.home);
+        AccountState state = john.client().resolveAccountState(john.address());
+        assertEquals(john.identity().accountKeyPair().publicKey(), state.getAccountKey());
+
+        IdentityFile server = IdentityFile.generate(john.address());
+        assertVerification(VerificationException.Reason.LOG_INVALID, () -> state.apply(server.addSession(state, SessionIdentity.generate(john.address()))));
     }
 }
