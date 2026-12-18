@@ -20,15 +20,22 @@ import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.extension.TestWatcher;
 import org.junit.jupiter.api.function.Executable;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -42,7 +49,9 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("integration")
 public abstract class SocialboxTestCase
@@ -55,6 +64,42 @@ public abstract class SocialboxTestCase
     }
 
     private final List<SocialboxClient> clients = new ArrayList<>();
+    protected List<String> servers;
+    protected String home;
+    protected String remote;
+    protected String third;
+    protected String fourth;
+
+    @RegisterExtension
+    protected final TestWatcher serversOnFailure = new TestWatcher()
+    {
+        @Override
+        public void testFailed(ExtensionContext context, Throwable cause)
+        {
+            System.err.printf("%s failed on servers %s, rerun with -D%s=%d%n", context.getDisplayName(), SocialboxTestCase.this.servers,
+                    TestServers.SEED_PROPERTY, TestServers.SEED);
+        }
+    };
+
+    @BeforeEach
+    public void pickServers(TestInfo info)
+    {
+        this.servers = TestServers.shuffled(info.getTestClass().map(Class::getName).orElse("") + "#" + info.getTestMethod().map(Method::getName).orElse(""));
+        this.home = this.servers.get(0);
+        this.remote = this.servers.get(1);
+        this.third = this.servers.get(2);
+        this.fourth = this.servers.get(3);
+    }
+
+    protected List<TestUser> registerAcross(String prefix, int count)
+    {
+        return parallel(count, index -> this.register(prefix, this.servers.get(index % this.servers.size())));
+    }
+
+    protected List<TestUser> registerHiddenAcross(String prefix, int count)
+    {
+        return parallel(count, index -> this.registerHidden(prefix, this.servers.get(index % this.servers.size())));
+    }
 
     @AfterEach
     public void closeClients()
@@ -167,6 +212,40 @@ public abstract class SocialboxTestCase
     {
         SocialboxException exception = assertThrows(SocialboxException.class, executable);
         assertEquals(expected, exception.getError(), exception.getMessage());
+    }
+
+    protected static void assertLimited(StandardError expected, Executable executable)
+    {
+        SocialboxException exception = assertThrows(SocialboxException.class, executable);
+        assertTrue(exception.getError() == expected || exception.getError() == StandardError.SERVER_UNAVAILABLE, exception.getMessage());
+    }
+
+    protected static void assertCleanAnswer(String what, Executable call)
+    {
+        try
+        {
+            call.execute();
+        }
+        catch(SocialboxException e)
+        {
+            assertFalse(Set.of(StandardError.INTERNAL_SERVER_ERROR, StandardError.SERVER_ERROR, StandardError.UNKNOWN).contains(e.getError()),
+                    what + " failed inside the server: " + e.getMessage());
+        }
+        catch(AssertionError e)
+        {
+            throw e;
+        }
+        catch(Throwable e)
+        {
+            throw new AssertionError(what + " failed outside the protocol", e);
+        }
+    }
+
+    protected static void assertNoAccountRefusal(Executable call)
+    {
+        SocialboxException exception = assertThrows(SocialboxException.class, call);
+        assertTrue(exception.getError() == StandardError.METHOD_NOT_ALLOWED || exception.getError() == StandardError.AUTHENTICATION_REQUIRED,
+                exception.getMessage());
     }
 
     protected static void assertRefused(StandardError reason, Executable executable)
