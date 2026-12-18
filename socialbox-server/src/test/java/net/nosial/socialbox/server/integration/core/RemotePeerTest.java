@@ -12,6 +12,10 @@ import net.nosial.socialbox.enums.SignatureStatus;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import net.nosial.socialbox.enums.InformationFieldName;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.sync.SyncWrite;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -51,8 +55,8 @@ public class RemotePeerTest extends SocialboxTestCase
     @Test
     public void testVerifiableSignatures()
     {
-        TestUser john = this.register("john", TestServers.COFFEE);
-        TestUser observer = this.register("observer", TestServers.TEAPOT);
+        TestUser john = this.register("john", this.home);
+        TestUser observer = this.register("observer", this.remote);
         SessionIdentity session = john.client().getSessionIdentity();
         TypedKey key = session.signingKeyPair().publicKey();
 
@@ -76,22 +80,45 @@ public class RemotePeerTest extends SocialboxTestCase
     @Test
     public void testHomeServerAndLogVouchForSessions()
     {
-        TestUser john = this.register("john", TestServers.COFFEE);
+        TestUser john = this.register("john", this.home);
 
         SessionIdentity unlisted = SessionIdentity.generate(john.address());
-        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(unlisted).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().session(unlisted).server(this.remote).connect()));
 
         SessionIdentity phone = SessionIdentity.generate(john.address());
         john.client().settings().appendAccountLog(List.of(john.identity().addSession(john.client().resolveAccountState(john.address()), phone)));
-        assertTrue(this.track(SocialboxClient.builder().session(phone).server(TestServers.TEAPOT).connect()).ping());
+        assertTrue(this.track(SocialboxClient.builder().session(phone).server(this.remote).connect()).ping());
 
         john.client().settings().revokeSession(john.identity(), phone.signingKeyPair().publicKey());
-        assertRefused(StandardError.SESSION_NOT_ACTIVE, () -> this.track(SocialboxClient.builder().session(phone).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.SESSION_NOT_ACTIVE, () -> this.track(SocialboxClient.builder().session(phone).server(this.remote).connect()));
 
-        IdentityFile stranger = IdentityFile.generate(randomAddress("stranger", TestServers.COFFEE));
-        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().identity(stranger).server(TestServers.TEAPOT).connect()));
+        IdentityFile stranger = IdentityFile.generate(randomAddress("stranger", this.home));
+        assertRefused(StandardError.STANDING_INVALID, () -> this.track(SocialboxClient.builder().identity(stranger).server(this.remote).connect()));
 
         IdentityFile mallory = IdentityFile.generate(randomAddress("mallory", TestServers.MALLORY));
-        assertRefused(StandardError.RESOLUTION_FAILED, () -> this.track(SocialboxClient.builder().identity(mallory).server(TestServers.TEAPOT).connect()));
+        assertRefused(StandardError.RESOLUTION_FAILED, () -> this.track(SocialboxClient.builder().identity(mallory).server(this.remote).connect()));
+    }
+
+    @Test
+    public void testVisitorsActAsNoLocalAccount()
+    {
+        TestUser carol = this.register("carol", this.remote);
+        SocialboxClient visiting = carol.client().forDomain(this.home);
+        assertEquals(carol.address(), visiting.getSelf().address());
+        List<Executable> localOnly = List.of(
+                () -> visiting.settings().addInformationField(InformationFieldName.STATUS, "BUSY", null),
+                () -> visiting.settings().listSessions(),
+                () -> visiting.sync().put(List.of(new SyncWrite(Cryptography.randomBytes(32), 0, 1, new byte[256 + Cryptography.SEAL_OVERHEAD]))),
+                () -> visiting.inbox().getSettings(),
+                () -> visiting.bots().create(uniqueName("visitor") + "bot", null),
+                () -> visiting.contacts().listBlocks(-1, null));
+        for(Executable attempt : localOnly)
+        {
+            assertError(StandardError.METHOD_NOT_ALLOWED, attempt);
+        }
+
+        assertTrue(carol.client().getSelf().information().stream().noneMatch(field -> field.name() == InformationFieldName.STATUS));
+        PeerAddress shadow = new PeerAddress(carol.address().username(), this.home);
+        assertError(StandardError.PEER_NOT_FOUND, () -> this.register("observer", this.home).client().resolvePeer(shadow));
     }
 }
