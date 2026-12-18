@@ -19,6 +19,7 @@ import net.nosial.socialbox.server.classes.configuration.InstanceConfiguration;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.classes.configuration.NotificationsConfiguration;
 import net.nosial.socialbox.server.classes.configuration.PicturesConfiguration;
+import net.nosial.socialbox.server.classes.configuration.PluginsConfiguration;
 import net.nosial.socialbox.server.classes.configuration.PoliciesConfiguration;
 import net.nosial.socialbox.server.classes.configuration.RateLimitsConfiguration;
 import net.nosial.socialbox.server.classes.configuration.RegistrationConfiguration;
@@ -70,6 +71,7 @@ public final class Configuration
     private static final Section<ManagementConfiguration> MANAGEMENT = new Section<>(ManagementConfiguration::load);
     private static final Section<P2pConfiguration> P2P = new Section<>(P2pConfiguration::load);
     private static final Section<NotificationsConfiguration> NOTIFICATIONS = new Section<>(NotificationsConfiguration::load);
+    private static final Section<PluginsConfiguration> PLUGINS = new Section<>(PluginsConfiguration::load);
 
     private static volatile Map<String, Object> values = Map.of();
     private static volatile Map<String, String> dnsMocks = Map.of();
@@ -334,6 +336,9 @@ public final class Configuration
 
         defaults.put("notifications.interval", 5000);
         defaults.put("notifications.max_domains_in_flight", 32);
+
+        defaults.put("plugins.directory", "/opt/socialbox/plugins");
+        defaults.put("plugins.enabled", List.of());
     }
 
     /**
@@ -670,6 +675,16 @@ public final class Configuration
     public static NotificationsConfiguration getNotificationsConfiguration()
     {
         return NOTIFICATIONS.get();
+    }
+
+    /**
+     * Returns the {@code plugins} section.
+     *
+     * @return The section.
+     */
+    public static PluginsConfiguration getPluginsConfiguration()
+    {
+        return PLUGINS.get();
     }
 
     /**
