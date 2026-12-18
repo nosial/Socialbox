@@ -2,7 +2,6 @@ package net.nosial.socialbox.server.integration.board;
 
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.boards.BoardItemType;
@@ -18,17 +17,24 @@ import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import org.junit.jupiter.api.Test;
+import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.TransportException;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 import java.util.List;
 import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class MaliciousBoardTest extends SocialboxTestCase
 {
     @Test
     public void testForgery()
     {
-        TestUser alice = this.register("alice", TestServers.COFFEE);
-        TestUser mallory = this.register("mallory", TestServers.COFFEE);
+        TestUser alice = this.register("alice", this.home);
+        TestUser mallory = this.register("mallory", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("forum"), BoardSettings.community("Forum", null)).board();
 
         BoardContent content = BoardContent.of("I am Alice", null, null);
@@ -52,5 +58,44 @@ public class MaliciousBoardTest extends SocialboxTestCase
         String lounge = uniqueName("lounge");
         alice.client().chats().create(lounge, ChatSettings.group("Lounge", null));
         assertError(StandardError.NAME_TAKEN, () -> alice.client().boards().create(lounge, BoardSettings.community("Squat", null)));
+    }
+
+    /**
+     * Accounts, public boards and public chats share one namespace per server (core section 2.3), so a name claimed
+     * by many at once, in all three ways, goes to exactly one of them.
+     */
+    @Test
+    public void testParallelNameClaims()
+    {
+        int claimants = 12;
+        List<TestUser> users = parallel(claimants, index -> this.register("claimant", this.home));
+        String name = uniqueName("claim");
+        List<Boolean> won = parallel(claimants, index ->
+        {
+            try
+            {
+                switch(index % 3)
+                {
+                    case 0 -> users.get(index).client().boards().create(name, BoardSettings.community("Mine", null));
+                    case 1 -> users.get(index).client().chats().create(name, ChatSettings.group("Mine", null));
+                    default -> this.registerAs(new PeerAddress(name, this.home));
+                }
+
+                return true;
+            }
+            catch(SocialboxException e)
+            {
+                assertEquals(StandardError.NAME_TAKEN, e instanceof TransportException transport && transport.getReason() != null ? transport.getReason()
+                        : e.getError(), e.getMessage());
+                return false;
+            }
+        });
+
+        assertEquals(1, won.stream().filter(Boolean::booleanValue).count(), won.toString());
+    }
+
+    private void registerAs(PeerAddress address)
+    {
+        this.track(SocialboxClient.builder().identity(IdentityFile.generate(address)).challengeHandler(challengeHandler(null, null)).connect());
     }
 }
