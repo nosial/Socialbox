@@ -18,6 +18,11 @@ import java.util.Set;
 
 public final class MsgpackValidator
 {
+    static
+    {
+        System.setProperty("msgpack.universal-buffer", "true");
+    }
+
     public static final int MAX_DEPTH = 32;
     public static final int MAX_ELEMENTS = 262_144;
     private static final BigInteger MAX_INTEGER = BigInteger.valueOf(Long.MAX_VALUE);
