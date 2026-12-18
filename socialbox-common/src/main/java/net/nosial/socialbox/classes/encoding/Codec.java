@@ -22,13 +22,14 @@ import java.util.Map;
 
 public final class Codec
 {
+    static
+    {
+        System.setProperty("msgpack.universal-buffer", "true");
+    }
+
     private static final ObjectMapper JSON_MAPPER = configure(new ObjectMapper(constrain(new JsonFactory())))
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final ObjectMapper MSGPACK_MAPPER = configure(new ObjectMapper(constrain(new MessagePackFactory())));
-
-    private Codec()
-    {
-    }
 
     /**
      * Returns the object mapper of an encoding.
