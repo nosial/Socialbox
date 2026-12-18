@@ -22,11 +22,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 
 public final class TransparencyMethods extends AbstractMethods
 {
     public static final String HEADS = FunctionSet.CORE.collection("transparency");
     private static final long SHARE_INTERVAL = 600_000L;
+    private static final int CHECK_ATTEMPTS = 3;
+    private static final long CHECK_PAUSE = 50;
+
     private final Map<String, TransparencyHead> seen = new ConcurrentHashMap<>();
     private final Set<String> unshared = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean sharing = new AtomicBoolean();
@@ -47,33 +51,67 @@ public final class TransparencyMethods extends AbstractMethods
      *
      * @param peer The account.
      * @param state Its replayed log.
+     * @param reload Replays the log forward from a state, reading only newer entries.
+     * @return The state the domain commits to, which is the given one or a newer one.
      * @throws VerificationException With TRANSPARENCY if the domain committed to another log or its head does not
      *                               extend the last one seen.
      */
-    public void check(PeerAddress peer, AccountState state)
+    public AccountState check(PeerAddress peer, AccountState state, UnaryOperator<AccountState> reload)
     {
         if(!peer.domain().equals(this.client.getDomain()) && this.client.originOf(peer.domain()) == this.client)
         {
-            return;
+            return state;
         }
 
-        TransparencyHead known = this.known(peer.domain());
-        TransparencyProof proof = this.client.originOf(peer.domain()).call(StandardMethod.TRANSPARENCY_GET_PROOF, parameters("peer", peer,
-                "known_size", known == null ? null : known.size(), "known", state.getHead()), TransparencyProof.class);
-        if(!Transparency.verify(proof, peer, known == null ? 0 : known.size(), known == null ? null : known.historyRoot()) ||
-                !this.client.getResolver().isTrustedKey(peer.domain(), proof.head().hostKey()))
+        for(int attempt = 1; ; attempt++)
         {
-            throw new VerificationException(VerificationException.Reason.TRANSPARENCY, peer.domain() + " gave a transparency proof that does not hold");
-        }
+            TransparencyHead known = this.known(peer.domain());
+            TransparencyProof proof = this.client.originOf(peer.domain()).call(StandardMethod.TRANSPARENCY_GET_PROOF, parameters("peer", peer,
+                    "known_size", known == null ? null : known.size(), "known", state.getHead()), TransparencyProof.class);
+            if(!Transparency.verify(proof, peer, known == null ? 0 : known.size(), known == null ? null : known.historyRoot()) ||
+                    !this.client.getResolver().isTrustedKey(peer.domain(), proof.head().hostKey()))
+            {
+                throw new VerificationException(VerificationException.Reason.TRANSPARENCY, peer.domain() + " gave a transparency proof that does not hold");
+            }
 
-        AccountLogHead head = state.getHead();
-        if(proof.seq() != head.seq() || !Arrays.equals(proof.hash(), head.hash()))
+            AccountLogHead head = state.getHead();
+            if(proof.seq() == head.seq() && Arrays.equals(proof.hash(), head.hash()))
+            {
+                this.remember(proof.head());
+                this.shareIfDue();
+                return state;
+            }
+
+            if(proof.seq() == head.seq() || attempt >= CHECK_ATTEMPTS)
+            {
+                throw new VerificationException(VerificationException.Reason.TRANSPARENCY, peer.domain() + " committed to another account log of " + peer);
+            }
+
+            if(proof.seq() > head.seq())
+            {
+                state = reload.apply(state);
+            }
+            else
+            {
+                pause(peer, attempt);
+            }
+        }
+    }
+
+    /**
+     * Waits for the server to commit an append the log already shows.
+     */
+    private static void pause(PeerAddress peer, int attempt)
+    {
+        try
         {
+            Thread.sleep(CHECK_PAUSE * attempt);
+        }
+        catch(InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
             throw new VerificationException(VerificationException.Reason.TRANSPARENCY, peer.domain() + " committed to another account log of " + peer);
         }
-
-        this.remember(proof.head());
-        this.shareIfDue();
     }
 
     /**
