@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.files;
 
 import net.nosial.socialbox.classes.Validate;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.FileCryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -29,8 +30,10 @@ import java.util.UUID;
  * @param contentType The media type.
  * @param size The plaintext size.
  * @param chunkSize The plaintext size of every chunk but the last.
+ * @param hash The hash of the whole plaintext. Whoever holds the key could seal other chunks, so a reader accepts a
+ *             file only once its contents have this hash.
  */
-public record FileReference(String location, UUID fileUuid, byte[] key, String name, String contentType, long size, int chunkSize)
+public record FileReference(String location, UUID fileUuid, byte[] key, String name, String contentType, long size, int chunkSize, byte[] hash)
 {
     /**
      * The longest name and content type a reference carries.
@@ -90,7 +93,7 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
 
     /**
      * Returns whether the reference is well formed: every field present, a location that is an address, a key of the
-     * right length, a size that is not negative and a positive power of two for the chunk size.
+     * right length, a size that is not negative, a positive power of two for the chunk size and a hash.
      *
      * @return True if well formed.
      */
@@ -98,32 +101,20 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
     {
         return this.location != null && this.location.length() <= Validate.MAX_ADDRESS_LENGTH && this.address() != null && this.fileUuid != null && this.key != null &&
                 this.key.length == FileCryptography.KEY_LENGTH && Validate.text(this.name, MAX_NAME_LENGTH) && this.contentType != null &&
-                this.contentType.length() <= MAX_NAME_LENGTH && this.size >= 0 && this.chunkSize > 0 && Integer.bitCount(this.chunkSize) == 1;
+                this.contentType.length() <= MAX_NAME_LENGTH && this.size >= 0 && this.chunkSize > 0 && Integer.bitCount(this.chunkSize) == 1 &&
+                this.hash != null && this.hash.length == Cryptography.HASH_LENGTH;
     }
 
     /**
      * Writes the reference's canonical bytes, for signed objects that carry it:
-     * {@code str(location) || uuid(file_uuid) || lp(key) || str(name) || str(content_type) || int(size) || int(chunk_size)}.
+     * {@code str(location) || uuid(file_uuid) || lp(key) || str(name) || str(content_type) || int(size) || int(chunk_size) || lp(hash)}.
      *
      * @param writer The writer.
      * @return The writer.
      */
     public LpWriter writeTo(LpWriter writer)
     {
-        return writer.str(this.location).uuid(this.fileUuid).lp(this.key).str(this.name).str(this.contentType).integer(this.size).integer(this.chunkSize);
-    }
-
-    /**
-     * Writes an optional reference: {@code bool(present)} followed by the reference when present.
-     *
-     * @param writer The writer.
-     * @param reference The reference, may be null.
-     * @return The writer.
-     */
-    public static LpWriter writeOptional(LpWriter writer, FileReference reference)
-    {
-        writer.bool(reference != null);
-        return reference == null ? writer : reference.writeTo(writer);
+        return writer.str(this.location).uuid(this.fileUuid).lp(this.key).str(this.name).str(this.contentType).integer(this.size).integer(this.chunkSize).lp(this.hash);
     }
 
     /**
@@ -142,6 +133,6 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
 
         return Objects.equals(a.location, b.location) && Objects.equals(a.fileUuid, b.fileUuid) && Arrays.equals(a.key, b.key) &&
                 Objects.equals(a.name, b.name) && Objects.equals(a.contentType, b.contentType) && a.size == b.size &&
-                a.chunkSize == b.chunkSize;
+                a.chunkSize == b.chunkSize && Arrays.equals(a.hash, b.hash);
     }
 }
