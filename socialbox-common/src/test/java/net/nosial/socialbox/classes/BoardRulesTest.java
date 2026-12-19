@@ -248,17 +248,15 @@ public class BoardRulesTest
     }
 
     @Test
-    public void testLibrary()
+    public void testMedia()
     {
         BoardState state = created(BoardSettings.community("Technology", null));
-        BoardItem file = BoardItem.create(BOARD, BoardItemType.FILE, null, null, VISITOR, BoardContent.of(null, null, null), KEY);
-        assertNull(BoardRules.checkItem(state, file, null, 1));
-        assertNotNull(BoardRules.checkItem(state, file, null, 2));
+        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, VISITOR, BoardContent.of("Hi", null, null), KEY);
+        assertNull(BoardRules.checkItem(state, post, null, 1));
 
         BoardSettings noMedia = new BoardSettings("Technology", null, state.getSettings().posting(), true, true, false, true, true);
         state = append(state, OWNER, BoardEntryType.SETTINGS, null, null, null, noMedia);
-        assertNotNull(BoardRules.checkItem(state, file, null, 1));
-        BoardItem post = BoardItem.create(BOARD, BoardItemType.POST, null, null, VISITOR, BoardContent.of("Hi", null, null), KEY);
+        assertNotNull(BoardRules.checkItem(state, post, null, 1));
         assertNull(BoardRules.checkItem(state, post, null, 0));
     }
 
