@@ -126,7 +126,7 @@ public final class EventJournal
         {
             long latest = EVENTS.last(owner);
             long floor = EVENTS.floor(owner);
-            for(StoreStream.Entry<StoredEvent> entry : EVENTS.after(owner, floor, 1024))
+            for(StoreStream.Entry<StoredEvent> entry : (Iterable<StoreStream.Entry<StoredEvent>>) EVENTS.scan(owner, floor, 1024, null)::iterator)
             {
                 if(entry.seq() >= latest || entry.value().created() >= cutoff)
                 {
