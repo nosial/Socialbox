@@ -14,8 +14,6 @@ create table if not exists files
     created            bigint               not null comment 'When the upload started (ms)',
     completed          bigint     default 0 not null comment 'When the upload completed (ms), 0 if not yet',
     expires            bigint     default 0 not null comment 'When an unfinished upload is dropped (ms)',
-    published          tinyint(1) default 0 not null comment 'Whether the owner published the file as a display picture: anyone may read it',
-    keep               tinyint(1) default 0 not null comment 'Whether a private space''s owner marked the file as its picture: never auto-cleaned',
     constraint files_peers_uuid_fk
     foreign key (owner_account_uuid) references accounts (uuid)
     on update cascade on delete cascade
