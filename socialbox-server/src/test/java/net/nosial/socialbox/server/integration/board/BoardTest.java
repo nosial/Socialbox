@@ -1,5 +1,11 @@
 package net.nosial.socialbox.server.integration.board;
 
+import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.objects.files.FileUpload;
+import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.boards.BoardContent;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
@@ -175,31 +181,69 @@ public class BoardTest extends SocialboxTestCase
     }
 
     @Test
-    public void testLibrary() throws IOException
+    public void testFilesAreAttached() throws IOException
     {
         TestUser alice = this.register("alice", this.home);
         TestUser john = this.register("john", this.remote);
-        BoardAddress board = alice.client().boards().create(uniqueName("lib"), BoardSettings.community("Library", null)).board();
+        BoardAddress board = alice.client().boards().create(uniqueName("files"), BoardSettings.community("Files", null)).board();
 
         Path manual = this.directory.resolve("manual.pdf");
         Files.write(manual, Cryptography.randomBytes(7000));
-        BoardItemView added = john.client().boards().addFile(board, manual, "The manual", null);
-        assertTrue(alice.client().boards().verify(added));
-        Page<BoardItemView> files = alice.client().boards().listFiles(board, 1);
-        assertEquals(1, files.items().size());
+        FileReference loose = john.client().boards().uploadFile(board, manual, "loose.pdf", "application/pdf");
+        assertArrayEquals(Files.readAllBytes(manual), john.client().boards().downloadFile(board, loose));
+        assertError(StandardError.NOT_FOUND, () -> alice.client().boards().downloadFile(board, loose));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().boards().post(board, BoardContent.of("Stolen", null, List.of(loose))));
+        assertTrue(alice.client().boards().listFiles(board, 1).items().isEmpty());
 
+        BoardItemView first = john.client().boards().post(board, BoardContent.of("The manual", null, List.of(loose)));
+        BoardItemView second = john.client().boards().post(board, BoardContent.of("Again", null, List.of(loose)));
+        Page<BoardItemView> files = alice.client().boards().listFiles(board, 1);
+        assertEquals(2, files.items().size());
         var copy = alice.client().boards().saveFile(board, files.items().getFirst().content().media().getFirst(), null);
         assertEquals(this.home, copy.reference().host());
         assertArrayEquals(Files.readAllBytes(manual), alice.client().files().downloadBytes(copy.reference()));
 
-        var own = alice.client().files().upload(manual, "mine.pdf", "application/pdf", null);
-        alice.client().boards().shareFile(board, own, "From my files");
-        assertEquals(2, alice.client().boards().listFiles(board, 1).items().size());
+        john.client().boards().edit(board, first, BoardContent.of("No manual", null, List.of()));
+        assertEquals(1, alice.client().boards().listFiles(board, 1).items().size());
+        assertArrayEquals(Files.readAllBytes(manual), alice.client().boards().downloadFile(board, loose));
+        john.client().boards().edit(board, second, BoardContent.of("None left", null, List.of()));
+        eventually(() -> isGone(john, loose), gone -> gone);
 
-        BoardSettings noMedia = new BoardSettings("Library", null, BoardSettings.community("x", null).posting(), true, true, false, true, true);
+        BoardSettings noMedia = new BoardSettings("Files", null, BoardSettings.community("x", null).posting(), true, true, false, true, true);
         alice.client().boards().setSettings(board, noMedia);
-        assertError(StandardError.FORBIDDEN, () -> john.client().boards().addFile(board, manual, null, null));
+        assertError(StandardError.FORBIDDEN, () -> john.client().boards().post(board, "With a file", null, List.of(manual)));
         john.client().boards().post(board, "Still posting", null, List.of());
+    }
+
+    @Test
+    public void testUnattachedUploadsAreBounded()
+    {
+        TestUser alice = this.register("alice", this.home);
+        BoardAddress board = alice.client().boards().create(uniqueName("loose"), BoardSettings.community("Loose", null)).board();
+        int chunk = ProtocolConstant.FILES_CHUNK_SIZE.getInt();
+        for(int i = 0; i < SealedRecord.MAX_FILES; i++)
+        {
+            FileUpload upload = alice.client().files().create(chunk, 1, 284, board.container());
+            alice.client().files().data().put(upload.transfer(), 0, new byte[284], sent -> {});
+            alice.client().files().complete(upload.file().fileUuid());
+        }
+
+        assertError(StandardError.LIMIT_EXCEEDED, () -> alice.client().files().create(chunk, 1, 284, board.container()));
+        // Its own files are another matter
+        alice.client().files().create(chunk, 1, 284, null);
+    }
+
+    private static boolean isGone(TestUser user, FileReference file)
+    {
+        try
+        {
+            user.client().files().downloadBytes(file);
+            return false;
+        }
+        catch(SocialboxException e)
+        {
+            return e.is(StandardError.NOT_FOUND);
+        }
     }
 
     @Test
