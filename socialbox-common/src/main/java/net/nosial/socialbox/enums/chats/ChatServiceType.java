@@ -3,10 +3,6 @@ package net.nosial.socialbox.enums.chats;
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 
-/**
- * What a chat's service message tells. Service messages are the transcript lines that say how a
- * group changed, derived from its signed log entries and, in a public group, from its origin's signed roster events.
- */
 public enum ChatServiceType implements NamedEnumInterface
 {
     /**
@@ -21,22 +17,8 @@ public enum ChatServiceType implements NamedEnumInterface
     CREATED,
 
     /**
-     * The title changed.
-     */
-    TITLE_CHANGED,
-
-    /**
-     * The description changed.
-     */
-    DESCRIPTION_CHANGED,
-
-    /**
-     * The display picture changed or was removed.
-     */
-    PICTURE_CHANGED,
-
-    /**
-     * Other settings changed.
+     * The settings changed. The message says which properties changed and whether the display picture did; if neither,
+     * other settings changed.
      */
     SETTINGS_CHANGED,
 
