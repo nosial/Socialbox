@@ -29,11 +29,5 @@ public enum BoardItemType implements NamedEnumInterface
     /**
      * Deletes the author's own post or comment.
      */
-    DELETE,
-
-    /**
-     * A file of the board's library: one file of the board's container with an optional title and text. Whoever may
-     * post adds files while the board takes media; authors delete their own, moderators remove them.
-     */
-    FILE
+    DELETE
 }
