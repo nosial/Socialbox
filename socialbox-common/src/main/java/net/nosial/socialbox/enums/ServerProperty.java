@@ -62,7 +62,7 @@ public enum ServerProperty implements LimitInterface
     SESSION_LIFETIME(3_600_000L, 365L * 24 * 3_600_000, 14L * 24 * 3_600_000),
 
     /**
-     * The largest display picture (plaintext bytes) the server publishes; always within one file chunk.
+     * The largest display picture the server takes, in bytes of the image; at most a quarter of {@link #MAX_FRAME_SIZE}.
      */
     MAX_PICTURE_SIZE(64L * 1024, 1024L * 1024, 256L * 1024),
 
