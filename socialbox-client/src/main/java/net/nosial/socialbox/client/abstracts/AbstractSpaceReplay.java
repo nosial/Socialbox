@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.abstracts;
 
+import net.nosial.socialbox.interfaces.SpaceRecordInterface;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.SpaceTimeline;
 import net.nosial.socialbox.enums.ProtocolConstant;
@@ -16,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntFunction;
 
-public abstract class AbstractSpaceReplay<R, E, S>
+public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
 {
     /**
      * How long incremental reads go on before everything is replayed again, to see sessions revoked since.
