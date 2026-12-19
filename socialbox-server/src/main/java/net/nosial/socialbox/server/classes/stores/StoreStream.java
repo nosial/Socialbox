@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class StoreStream<V> extends StoreCollection<V>
 {
@@ -212,27 +214,31 @@ public final class StoreStream<V> extends StoreCollection<V>
      */
     public List<Entry<V>> after(String owner, long after, int limit, Predicate<V> filter)
     {
-        List<Entry<V>> entries = new ArrayList<>();
+        return this.scan(owner, after, limit, filter).collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /**
+     * Reads values after a cursor that match a filter, in order, decoding each only when the caller reaches it. For
+     * callers that usually stop early.
+     *
+     * @param owner The owner.
+     * @param after The cursor.
+     * @param limit The most to return.
+     * @param filter Which values to return, may be null for all.
+     * @return The values.
+     */
+    public Stream<Entry<V>> scan(String owner, long after, int limit, Predicate<V> filter)
+    {
         Data.OwnerStream stream = this.data().streams.get(owner);
         if(stream == null || limit <= 0)
         {
-            return entries;
+            return Stream.empty();
         }
 
-        for(Map.Entry<Long, Data.StreamEntry> entry : stream.entries.tailMap(after, false).entrySet())
-        {
-            V value = this.decode(entry.getValue().value());
-            if(filter == null || filter.test(value))
-            {
-                entries.add(new Entry<>(entry.getKey(), entry.getValue().key().isEmpty() ? null : entry.getValue().key(), value));
-                if(entries.size() >= limit)
-                {
-                    break;
-                }
-            }
-        }
-
-        return entries;
+        return stream.entries.tailMap(after, false).entrySet().stream()
+                .map(entry -> new Entry<>(entry.getKey(), entry.getValue().key().isEmpty() ? null : entry.getValue().key(), this.decode(entry.getValue().value())))
+                .filter(entry -> filter == null || filter.test(entry.value()))
+                .limit(limit);
     }
 
     /**
