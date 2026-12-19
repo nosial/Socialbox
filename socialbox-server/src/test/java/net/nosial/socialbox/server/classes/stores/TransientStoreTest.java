@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -75,6 +76,25 @@ public class TransientStoreTest
         assertEquals("e4", after.getFirst().value().name());
         assertEquals("second", stream.get("alice", "k").value().name());
         assertEquals(13, stream.append("alice", new Item("next", 0)));
+    }
+
+    @Test
+    public void testScanStopsEarly()
+    {
+        this.open(64L * 1024 * 1024, StoreConfiguration.Durability.GROUP);
+        StoreStream<Item> stream = TransientStore.stream("events", Item.class);
+        for(int i = 1; i <= 10; i++)
+        {
+            stream.append("alice", new Item("e" + i, i));
+        }
+
+        assertEquals(stream.after("alice", 2, 5), stream.scan("alice", 2, 5, null).toList());
+        assertEquals(0, stream.scan("nobody", 0, 5, null).count());
+
+        List<Long> read = new ArrayList<>();
+        Iterator<StoreStream.Entry<Item>> entries = stream.scan("alice", 0, 100, item -> read.add(item.count())).iterator();
+        assertEquals("e1", entries.next().value().name());
+        assertEquals(List.of(1L), read);
     }
 
     @Test
