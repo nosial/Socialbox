@@ -12,37 +12,17 @@ public enum PictureProblem implements NamedEnumInterface
     UNKNOWN,
 
     /**
-     * The reference is malformed.
+     * The bytes are not the image the picture names by its hash and size, or a new picture came without its bytes.
      */
-    REFERENCE,
+    HASH,
 
     /**
-     * The file is hosted somewhere other than the picture's subject's own domain.
-     */
-    HOST,
-
-    /**
-     * The content type is not {@code image/jxl}.
-     */
-    CONTENT_TYPE,
-
-    /**
-     * The file is larger than {@code max_picture_size}, or empty.
+     * The image is larger than {@code max_picture_size}, or empty.
      */
     SIZE,
 
     /**
-     * The file is unknown, unfinished, not the setter's, or does not have the shape the reference declares.
-     */
-    FILE,
-
-    /**
-     * The key does not open the file.
-     */
-    KEY,
-
-    /**
-     * The file is not a bare JPEG XL codestream.
+     * The image is not a bare JPEG XL codestream.
      */
     FORMAT,
 
