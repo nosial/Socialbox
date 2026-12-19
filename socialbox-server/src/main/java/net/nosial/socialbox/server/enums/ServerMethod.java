@@ -1,6 +1,5 @@
 package net.nosial.socialbox.server.enums;
 
-import net.nosial.socialbox.server.enums.RateClass;
 import net.nosial.socialbox.classes.rpc.RpcMethods;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -86,6 +85,7 @@ import net.nosial.socialbox.server.methods.p2p.P2pDeliverSignals;
 import net.nosial.socialbox.server.methods.p2p.P2pGetCall;
 import net.nosial.socialbox.server.methods.p2p.P2pGetIceServers;
 import net.nosial.socialbox.server.methods.p2p.P2pSignal;
+import net.nosial.socialbox.server.methods.pictures.PicturesGet;
 import net.nosial.socialbox.server.methods.settings.SettingsDeletePicture;
 import net.nosial.socialbox.server.methods.settings.SettingsGetReach;
 import net.nosial.socialbox.server.methods.settings.SettingsSetReach;
@@ -219,6 +219,7 @@ public enum ServerMethod
     SETTINGS_CHECK_INFORMATION_FIELD(SettingsCheckInformationField.class),
     SETTINGS_SET_PICTURE(SettingsSetPicture.class),
     SETTINGS_DELETE_PICTURE(SettingsDeletePicture.class),
+    PICTURES_GET(PicturesGet.class),
     SETTINGS_SET_PASSWORD(SettingsSetPassword.class),
     SETTINGS_UPDATE_PASSWORD(SettingsUpdatePassword.class),
     SETTINGS_DELETE_PASSWORD(SettingsDeletePassword.class),
