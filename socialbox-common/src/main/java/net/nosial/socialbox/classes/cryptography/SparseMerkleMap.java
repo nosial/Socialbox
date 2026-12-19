@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -29,7 +30,7 @@ public final class SparseMerkleMap
         }
 
         this.entries.put(key.clone(), value.clone());
-        for(int depth = 0; depth <= 256; depth++)
+        for(int depth = 0; this.count(key, depth) > 1; depth++)
         {
             this.cache.remove(cacheKey(key, depth));
         }
@@ -180,15 +181,7 @@ public final class SparseMerkleMap
      */
     private NavigableMap<byte[], byte[]> range(byte[] prefix, int depth)
     {
-        byte[] low = prefix.clone();
-        byte[] high = prefix.clone();
-        for(int i = depth; i < 256; i++)
-        {
-            low[i / 8] &= (byte) ~(0x80 >>> (i % 8));
-            high[i / 8] |= (byte) (0x80 >>> (i % 8));
-        }
-
-        return this.entries.subMap(low, true, high, true);
+        return this.entries.subMap(masked(prefix, depth, 0), true, masked(prefix, depth, 0xFF), true);
     }
 
     /**
@@ -196,17 +189,33 @@ public final class SparseMerkleMap
      *
      * @param key The key whose prefix identifies the subtree.
      * @param depth The bit depth of the subtree.
-     * @return A string representation of the depth and normalized key prefix.
+     * @return The depth and the normalized key prefix, one Latin-1 character per byte.
      */
     private static String cacheKey(byte[] key, int depth)
     {
-        byte[] prefix = key.clone();
-        for(int i = depth; i < 256; i++)
+        return (char) depth + new String(masked(key, depth, 0), StandardCharsets.ISO_8859_1);
+    }
+
+    /**
+     * Returns a copy of the key whose bits from the specified depth on are all cleared or all set.
+     *
+     * @param key The key bytes to copy and modify.
+     * @param depth The number of leading bits to keep.
+     * @param fill The byte the remaining bits are taken from, 0 or 0xFF.
+     * @return The masked copy.
+     */
+    private static byte[] masked(byte[] key, int depth, int fill)
+    {
+        byte[] copy = key.clone();
+        int index = depth / 8;
+        if(index < copy.length)
         {
-            prefix[i / 8] &= (byte) ~(0x80 >>> (i % 8));
+            int rest = 0xFF >>> (depth % 8);
+            copy[index] = (byte) ((copy[index] & ~rest) | (fill & rest));
+            Arrays.fill(copy, index + 1, copy.length, (byte) fill);
         }
 
-        return depth + ":" + Arrays.toString(prefix);
+        return copy;
     }
 
     /**
