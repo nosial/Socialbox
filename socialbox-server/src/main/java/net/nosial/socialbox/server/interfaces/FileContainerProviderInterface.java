@@ -64,6 +64,30 @@ public interface FileContainerProviderInterface
     }
 
     /**
+     * Returns how many bytes of attachments of other domains' uploaders the container holds before it drops old ones to
+     * make room (see {@code ContainerRefs.makeRoom}). {@link #reserve} then takes a tenth more, for uploads that nothing
+     * carries yet. By default 0, a container that drops nothing and only refuses.
+     *
+     * @param container The container.
+     * @return The bytes.
+     */
+    default long getCapacity(String container)
+    {
+        return 0;
+    }
+
+    /**
+     * Returns how much of {@link #getCapacity} is free, counting every reserved byte.
+     *
+     * @param container The container.
+     * @return The bytes, negative when more is reserved.
+     */
+    default long getRemaining(String container)
+    {
+        return 0;
+    }
+
+    /**
      * Releases what {@link #reserve} reserved, when such a file is deleted.
      *
      * @param container The container.
