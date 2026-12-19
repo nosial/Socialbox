@@ -35,9 +35,14 @@ public enum NotificationCategory implements NamedEnumInterface
     CHAT_UNBANNED("chats.unbanned"),
 
     /**
-     * The account was muted, or unmuted, in a chat.
+     * The account was muted in a chat.
      */
     CHAT_MUTED("chats.muted"),
+
+    /**
+     * The account's mute in a chat was lifted.
+     */
+    CHAT_UNMUTED("chats.unmuted"),
 
     /**
      * A chat was handed to the account.
@@ -85,9 +90,14 @@ public enum NotificationCategory implements NamedEnumInterface
     BOARD_BANNED("boards.banned"),
 
     /**
-     * The account was muted, or unmuted, on a board.
+     * The account was muted on a board.
      */
     BOARD_MUTED("boards.muted"),
+
+    /**
+     * The account's mute on a board was lifted.
+     */
+    BOARD_UNMUTED("boards.unmuted"),
 
     /**
      * The account's ban from a board was lifted.
