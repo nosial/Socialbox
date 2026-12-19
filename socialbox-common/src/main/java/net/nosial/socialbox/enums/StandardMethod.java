@@ -145,7 +145,7 @@ public enum StandardMethod implements NamedEnumInterface
     SETTINGS_DELETE_INFORMATION_FIELD("settingsDeleteInformationField"),
 
     /**
-     * Publishes a file of the account as its display picture.
+     * Sets the account's display picture.
      */
     SETTINGS_SET_PICTURE("settingsSetPicture"),
 
@@ -153,6 +153,11 @@ public enum StandardMethod implements NamedEnumInterface
      * Removes the account's display picture.
      */
     SETTINGS_DELETE_PICTURE("settingsDeletePicture"),
+
+    /**
+     * Returns a display picture's bytes.
+     */
+    PICTURES_GET("picturesGet"),
 
     /**
      * Returns one information field.
@@ -522,7 +527,7 @@ public enum StandardMethod implements NamedEnumInterface
     BOARDS_VOTE("boardsVote", FunctionSet.BOARDS),
 
     /**
-     * Lists the files of a public or personal board's library.
+     * Lists the posts and comments of a public or personal board that carry files.
      */
     BOARDS_LIST_FILES("boardsListFiles", FunctionSet.BOARDS),
 
