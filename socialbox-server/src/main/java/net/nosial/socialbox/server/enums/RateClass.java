@@ -60,7 +60,34 @@ public enum RateClass
      */
     private static String verb(String methodName)
     {
-        String[] prefixes = {"accounts", "peers", "sessions", "documents", "reports", "server", "signatures", "transparency", "settings", "verification", "sync", "updates", "notifications", "spaces", "files", "inbox", "boards", "chats", "proxy", "bots", "blocks", "grants", "relationships", "management", "p2p"};
+        String[] prefixes = {
+                "accounts",
+                "peers",
+                "sessions",
+                "documents",
+                "reports",
+                "server",
+                "signatures",
+                "transparency",
+                "settings",
+                "pictures",
+                "verification",
+                "sync",
+                "updates",
+                "notifications",
+                "spaces",
+                "files",
+                "inbox",
+                "boards",
+                "chats",
+                "proxy",
+                "bots",
+                "blocks",
+                "grants",
+                "relationships",
+                "management",
+                "p2p"
+        };
         String rest = methodName;
         for(String prefix : prefixes)
         {
