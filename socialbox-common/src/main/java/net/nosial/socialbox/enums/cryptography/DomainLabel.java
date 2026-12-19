@@ -205,6 +205,11 @@ public enum DomainLabel
     FILE_CHUNK("file-chunk"),
 
     /**
+     * A private space's display picture, sealed under its own key and bound to its identifier.
+     */
+    PICTURE("picture"),
+
+    /**
      * The message key of one delivery, sealed to the recipient's encryption key.
      */
     INBOX_KEY("inbox-key"),
