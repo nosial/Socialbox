@@ -1,7 +1,7 @@
 package net.nosial.socialbox.interfaces;
 
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.Picture;
 
 public interface SpaceSettingsInterface
 {
@@ -31,7 +31,7 @@ public interface SpaceSettingsInterface
      *
      * @return The picture, null if none.
      */
-    FileReference picture();
+    Picture picture();
 
     /**
      * Returns whether accounts of other servers may take part.
