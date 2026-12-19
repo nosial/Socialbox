@@ -98,6 +98,11 @@ public enum StandardError implements CodedEnumInterface
     SPACE_WITHHELD(-118),
 
     /**
+     * An image cannot be a display picture; {@code data.reason} names the rule it breaks.
+     */
+    PICTURE_INVALID(-119),
+
+    /**
      * The requested method does not exist.
      */
     RPC_METHOD_NOT_FOUND(-120),
@@ -211,11 +216,6 @@ public enum StandardError implements CodedEnumInterface
      * A chunk does not have the size its position in the file requires.
      */
     CHUNK_INVALID(-10004),
-
-    /**
-     * A file cannot be a display picture; {@code data.reason} names the rule it breaks.
-     */
-    PICTURE_INVALID(-10005),
 
     /**
      * The recipient does not exist or cannot receive mail.
