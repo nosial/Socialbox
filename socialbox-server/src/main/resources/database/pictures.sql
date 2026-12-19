@@ -1,13 +1,12 @@
 create table if not exists pictures
 (
-    subject   varchar(400) not null comment 'Whose picture: an account''s address, host@<domain>, or a public space''s address'
+    subject      varchar(400) not null comment 'Whose picture it is, an account''s address, host@<domain>, or a space''s address'
     primary key,
-    file_uuid uuid         not null comment 'The published file',
-    reference blob         not null comment 'The file reference (with its key) as readers receive it, MessagePack',
-    digest    binary(32)   null comment 'For the host''s picture: the SHA-256 of the configured image, to skip republishing it',
-    updated   bigint       not null comment 'When the picture was set (ms)',
-    constraint pictures_file_unique
-    unique (file_uuid)
+    picture_uuid uuid         not null comment 'The random identifier readers fetch it by',
+    hash         binary(32)   null comment 'The SHA-256 of the image; null for a private space''s picture, which the server cannot open',
+    image        mediumblob   not null comment 'The image, or the sealed image of a private space',
+    updated      bigint       not null comment 'When the picture was set (ms)',
+    constraint pictures_uuid_unique
+    unique (picture_uuid)
     )
-    comment 'Display pictures: published files whose references are shown with accounts, spaces and the server itself';
-
+    comment 'Display pictures, one for each account, space and the server itself';
