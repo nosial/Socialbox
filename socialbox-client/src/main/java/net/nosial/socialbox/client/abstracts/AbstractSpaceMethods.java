@@ -1,8 +1,12 @@
 package net.nosial.socialbox.client.abstracts;
 
+import net.nosial.socialbox.classes.Pictures;
+import net.nosial.socialbox.classes.cryptography.FileCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.interfaces.SpaceInviteInterface;
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
+import net.nosial.socialbox.interfaces.SpaceSettingsInterface;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.spaces.SpaceState;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
@@ -411,6 +415,54 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         PrivateSpaceSession<R> session = this.privateSession(space);
         return session.getClient().files().uploadToContainer(source, name, contentType, space.container(),
                 () -> session.containerProof(StandardMethod.FILES_CREATE.getName()));
+    }
+
+    /**
+     * Returns a space's display picture. A private space's is fetched anonymously, as everything of it is.
+     *
+     * @param space The space.
+     * @param picture The picture its settings name, null for none.
+     * @return The image, null for none.
+     * @throws SocialboxException With PICTURE_INVALID if the picture breaks a rule.
+     */
+    public byte[] downloadPicture(A space, Picture picture)
+    {
+        return picture == null ? null : this.client.pictures().download(picture, () -> space.isPrivate() ? this.privateSession(space).getClient() :
+                this.origin(space));
+    }
+
+    /**
+     * Refuses to create a private space whose settings name a picture. It is set once the space exists.
+     *
+     * @param settings The settings.
+     * @throws IllegalArgumentException If they name one.
+     */
+    protected static void requireNoPicture(SpaceSettingsInterface settings)
+    {
+        if(settings.picture() != null)
+        {
+            throw new IllegalArgumentException("A space's picture is set after it is created");
+        }
+    }
+
+    /**
+     * Sets a private space's picture at its origin, ahead of the sealed settings that name it.
+     *
+     * @param space The space.
+     * @param cleanup The space's Auto Cleanup.
+     * @param image The image.
+     * @return The picture for the settings.
+     */
+    protected Picture putPrivatePicture(A space, long cleanup, byte[] image)
+    {
+        if(!SpaceRoles.has(this.privateState(space), this.self(), SpacePermission.SETTINGS))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, "Not allowed to change the settings");
+        }
+
+        Picture picture = Pictures.describe(image, FileCryptography.generateKey());
+        this.privateSession(space).setPolicy(cleanup, picture, image);
+        return picture;
     }
 
     /**
