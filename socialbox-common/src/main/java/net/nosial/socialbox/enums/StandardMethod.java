@@ -587,11 +587,6 @@ public enum StandardMethod implements NamedEnumInterface
     CHATS_LIST_CHANGES("chatsListChanges", FunctionSet.CHATS),
 
     /**
-     * Returns a public group chat's recent roster events (joins and leaves) before a change position, newest first.
-     */
-    CHATS_LIST_ROSTER_HISTORY("chatsListRosterHistory", FunctionSet.CHATS),
-
-    /**
      * Returns what the origin holds of a public group chat.
      */
     CHATS_RESOLVE("chatsResolve", FunctionSet.CHATS),
