@@ -31,7 +31,7 @@ public class AccessTest extends SocialboxTestCase
 
         assertError(StandardError.FORBIDDEN, () -> bob.client().chats().listHistory(chat, null, 50));
         bob.client().chats().join(chat);
-        assertEquals(1, bob.client().chats().listHistory(chat, null, 50).size());
+        assertEquals(1, bob.client().chats().listHistory(chat, null, 50).stream().filter(message -> !message.isService()).count());
     }
 
     @Test
