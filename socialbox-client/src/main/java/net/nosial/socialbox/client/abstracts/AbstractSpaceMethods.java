@@ -392,8 +392,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             content.put("note", note);
         }
 
-        this.client.inbox().send(new MailDraft(type, List.of(member), null, null, "Request to join " + space, note, content, null, null, null,
-                null, null));
+        this.client.inbox().send(new MailDraft(type, List.of(member), null, null, null, note, content, null, null, null, null, null));
     }
 
     /**
@@ -765,9 +764,8 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         List<SpaceSecrets> secrets = List.of(admin && held.admin() != null ? held : new SpaceSecrets(held.epoch(), held.member(), null));
         Object invite = this.invite(space, session.getNonce(), secrets, session.getClient().getServer().information().keys(), state.getHead(), offered,
                 ownerSecret, invitedAdmin ? List.copyOf(invitation.permissions()) : null);
-        String title = state.getSettings() == null ? space.toString() : state.getSettings().title();
-        return this.client.inbox().send(new MailDraft(type, List.of(account), null, null, (type == this.inviteType() ? "Invitation to " : "New keys of ")
-                + title, null, Codec.toMap(invite), null, null, null, null, null));
+        String title = state.getSettings() == null ? null : state.getSettings().title();
+        return this.client.inbox().send(new MailDraft(type, List.of(account), null, null, title, null, Codec.toMap(invite), null, null, null, null, null));
     }
 
     /**
