@@ -19,10 +19,7 @@ import java.util.UUID;
 
 /**
  * A post, comment, edit or deletion on a board, signed by a session of its author:
- * <pre>
- *     board-item(a session key of author) = {board: str, item_uuid: bytes, type: str, parent: bytes, root: bytes,
- *                                            author: str, content_sha256: bytes, time: int}
- * </pre>
+ * <p>
  * {@code parent} is the item a comment answers (or an edit or deletion acts on); {@code root} is the post of the
  * thread. The content travels next to the item and must hash to {@code content_sha256}, so whoever stores or relays it
  * cannot change a word.
@@ -110,7 +107,7 @@ public record BoardItem(BoardAddress board, UUID itemUuid, BoardItemType type, U
         boolean hasRoot = Uuids.isValid(this.rootUuid);
         return switch(this.type)
         {
-            case POST, FILE -> this.parentUuid == null && this.rootUuid == null;
+            case POST -> this.parentUuid == null && this.rootUuid == null;
             case COMMENT, EDIT, DELETE -> hasParent && hasRoot && !posts;
             default -> false;
         };
