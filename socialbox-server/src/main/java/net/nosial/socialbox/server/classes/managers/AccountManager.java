@@ -254,8 +254,12 @@ public final class AccountManager
     {
         try
         {
-            // Its files go with it (by the foreign key), and so does any picture one of them was
-            PictureManager.forgetOwner(uuid);
+            AccountRow account = getAccount(uuid);
+            if(account != null)
+            {
+                PictureManager.clear(account.getAddress().toString());
+            }
+
             DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid.toString());
         }
         finally
