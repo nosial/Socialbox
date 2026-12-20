@@ -1,240 +1,167 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatRosterEventType;
 import net.nosial.socialbox.enums.chats.ChatServiceType;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
-import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.spaces.SpaceProperty;
 
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Function;
 
 /**
- * A service message of a group chat's transcript, one line saying how the group changed, shown in
- * order with the messages. Every one comes from something signed. It is either a log entry signed by its actor (checked
- * against the actor's account log before it is shown) or, for joins and leaves of a public group's roster, an event
- * signed by the origin's host key. Nothing a server says on its own becomes one.
+ * What a service message of a group chat says, read from its signed source ({@link ChatService}). It holds a type, the
+ * accounts involved and the values that changed, and never a sentence, so every client words it in its own language and
+ * can link every account it names.
  *
- * @param chat The chat's address.
- * @param type What it tells.
- * @param actor Who acted (the account that joined or left, for roster events).
- * @param target Who was acted on, may be null.
- * @param role The role given (promotions), may be null.
- * @param text The new title or description, null otherwise.
- * @param messageUuid The message acted on (pins, removals), may be null.
+ * @param type What happened.
+ * @param actor Who did it, null where the {@code peers} acted for themselves (joins and leaves).
+ * @param peers The accounts it happened to, or those who joined or left.
+ * @param role The role given or offered, null if none.
+ * @param properties The properties a settings change changed, with their new values, null for a removed one.
+ * @param picture Whether a settings change changed the display picture.
+ * @param messageUuid The message acted on (pins, removals), null if none.
  * @param until When a ban or mute ends (ms), 0 for never.
  * @param time When it happened (ms).
- * @param roster Whether it comes from a roster event rather than the log.
- * @param position The entry's log position, or the roster event's change position.
  */
-public record ChatServiceMessage(String chat, ChatServiceType type, PeerAddress actor, PeerAddress target, SpaceRole role, String text, UUID messageUuid, long until, long time, boolean roster, long position)
+public record ChatServiceMessage(ChatServiceType type, PeerAddress actor, List<PeerAddress> peers, SpaceRole role, List<SpaceProperty> properties, boolean picture, UUID messageUuid, long until, long time)
 {
-    private static final DateTimeFormatter UNTIL = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZone(ZoneId.systemDefault());
-
     /**
-     * Returns an id unique within the chat, to keep each service message once.
-     *
-     * @return The id.
+     * Normalizes the lists.
      */
-    public String id()
+    public ChatServiceMessage
     {
-        return (this.roster ? "roster:" : "log:") + this.position + ":" + this.type.getName();
+        peers = peers == null ? List.of() : List.copyOf(peers);
+        properties = properties == null ? List.of() : List.copyOf(properties);
     }
 
     /**
-     * Returns the service messages a log entry makes, for the state the log stood at before it (which tells, for
-     * example, what a settings change changed and whether a role change was a promotion, a demotion or a kick).
-     * Entries members do not see as lines (rekeys, purges, withdrawn or declined invitations) make none.
+     * Returns whether log entries of a type make a service message. Rekeys, purges and withdrawn or declined invitations
+     * make none.
      *
-     * @param entry The entry, already checked.
-     * @param before The state before it, null when unknown.
-     * @return The service messages, in order.
+     * @param type The type.
+     * @return True if they do.
      */
-    public static List<ChatServiceMessage> of(ChatEntry entry, ChatState before)
+    public static boolean isMadeBy(ChatEntryType type)
     {
-        List<ChatServiceMessage> made = new ArrayList<>(2);
-        PeerAddress target = entry.target();
-        switch(entry.type())
+        return switch(type)
         {
-            case CREATE -> made.add(make(entry, ChatServiceType.CREATED, null, null));
-            case SETTINGS ->
-            {
-                ChatSettings previous = before == null ? null : before.getSettings();
-                ChatSettings next = entry.settings();
-                boolean title = next != null && (previous == null || !Objects.equals(previous.title(), next.title()));
-                boolean description = next != null && previous != null && !Objects.equals(previous.description(), next.description());
-                boolean picture = next != null && previous != null && !FileReference.same(previous.picture(), next.picture());
-                if(title)
-                {
-                    made.add(make(entry, ChatServiceType.TITLE_CHANGED, null, next.title()));
-                }
-
-                if(description)
-                {
-                    made.add(make(entry, ChatServiceType.DESCRIPTION_CHANGED, null, next.description()));
-                }
-
-                if(picture)
-                {
-                    made.add(make(entry, ChatServiceType.PICTURE_CHANGED, null, null));
-                }
-
-                if(made.isEmpty() || (previous != null && !sameOtherwise(previous, next)))
-                {
-                    made.add(make(entry, ChatServiceType.SETTINGS_CHANGED, null, null));
-                }
-            }
-            case INVITE -> made.add(make(entry, ChatServiceType.INVITED, entry.role(), null));
-            case JOIN -> made.add(make(entry, ChatServiceType.JOINED, null, null));
-            case LEAVE -> made.add(make(entry, ChatServiceType.LEFT, null, null));
-            case ROLE ->
-            {
-                SpaceRole was = before == null ? null : before.roleOf(target);
-                if(entry.role() == SpaceRole.VISITOR)
-                {
-                    made.add(make(entry, ChatServiceType.KICKED, null, null));
-                }
-                else if(entry.role() == SpaceRole.ADMIN)
-                {
-                    made.add(make(entry, ChatServiceType.PROMOTED, SpaceRole.ADMIN, null));
-                }
-                else if(was == SpaceRole.ADMIN || was == null)
-                {
-                    made.add(make(entry, ChatServiceType.DEMOTED, entry.role(), null));
-                }
-            }
-            case TRANSFER -> made.add(make(entry, ChatServiceType.TRANSFERRED, null, null));
-            case BAN -> made.add(make(entry, ChatServiceType.BANNED, null, null));
-            case UNBAN -> made.add(make(entry, ChatServiceType.UNBANNED, null, null));
-            case MUTE -> made.add(make(entry, ChatServiceType.MUTED, null, null));
-            case UNMUTE -> made.add(make(entry, ChatServiceType.UNMUTED, null, null));
-            case PIN -> made.add(make(entry, ChatServiceType.PINNED, null, null));
-            case UNPIN -> made.add(make(entry, ChatServiceType.UNPINNED, null, null));
-            case REMOVE_MESSAGE -> made.add(make(entry, ChatServiceType.MESSAGE_REMOVED, null, null));
-            case RESTORE_MESSAGE -> made.add(make(entry, ChatServiceType.MESSAGE_RESTORED, null, null));
-            case DELETE -> made.add(make(entry, ChatServiceType.DELETED, null, null));
-            default ->
-            {
-            }
-        }
-
-        return made;
-    }
-
-    /**
-     * Returns the service messages a run of log entries makes, replaying them from a state.
-     *
-     * @param start The state before the first entry (an empty state for a whole log).
-     * @param entries The entries, already checked, oldest first.
-     * @return The service messages, in order.
-     */
-    public static List<ChatServiceMessage> replay(ChatState start, List<ChatEntry> entries)
-    {
-        List<ChatServiceMessage> made = new ArrayList<>();
-        ChatState state = start;
-        for(ChatEntry entry : entries)
-        {
-            made.addAll(of(entry, state));
-            state = state.apply(entry);
-        }
-
-        return made;
-    }
-
-    /**
-     * Returns the service messages of a roster batch, already checked against the origin's host keys. There is one per
-     * join or leave, oldest first, at the batch's change position.
-     *
-     * @param batch The batch.
-     * @return The service messages; changes of an unknown type have none.
-     */
-    public static List<ChatServiceMessage> of(ChatRosterBatch batch)
-    {
-        List<ChatServiceMessage> made = new ArrayList<>(batch.changes().size());
-        for(ChatRosterChange change : batch.changes())
-        {
-            ChatServiceType type = change.type() == ChatRosterEventType.JOIN ? ChatServiceType.JOINED : change.type() == ChatRosterEventType.LEAVE ?
-                    ChatServiceType.LEFT : null;
-            if(type != null)
-            {
-                made.add(new ChatServiceMessage(batch.chat().toString(), type, change.account(), null, null, null, null, 0, change.time(), true, batch.modseq()));
-            }
-        }
-
-        return made;
-    }
-
-    /**
-     * Returns the line as it reads in English.
-     *
-     * @param names The names shown for accounts.
-     * @return The text.
-     */
-    public String describe(Function<PeerAddress, String> names)
-    {
-        String actor = this.actor == null ? "Someone" : names.apply(this.actor);
-        String target = this.target == null ? "someone" : names.apply(this.target);
-        String until = this.until > 0 ? " until " + UNTIL.format(Instant.ofEpochMilli(this.until)) : "";
-        return switch(this.type)
-        {
-            case CREATED -> actor + " created the group";
-            case TITLE_CHANGED -> actor + " changed the title to “" + (this.text == null ? "" : this.text) + "”";
-            case DESCRIPTION_CHANGED -> this.text == null || this.text.isBlank() ? actor + " removed the description" : actor + " changed the description to “" + this.text + "”";
-            case PICTURE_CHANGED -> actor + " changed the group's picture";
-            case SETTINGS_CHANGED -> actor + " changed the group's settings";
-            case INVITED -> actor + " invited " + target + (this.role == SpaceRole.ADMIN ? " as an administrator" : "");
-            case JOINED -> actor + " joined";
-            case LEFT -> actor + " left";
-            case KICKED -> actor + " removed " + target;
-            case PROMOTED -> actor + " made " + target + " an administrator";
-            case DEMOTED -> actor + " made " + target + " a member";
-            case BANNED -> actor + " banned " + target + until;
-            case UNBANNED -> actor + " lifted the ban on " + target;
-            case MUTED -> actor + " muted " + target + until;
-            case UNMUTED -> actor + " unmuted " + target;
-            case PINNED -> actor + " pinned a message";
-            case UNPINNED -> actor + " unpinned a message";
-            case MESSAGE_REMOVED -> actor + " removed a message of " + target;
-            case MESSAGE_RESTORED -> actor + " restored a message of " + target;
-            case TRANSFERRED -> actor + " handed the group to " + target;
-            case DELETED -> actor + " deleted the group";
-            default -> actor + " changed the group";
+            case CREATE, SETTINGS, INVITE, JOIN, LEAVE, ROLE, TRANSFER, BAN, UNBAN, MUTE, UNMUTE, PIN, UNPIN, REMOVE_MESSAGE, RESTORE_MESSAGE, DELETE -> true;
+            default -> false;
         };
     }
 
     /**
-     * Creates a service message from a chat log entry and the supplied message details.
+     * Returns the service message a log entry makes.
      *
-     * @param entry The chat entry providing the chat, actor, target, message UUID, expiration time, timestamp, and sequence.
-     * @param type The service message type.
-     * @param role The related space role, if any.
-     * @param text The service message text.
-     * @return The created service message.
+     * @param entry The entry, already checked.
+     * @param before The state before it, which tells what a settings change changed.
+     * @return The service message, null for entries that make none.
      */
-    private static ChatServiceMessage make(ChatEntry entry, ChatServiceType type, SpaceRole role, String text)
+    public static ChatServiceMessage of(ChatEntry entry, ChatState before)
     {
-        return new ChatServiceMessage(entry.chat().toString(), type, entry.actor(), entry.target(), role, text, entry.messageUuid(), entry.until(), entry.time(), false, entry.seq());
+        if(!isMadeBy(entry.type()))
+        {
+            return null;
+        }
+
+        return switch(entry.type())
+        {
+            case CREATE -> make(entry, ChatServiceType.CREATED, null);
+            case SETTINGS ->
+            {
+                ChatSettings previous = before.getSettings();
+                ChatSettings next = entry.settings();
+                yield new ChatServiceMessage(ChatServiceType.SETTINGS_CHANGED, entry.actor(), null, null,
+                        SpaceProperty.changes(previous.properties(), next.properties()), !Picture.same(previous.picture(), next.picture()), null, 0, entry.time());
+            }
+            case INVITE -> make(entry, ChatServiceType.INVITED, entry.role());
+            case JOIN -> roster(ChatServiceType.JOINED, List.of(entry.actor()), entry.time());
+            case LEAVE -> roster(ChatServiceType.LEFT, List.of(entry.actor()), entry.time());
+            case ROLE -> make(entry, entry.role() == SpaceRole.VISITOR ? ChatServiceType.KICKED : entry.role() == SpaceRole.ADMIN ? ChatServiceType.PROMOTED :
+                    ChatServiceType.DEMOTED, entry.role());
+            case TRANSFER -> make(entry, ChatServiceType.TRANSFERRED, null);
+            case BAN -> make(entry, ChatServiceType.BANNED, null);
+            case UNBAN -> make(entry, ChatServiceType.UNBANNED, null);
+            case MUTE -> make(entry, ChatServiceType.MUTED, null);
+            case UNMUTE -> make(entry, ChatServiceType.UNMUTED, null);
+            case PIN -> make(entry, ChatServiceType.PINNED, null);
+            case UNPIN -> make(entry, ChatServiceType.UNPINNED, null);
+            case REMOVE_MESSAGE -> make(entry, ChatServiceType.MESSAGE_REMOVED, null);
+            case RESTORE_MESSAGE -> make(entry, ChatServiceType.MESSAGE_RESTORED, null);
+            case DELETE -> make(entry, ChatServiceType.DELETED, null);
+            default -> null;
+        };
     }
 
     /**
-     * Returns whether the compared chat settings are otherwise unchanged for the settings relevant to service-message
-     * generation. A null second settings value is treated as matching; otherwise, the comparison ignores fields not copied
-     * into the normalized settings values.
+     * Returns what a roster batch tells, one service message for each run of joins or of leaves.
      *
-     * @param a The reference chat settings.
-     * @param b The chat settings to compare, or null.
-     * @return true if the relevant settings are the same, or if b is null; false otherwise.
+     * @param batch The batch, already checked against the origin's host keys.
+     * @return The service messages, oldest first; changes of an unknown type are left out.
      */
-    private static boolean sameOtherwise(ChatSettings a, ChatSettings b)
+    public static List<ChatServiceMessage> of(ChatRosterBatch batch)
     {
-        return b == null || new ChatSettings(null, null, a.posting(), a.join(), a.files(), a.reactions(), a.slowMode(), a.history(), a.listed(),
-                a.remote(), a.cleanup(), null, a.newcomerWait()).equals(new ChatSettings(null, null, b.posting(), b.join(), b.files(), b.reactions(), b.slowMode(),
-                b.history(), b.listed(), b.remote(), b.cleanup(), null, b.newcomerWait()));
+        List<ChatServiceMessage> made = new ArrayList<>(2);
+        List<PeerAddress> run = new ArrayList<>();
+        ChatServiceType running = null;
+        long time = 0;
+        for(ChatRosterChange change : batch.changes())
+        {
+            ChatServiceType type = change.type() == ChatRosterEventType.JOIN ? ChatServiceType.JOINED : change.type() == ChatRosterEventType.LEAVE ?
+                    ChatServiceType.LEFT : null;
+            if(type == null)
+            {
+                continue;
+            }
+
+            if(running != null && type != running)
+            {
+                made.add(roster(running, run, time));
+                run.clear();
+            }
+
+            running = type;
+            time = change.time();
+            run.add(change.account());
+        }
+
+        if(running != null)
+        {
+            made.add(roster(running, run, time));
+        }
+
+        return made;
+    }
+
+    /**
+     * Creates a roster service message for the specified roster change type, affected peers, and time.
+     *
+     * @param type The service message type, typically a join or leave roster change.
+     * @param peers The peers affected by the roster change.
+     * @param time The time of the roster change.
+     * @return The roster service message.
+     */
+    private static ChatServiceMessage roster(ChatServiceType type, List<PeerAddress> peers, long time)
+    {
+        return new ChatServiceMessage(type, null, peers, null, null, false, null, 0, time);
+    }
+
+    /**
+     * Creates a service message from a chat entry, using the entry actor, optional target, message UUID,
+     * expiration time, and timestamp.
+     *
+     * @param entry The chat entry to convert.
+     * @param type The service message type.
+     * @param role The role associated with the service message.
+     * @return The created service message.
+     */
+    private static ChatServiceMessage make(ChatEntry entry, ChatServiceType type, SpaceRole role)
+    {
+        return new ChatServiceMessage(type, entry.actor(), entry.target() == null ? null : List.of(entry.target()), role, null, false, entry.messageUuid(),
+                entry.until(), entry.time());
     }
 }
