@@ -13,7 +13,6 @@ import net.nosial.socialbox.objects.chats.ChatEnvelope;
 import net.nosial.socialbox.objects.chats.ChatInfo;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
-import net.nosial.socialbox.objects.chats.ChatRosterBatch;
 import net.nosial.socialbox.objects.chats.ChatRosterChange;
 import net.nosial.socialbox.objects.chats.DirectChatInfo;
 import net.nosial.socialbox.objects.chats.DirectChatResult;
@@ -59,9 +58,11 @@ public final class ChatsMethods
      *
      * @param chat The chat.
      * @param entries The signed entries, oldest first.
+     * @param picture The image of the new picture a settings entry names, null if none does.
      */
     public record ChatsAppend(@Param("chat") ChatAddress chat,
-                              @Param(value = "entries", maxItems = 64) List<ChatEntry> entries)
+                              @Param(value = "entries", maxItems = 64) List<ChatEntry> entries,
+                              @Param(value = "picture", required = false) byte[] picture)
             implements MethodParametersInterface<ChatInfo>
     {
     }
@@ -238,20 +239,6 @@ public final class ChatsMethods
     public record ChatsListRequests(@Param("chat") ChatAddress chat,
                                     @Param(value = "page", required = false) Integer page)
             implements MethodParametersInterface<Page<JoinRequest>>
-    {
-    }
-
-    /**
-     * The parameters of {@code chatsListRosterHistory}.
-     *
-     * @param chat The chat.
-     * @param before The change position ({@code modseq}) before which to read, omitted for the newest.
-     * @param limit The page size, omitted for the server's.
-     */
-    public record ChatsListRosterHistory(@Param("chat") ChatAddress chat,
-                                         @Param(value = "before", required = false, min = 0) Long before,
-                                         @Param(value = "limit", required = false) Integer limit)
-            implements MethodParametersInterface<List<ChatRosterBatch>>
     {
     }
 
