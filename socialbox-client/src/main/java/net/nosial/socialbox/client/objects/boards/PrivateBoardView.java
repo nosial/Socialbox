@@ -15,4 +15,13 @@ import java.util.List;
  */
 public record PrivateBoardView(BoardState state, List<BoardItemView> items)
 {
+    /**
+     * Returns the posts and comments that carry files, newest first, as {@code boardsListFiles} does for a public board.
+     *
+     * @return The posts and comments.
+     */
+    public List<BoardItemView> files()
+    {
+        return this.items.reversed().stream().filter(view -> view.content() != null && !view.content().media().isEmpty()).toList();
+    }
 }
