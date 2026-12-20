@@ -2,9 +2,7 @@ package net.nosial.socialbox.server.classes;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import net.nosial.socialbox.classes.Pictures;
 import net.nosial.socialbox.enums.PrivacyState;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandingStatus;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -130,8 +128,7 @@ public final class PeerResolver
     }
 
     /**
-     * Checks that a remote resolution answer exists and belongs to the requested address, and removes any picture reference
-     * that is not acceptable for the peer's own domain.
+     * Checks that a remote resolution answer exists and belongs to the requested address, and removes a malformed picture.
      *
      * @param address The requested peer address.
      * @param peer The peer returned by the remote server.
@@ -145,8 +142,7 @@ public final class PeerResolver
             throw new SocialboxException(StandardError.RESOLUTION_FAILED, String.format("%s answered for a different peer", address.domain()));
         }
 
-        if(peer.picture() != null && Pictures.checkReference(peer.picture(), address.domain(),
-                ServerProperty.MAX_PICTURE_SIZE.getMaximum()) != null)
+        if(peer.picture() != null && (!peer.picture().isWellFormed() || peer.picture().key() != null))
         {
             peer = new Peer(peer.address(), peer.accountKey(), peer.information(), peer.flags(), peer.registered(), peer.bot(), null);
         }
