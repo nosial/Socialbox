@@ -41,8 +41,6 @@ public record CapabilitiesConfiguration(Set<FunctionSet> enabled)
             }
         }
 
-        // The inbox carries attachments, boards host media and libraries, and chats their files. All of them store
-        // their bytes as files
         if(enabled.contains(FunctionSet.INBOX) || enabled.contains(FunctionSet.BOARDS) || enabled.contains(FunctionSet.CHATS))
         {
             enabled.add(FunctionSet.FILES);
