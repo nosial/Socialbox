@@ -21,6 +21,17 @@ public interface UpdateStreamProviderInterface
     boolean accepts(String stream);
 
     /**
+     * Returns whether this provider's streams live in memory only and lose their worth within seconds (calls). They
+     * are pushed before all others, without waiting for the disk.
+     *
+     * @return True if transient, false by default.
+     */
+    default boolean isTransient()
+    {
+        return false;
+    }
+
+    /**
      * Checks that a session may follow a stream and returns the topic that wakes it. Called once per poll or
      * subscription; reads afterwards are not checked again.
      *

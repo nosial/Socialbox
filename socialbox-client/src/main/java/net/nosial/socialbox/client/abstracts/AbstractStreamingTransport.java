@@ -31,6 +31,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public abstract class AbstractStreamingTransport implements TransportInterface
 {
     protected static final long TIMEOUT = SocialboxClient.DEFAULT_TIMEOUT;
+    private static final long PING_TIMEOUT = 15_000L;
     private final ReentrantLock controlLock;
     private final ExecutorService pushExecutor;
     private volatile CompletableFuture<byte[]> pendingControl;
@@ -39,6 +40,8 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     private volatile boolean closed;
     private volatile int maxFrameSize = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
     private volatile SocialboxException fatalError;
+    private volatile long heardAt = System.nanoTime();
+    private volatile boolean answered;
 
     /**
      * Initializes the shared state.
@@ -86,22 +89,64 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     @Override
     public ServerInfo getInformation()
     {
-        byte[] payload = this.control(FrameType.INFO, new byte[0], FrameType.INFO_REPLY);
+        byte[] payload = this.control(FrameType.INFO, new byte[0], FrameType.INFO_REPLY, TIMEOUT);
         return Codec.decode(Encoding.MSGPACK, payload, ServerInfo.class);
     }
 
     @Override
     public ServerHello hello(ClientHello hello)
     {
-        byte[] payload = this.control(FrameType.HELLO, Codec.encode(Encoding.MSGPACK, hello), FrameType.HELLO_REPLY);
+        byte[] payload = this.control(FrameType.HELLO, Codec.encode(Encoding.MSGPACK, hello), FrameType.HELLO_REPLY, TIMEOUT);
         return Codec.decode(Encoding.MSGPACK, payload, ServerHello.class);
     }
 
     @Override
     public boolean ping()
     {
-        this.control(FrameType.PING, new byte[0], FrameType.PONG);
-        return true;
+        long sent = System.nanoTime();
+        try
+        {
+            this.control(FrameType.PING, new byte[0], FrameType.PONG, PING_TIMEOUT);
+            return true;
+        }
+        catch(TransportException e)
+        {
+            if(e.getCause() instanceof TimeoutException && this.isConnected() && this.heardAt - sent > 0)
+            {
+                return true;
+            }
+
+            throw e;
+        }
+    }
+
+    /**
+     * Notes that bytes arrived from the server.
+     */
+    protected void heard()
+    {
+        this.heardAt = System.nanoTime();
+        this.answered = true;
+    }
+
+    /**
+     * Returns how long nothing has arrived from the server.
+     *
+     * @return The time in milliseconds, since the connection opened if nothing arrived yet.
+     */
+    public long getSilence()
+    {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - this.heardAt);
+    }
+
+    /**
+     * Returns whether the server ever sent anything on this connection.
+     *
+     * @return True if it did.
+     */
+    public boolean isAnswered()
+    {
+        return this.answered;
     }
 
     @Override
@@ -192,9 +237,10 @@ public abstract class AbstractStreamingTransport implements TransportInterface
      * @param type The frame type to send.
      * @param payload The payload.
      * @param reply The expected reply frame type.
+     * @param timeoutMillis How long to wait for it.
      * @return The reply payload.
      */
-    private byte[] control(FrameType type, byte[] payload, FrameType reply)
+    private byte[] control(FrameType type, byte[] payload, FrameType reply, long timeoutMillis)
     {
         this.controlLock.lock();
         try
@@ -204,7 +250,7 @@ public abstract class AbstractStreamingTransport implements TransportInterface
             this.expectedControl = reply;
             this.pendingControl = future;
             this.send(Frames.build(type, payload));
-            return await(future, TIMEOUT);
+            return await(future, timeoutMillis);
         }
         finally
         {
