@@ -214,7 +214,7 @@ public final class ChatRules
     {
         if((entry.type() == ChatEntryType.CREATE || entry.type() == ChatEntryType.SETTINGS) && entry.settings() != null)
         {
-            String refusal = Pictures.checkSpacePicture(entry.settings().picture(), entry.chat().domain());
+            String refusal = Pictures.checkSpacePicture(entry.settings().picture(), entry.chat().isPrivate());
             if(refusal != null)
             {
                 return refusal;
