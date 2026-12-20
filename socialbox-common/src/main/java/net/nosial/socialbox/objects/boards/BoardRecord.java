@@ -1,6 +1,9 @@
 package net.nosial.socialbox.objects.boards;
 
 import net.nosial.socialbox.interfaces.SpaceRecordInterface;
+import net.nosial.socialbox.objects.files.FileReference;
+
+import java.util.List;
 
 /**
  * The plaintext of one private board record. It holds exactly one of a log entry, an item with its content, or a vote,
@@ -13,4 +16,9 @@ import net.nosial.socialbox.interfaces.SpaceRecordInterface;
  */
 public record BoardRecord(BoardEntry entry, BoardItem item, BoardContent content, BoardVote vote) implements SpaceRecordInterface
 {
+    @Override
+    public List<FileReference> files()
+    {
+        return this.content == null ? List.of() : this.content.media();
+    }
 }
