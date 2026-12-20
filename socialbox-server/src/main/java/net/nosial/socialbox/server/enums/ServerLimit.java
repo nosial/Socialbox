@@ -181,12 +181,6 @@ public enum ServerLimit implements LimitInterface
     CHATS_RELAY_RETENTION(86400000L, 365L * 86400000, 30L * 86400000),
 
     /**
-     * How long a public group's signed roster batches (joins and leaves) stay in its change stream, in milliseconds;
-     * a group's Auto Cleanup removes them earlier when it is shorter.
-     */
-    CHATS_ROSTER_RETENTION(3_600_000L, 365L * 86400000, 30L * 86400000),
-
-    /**
      * How long a public group's joins and leaves are gathered before the origin signs them as one roster batch, in
      * milliseconds. Each window costs one signature, one change position and one push to the followers, however many
      * join.
@@ -194,8 +188,8 @@ public enum ServerLimit implements LimitInterface
     CHATS_ROSTER_WINDOW(50L, 60_000L, 1_000L),
 
     /**
-     * The most roster batches a public group's change stream keeps (the oldest go first, also before
-     * {@code chats_roster_retention}), so a group with heavy churn holds a bounded amount in the transient store.
+     * The most roster batches a public group keeps among its messages (the oldest go first). They count no bytes of its
+     * history, so this alone bounds what a group with heavy churn holds.
      */
     CHATS_ROSTER_MAX_BATCHES(10L, 100_000L, 1_000L),
 
