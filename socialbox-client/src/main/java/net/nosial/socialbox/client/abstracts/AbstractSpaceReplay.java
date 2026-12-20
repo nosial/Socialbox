@@ -19,9 +19,6 @@ import java.util.function.IntFunction;
 
 public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
 {
-    /**
-     * How long incremental reads go on before everything is replayed again, to see sessions revoked since.
-     */
     private static final long FULL_INTERVAL = 10 * 60_000;
 
     /**
@@ -264,7 +261,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
                 next = this.apply(this.state, entry, target);
                 if(next != null)
                 {
-                    this.applied(entry, this.state);
+                    this.applied(entry, this.entryModseqs.getOrDefault(entry, 0L), this.state);
                     PeerAddress account = this.target(entry);
                     if(account != null)
                     {
@@ -433,9 +430,10 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
      * Called for each entry applied, with the state before it.
      *
      * @param entry The entry.
+     * @param modseq Its position in the stream.
      * @param before The state before it.
      */
-    protected abstract void applied(E entry, S before);
+    protected abstract void applied(E entry, long modseq, S before);
 
     /**
      * Verifies a content record (its signature, its author's session, what it belongs to).
