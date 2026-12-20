@@ -6,6 +6,13 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.UUID;
 
 public final class FileCryptography
@@ -20,6 +27,35 @@ public final class FileCryptography
     public static byte[] generateKey()
     {
         return Cryptography.randomBytes(KEY_LENGTH);
+    }
+
+    /**
+     * Hashes a file's contents, as a file reference names them.
+     *
+     * @param source The file.
+     * @return The hash, the same as {@link Cryptography#hash(byte[])} of all its bytes.
+     */
+    public static byte[] hash(Path source)
+    {
+        try(InputStream input = Files.newInputStream(source))
+        {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[256 * 1024];
+            for(int read = input.read(buffer); read >= 0; read = input.read(buffer))
+            {
+                digest.update(buffer, 0, read);
+            }
+
+            return digest.digest();
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+        catch(GeneralSecurityException e)
+        {
+            throw new CryptographyException("SHA-256 is unavailable", e);
+        }
     }
 
     /**
