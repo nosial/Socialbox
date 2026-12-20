@@ -60,7 +60,6 @@ import net.nosial.socialbox.server.methods.chats.ChatsListFiles;
 import net.nosial.socialbox.server.methods.chats.ChatsListRequests;
 import net.nosial.socialbox.server.methods.chats.ChatsListMembers;
 import net.nosial.socialbox.server.methods.chats.ChatsRequestJoin;
-import net.nosial.socialbox.server.methods.chats.ChatsListRosterHistory;
 import net.nosial.socialbox.server.methods.chats.ChatsOpenDirect;
 import net.nosial.socialbox.server.methods.chats.ChatsResolve;
 import net.nosial.socialbox.server.methods.chats.ChatsSend;
@@ -305,7 +304,6 @@ public enum ServerMethod
     CHATS_GET_LOG(ChatsGetLog.class),
     CHATS_LIST_DIRECTORY(ChatsListDirectory.class),
     CHATS_LIST_MEMBERS(ChatsListMembers.class),
-    CHATS_LIST_ROSTER_HISTORY(ChatsListRosterHistory.class),
     CHATS_LIST_FILES(ChatsListFiles.class),
     CHATS_SIGNAL(ChatsSignal.class),
     CHATS_REQUEST_JOIN(ChatsRequestJoin.class),
