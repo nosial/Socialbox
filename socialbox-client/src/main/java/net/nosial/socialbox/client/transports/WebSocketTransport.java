@@ -122,6 +122,7 @@ public final class WebSocketTransport extends AbstractStreamingTransport
         @Override
         public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last)
         {
+            WebSocketTransport.this.heard();
             byte[] chunk = new byte[data.remaining()];
             data.get(chunk);
             this.buffer.writeBytes(chunk);
