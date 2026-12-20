@@ -3,6 +3,8 @@ package net.nosial.socialbox.classes;
 import java.net.URI;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.IllformedLocaleException;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class Validate
@@ -12,6 +14,7 @@ public final class Validate
     public static final int MAX_USERNAME_LENGTH = 32;
     public static final int MAX_PEER_ADDRESS_LENGTH = MAX_USERNAME_LENGTH + 1 + MAX_DOMAIN_LENGTH;
     public static final int MAX_ADDRESS_LENGTH = 320;
+    public static final int MAX_LANGUAGE_LENGTH = 35;
     private static final Pattern DOMAIN_LABEL_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
     private static final Pattern HOST_PATTERN = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$");
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9_])?$");
@@ -166,6 +169,44 @@ public final class Validate
     public static boolean text(String value, int max)
     {
         return value != null && !value.isBlank() && value.length() <= max && value.codePoints().noneMatch(Validate::isHidden);
+    }
+
+    /**
+     * Returns whether a value is a longer text shown to people, which is a label as {@link #text(String, int)} says
+     * that may also hold line feeds and tabs.
+     *
+     * @param value The text, may be null.
+     * @param max The most UTF-16 code units.
+     * @return True if valid.
+     */
+    public static boolean multilineText(String value, int max)
+    {
+        return value != null && !value.isBlank() && value.length() <= max &&
+                value.codePoints().noneMatch(point -> point != '\n' && point != '\t' && isHidden(point));
+    }
+
+    /**
+     * Returns whether a value is a language tag (BCP 47) in its canonical form, such as {@code en} or {@code pt-BR}.
+     *
+     * @param value The tag, may be null.
+     * @return True if valid.
+     */
+    public static boolean languageTag(String value)
+    {
+        if(value == null || value.isEmpty() || value.length() > MAX_LANGUAGE_LENGTH)
+        {
+            return false;
+        }
+
+        try
+        {
+            Locale locale = new Locale.Builder().setLanguageTag(value).build();
+            return !locale.getLanguage().isEmpty() && locale.toLanguageTag().equals(value);
+        }
+        catch(IllformedLocaleException e)
+        {
+            return false;
+        }
     }
 
     /**
