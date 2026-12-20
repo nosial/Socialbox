@@ -82,7 +82,7 @@ public final class BoardRules
     }
 
     /**
-     * Returns whether an account may start a post (or add a file to the library, when the board takes media).
+     * Returns whether an account may start a post.
      *
      * @param state The board.
      * @param account The account.
@@ -103,18 +103,6 @@ public final class BoardRules
             case MEMBERS -> role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER;
             case EVERYONE -> participates(state, account);
         };
-    }
-
-    /**
-     * Returns whether an account may add files to the board's library, whoever may post, while the board takes media.
-     *
-     * @param state The board.
-     * @param account The account.
-     * @return True if allowed.
-     */
-    public static boolean canAddFiles(BoardState state, PeerAddress account)
-    {
-        return state.exists() && state.getSettings().media() && canPost(state, account);
     }
 
     /**
@@ -160,7 +148,7 @@ public final class BoardRules
 
         if((entry.type() == BoardEntryType.CREATE || entry.type() == BoardEntryType.SETTINGS) && entry.settings() != null)
         {
-            refusal = Pictures.checkSpacePicture(entry.settings().picture(), entry.board().domain());
+            refusal = Pictures.checkSpacePicture(entry.settings().picture(), entry.board().isPrivate());
             if(refusal != null)
             {
                 return refusal;
@@ -347,7 +335,7 @@ public final class BoardRules
      *
      * @param state The board.
      * @param item The item.
-     * @param target What the item answers or acts on (null for posts and files, and when it does not exist).
+     * @param target What the item answers or acts on (null for posts, and when it does not exist).
      * @param mediaCount The number of files the item's content carries.
      * @return Why it is refused, null if allowed.
      */
@@ -363,20 +351,6 @@ public final class BoardRules
         return switch(item.type())
         {
             case POST -> canPost(state, author) ? null : "Not allowed to post on this board";
-            case FILE ->
-            {
-                if(!settings.media())
-                {
-                    yield "The board does not take files";
-                }
-
-                if(mediaCount != 1)
-                {
-                    yield "A library entry holds exactly one file";
-                }
-
-                yield canAddFiles(state, author) ? null : "Not allowed to add files to this board";
-            }
             case COMMENT ->
             {
                 if(!settings.comments())
@@ -408,8 +382,7 @@ public final class BoardRules
                     yield "Muted on this board";
                 }
 
-                yield item.type() == BoardItemType.EDIT && target.type() == BoardItemType.FILE && mediaCount != 1 ?
-                        "A library entry holds exactly one file" : null;
+                yield null;
             }
             default -> "Unknown item type";
         };
