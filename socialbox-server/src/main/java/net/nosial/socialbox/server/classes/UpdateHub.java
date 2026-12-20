@@ -118,8 +118,8 @@ public final class UpdateHub
     }
 
     /**
-     * Returns whether a session has a live listener, which hears its changes without a wake-up.
-     *
+     * Returns whether a session has an update listener. It outlives the connection, so a session may have one and
+     * still need a wake ({@link SessionRpc#isReachable}).
      * @param session The session.
      * @return True if it listens.
      */
@@ -191,7 +191,7 @@ public final class UpdateHub
             Set<String> streams = subscriber.byTopic.get(topic);
             if(streams != null)
             {
-                subscriber.dirty.addAll(streams);
+                streams.forEach(subscriber::mark);
             }
 
             schedule(subscriber);
@@ -411,7 +411,7 @@ public final class UpdateHub
             TOPICS.computeIfAbsent(stream.topic(), ignored -> ConcurrentHashMap.newKeySet()).add(subscriber);
             if(after != null)
             {
-                subscriber.dirty.add(name);
+                subscriber.mark(name);
             }
 
             positions.add(new UpdatePage(name, cursor, List.of(), cursor, false, false, null, null));
@@ -582,6 +582,7 @@ public final class UpdateHub
         private final Map<String, Followed> streams = new ConcurrentHashMap<>();
         private final Map<String, Set<String>> byTopic = new ConcurrentHashMap<>();
         private final Set<String> dirty = ConcurrentHashMap.newKeySet();
+        private final Set<String> urgent = ConcurrentHashMap.newKeySet();
         private final Queue<PendingSignal> signals = new ConcurrentLinkedQueue<>();
         private final AtomicBoolean flushing = new AtomicBoolean();
         private final AtomicInteger retries = new AtomicInteger();
@@ -591,6 +592,12 @@ public final class UpdateHub
         {
             this.session = session;
             this.target = target;
+        }
+
+        private void mark(String stream)
+        {
+            Followed followed = this.streams.get(stream);
+            (followed != null && followed.provider.isTransient() ? this.urgent : this.dirty).add(stream);
         }
 
         private synchronized Followed follow(Followed followed)
@@ -796,7 +803,7 @@ public final class UpdateHub
      */
     private static void schedule(Subscriber subscriber)
     {
-        if((!subscriber.dirty.isEmpty() || !subscriber.signals.isEmpty()) && subscriber.flushing.compareAndSet(false, true))
+        if((!subscriber.urgent.isEmpty() || !subscriber.dirty.isEmpty() || !subscriber.signals.isEmpty()) && subscriber.flushing.compareAndSet(false, true))
         {
             Thread.ofVirtual().name("socialbox-push").start(() -> flush(subscriber));
         }
@@ -804,7 +811,7 @@ public final class UpdateHub
 
     /**
      * Flushes pending stream updates and queued signals for the specified subscriber.
-     *
+     * <p>
      * Processes dirty streams until there is no more pending work, the subscriber is removed,
      * the target cannot currently accept pushes, or a retry is required after a read or send
      * failure. The subscriber session is validated before pushing updates and is touched while
@@ -821,7 +828,7 @@ public final class UpdateHub
             while(true)
             {
                 sendSignals(subscriber);
-                Iterator<String> iterator = subscriber.dirty.iterator();
+                Iterator<String> iterator = (subscriber.urgent.isEmpty() ? subscriber.dirty : subscriber.urgent).iterator();
                 if(!iterator.hasNext())
                 {
                     return;
@@ -848,7 +855,7 @@ public final class UpdateHub
 
                 if(!subscriber.target.canPush())
                 {
-                    subscriber.dirty.add(stream);
+                    subscriber.mark(stream);
                     blocked = true;
                     return;
                 }
@@ -865,7 +872,7 @@ public final class UpdateHub
                     continue;
                 }
 
-                if(!page.isEmpty() && !send(subscriber, page))
+                if(!page.isEmpty() && !send(subscriber, page, !followed.provider.isTransient()))
                 {
                     retryLater(subscriber, stream);
                     continue;
@@ -875,7 +882,7 @@ public final class UpdateHub
                 subscriber.retries.set(0);
                 if(page.more())
                 {
-                    subscriber.dirty.add(stream);
+                    subscriber.mark(stream);
                 }
             }
         }
@@ -900,24 +907,13 @@ public final class UpdateHub
         while((pending = subscriber.signals.poll()) != null)
         {
             Followed followed = subscriber.streams.get(pending.stream());
-            if(followed != null)
+            // Typing can be missed, so it leaves the rest of the push window to messages and calls
+            if(followed != null && !(ChatSignal.TYPING.equals(pending.signal().type()) && subscriber.target.isBusy()))
             {
                 long cursor = followed.cursor;
                 send(subscriber, new UpdatePage(followed.stream, cursor, List.of(), cursor, false, false, null, pending.signal()), false);
             }
         }
-    }
-
-    /**
-     * Sends the specified update page to the given subscriber using the default send behavior.
-     *
-     * @param subscriber the subscriber to receive the update page
-     * @param page the update page to send
-     * @return true if the update page was sent successfully; false otherwise
-     */
-    private static boolean send(Subscriber subscriber, UpdatePage page)
-    {
-        return send(subscriber, page, true);
     }
 
     /**
@@ -957,7 +953,7 @@ public final class UpdateHub
         delay = delay / 2 + ThreadLocalRandom.current().nextLong(delay / 2 + 1);
         RETRIES.schedule(() ->
         {
-            subscriber.dirty.add(stream);
+            subscriber.mark(stream);
             schedule(subscriber);
         }, delay, TimeUnit.MILLISECONDS);
     }
@@ -1003,6 +999,7 @@ public final class UpdateHub
 
         subscriber.clear();
         subscriber.dirty.clear();
+        subscriber.urgent.clear();
     }
 
     /**
