@@ -59,14 +59,11 @@ public final class EnvelopeProcessor
             throw new SocialboxException(StandardError.UNSUPPORTED_VERSION, "Unsupported envelope version");
         }
 
-        SealedEnvelope answer = Admission.admit(() -> switch(header.type())
+        return Admission.admit(() -> switch(header.type())
         {
             case FINISH -> finish(envelope, transport);
             case MESSAGES -> request(envelope, transport, connection, remote);
         });
-
-        TransientStore.barrier();
-        return answer;
     }
 
     /**
@@ -104,6 +101,7 @@ public final class EnvelopeProcessor
         }
 
         SessionRow session = SessionEstablisher.establish(handshake);
+        TransientStore.barrier();
         return SessionRpc.of(session).seal(Capnp.encode(SessionManager.toInformation(session)));
     }
 
