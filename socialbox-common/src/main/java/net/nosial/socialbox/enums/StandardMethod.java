@@ -155,11 +155,6 @@ public enum StandardMethod implements NamedEnumInterface
     SETTINGS_DELETE_PICTURE("settingsDeletePicture"),
 
     /**
-     * Returns a display picture's bytes.
-     */
-    PICTURES_GET("picturesGet"),
-
-    /**
      * Returns one information field.
      */
     SETTINGS_GET_INFORMATION_FIELD("settingsGetInformationField"),
@@ -359,6 +354,47 @@ public enum StandardMethod implements NamedEnumInterface
     SETTINGS_SET_REACH("settingsSetReach"),
 
     /**
+     * Returns a display picture's bytes.
+     */
+    PICTURES_GET("picturesGet"),
+
+    /**
+     * Schedules the erasure of the account and everything this server holds of it, after the grace period. Needs the
+     * account key's approval, the account's second factors and a session at least {@code erase_session_age} old.
+     */
+    SETTINGS_ERASE_ACCOUNT("settingsEraseAccount"),
+
+    /**
+     * Cancels the account's scheduled erasure. Any session of the account may.
+     */
+    SETTINGS_CANCEL_ERASE("settingsCancelErase"),
+
+    /**
+     * Returns when the account's scheduled erasure happens, 0 when none is scheduled.
+     */
+    SETTINGS_GET_ERASE("settingsGetErase"),
+
+    /**
+     * Answers the invitation step of a registration with an invitation code.
+     */
+    VERIFICATION_ANSWER_INVITATION("verificationAnswerInvitation"),
+
+    /**
+     * Creates an invitation, whose code admits accounts to a server with registration off.
+     */
+    INVITATIONS_CREATE("invitationsCreate"),
+
+    /**
+     * Lists the calling account's invitations.
+     */
+    INVITATIONS_LIST("invitationsList"),
+
+    /**
+     * Deletes one of the calling account's invitations, which ends its code.
+     */
+    INVITATIONS_DELETE("invitationsDelete"),
+
+    /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
      */
     FILES_CREATE("filesCreate", FunctionSet.FILES),
@@ -426,11 +462,6 @@ public enum StandardMethod implements NamedEnumInterface
     INBOX_DELIVER("inboxDeliver", FunctionSet.INBOX),
 
     /**
-     * Asks a local account for first contact with the caller's contact pass, which its server seals into a request
-     */
-    INBOX_REQUEST("inboxRequest", FunctionSet.INBOX),
-
-    /**
      * Lists the mailbox's items (sealed keys and summaries) changed after a cursor.
      */
     INBOX_LIST("inboxList", FunctionSet.INBOX),
@@ -465,6 +496,11 @@ public enum StandardMethod implements NamedEnumInterface
      * Changes which types of messages the account accepts.
      */
     INBOX_SET_SETTINGS("inboxSetSettings", FunctionSet.INBOX),
+
+    /**
+     * Asks a local account for first contact with the caller's contact pass, which its server seals into a request
+     */
+    INBOX_REQUEST("inboxRequest", FunctionSet.INBOX),
 
     /**
      * Returns what the origin server holds of a public or personal board.
@@ -705,6 +741,11 @@ public enum StandardMethod implements NamedEnumInterface
     BOTS_DELETE("botsDelete", FunctionSet.BOTS),
 
     /**
+     * Tells a bot that one of its buttons was pressed (any account, at the bot's server).
+     */
+    BOTS_PRESS("botsPress", FunctionSet.BOTS),
+
+    /**
      * Reports content, an account, a host or a link to the server that answers for it.
      */
     REPORTS_CREATE("reportsCreate", FunctionSet.REPORTS),
@@ -798,6 +839,21 @@ public enum StandardMethod implements NamedEnumInterface
      * Lists the actions the server's administrators took.
      */
     MANAGEMENT_LIST_LOG("managementListLog", FunctionSet.MANAGEMENT),
+
+    /**
+     * Blocks an account of another domain, or a whole domain as its host.
+     */
+    MANAGEMENT_BLOCK("managementBlock", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lifts a block.
+     */
+    MANAGEMENT_UNBLOCK("managementUnblock", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the server's blocks.
+     */
+    MANAGEMENT_LIST_BLOCKS("managementListBlocks", FunctionSet.MANAGEMENT),
 
     /**
      * Sends signals of a call to the devices of its scope.
