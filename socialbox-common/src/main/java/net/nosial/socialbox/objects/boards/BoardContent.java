@@ -2,6 +2,7 @@ package net.nosial.socialbox.objects.boards;
 
 import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.enums.TextFormat;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.files.FileReference;
@@ -65,13 +66,14 @@ public record BoardContent(String title, String text, List<Shareable> items, Ali
     }
 
     /**
-     * Returns the text as a reader shows it, parsed as Rich markup (literal text if it is invalid).
+     * Returns the text as a reader shows it, parsed as Rich markup. Its buttons are live only when a bot wrote it.
      *
+     * @param author The verified author, its signer and never an alias.
      * @return The nodes.
      */
-    public List<Markup.Node> body()
+    public List<Markup.Node> body(PeerAddress author)
     {
-        return Markup.render(this.text, TextFormat.RICH, this.items);
+        return Markup.render(this.text, TextFormat.RICH, this.items, author);
     }
 
     /**
@@ -87,7 +89,7 @@ public record BoardContent(String title, String text, List<Shareable> items, Ali
     /**
      * Returns whether the content has the shape of an item of a type, within the board limits: posts have a title,
      * comments a text, every shareable is well formed, and
-     * the title, text and items stay within their limits, and the text is valid markup. Origins check it before storing; members of a private
+     * the title, text and items stay within their limits. Origins check it before storing; members of a private
      * board check it as they replay.
      *
      * @param shape The item's type (an edit has its target's type).
@@ -101,7 +103,7 @@ public record BoardContent(String title, String text, List<Shareable> items, Ali
         boolean post = shape == BoardItemType.POST;
         return !((post && (this.title == null || this.title.isBlank())) || (this.title != null && this.title.length() > maxTitle) ||
                 (!post && (this.title != null || this.text == null || this.text.isBlank())) || !this.isWellFormed() || (this.text != null && this.text.length() > maxText) ||
-                this.items.size() > maxMedia || !Markup.isValid(this.text, TextFormat.RICH, this.items));
+                this.items.size() > maxMedia);
     }
 
     /**
