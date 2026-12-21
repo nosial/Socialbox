@@ -23,7 +23,7 @@ public final class AccountsGetLog implements MethodInterface<CoreMethods.Account
     @Override
     public List<AccountLogEntry> execute(RequestContext context, CoreMethods.AccountsGetLog parameters)
     {
-        if(context.isHost() && !ServerIdentity.isLocal(parameters.peer()))
+        if(context.isRemoteHost() && !ServerIdentity.isLocal(parameters.peer()))
         {
             throw new SocialboxException(StandardError.FORBIDDEN, ERROR_NO_RELAY);
         }
