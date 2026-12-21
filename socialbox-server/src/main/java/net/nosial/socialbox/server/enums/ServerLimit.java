@@ -1,6 +1,7 @@
 package net.nosial.socialbox.server.enums;
 
 import net.nosial.socialbox.interfaces.LimitInterface;
+import net.nosial.socialbox.objects.chats.ChatRosterBatch;
 
 public enum ServerLimit implements LimitInterface
 {
@@ -185,7 +186,7 @@ public enum ServerLimit implements LimitInterface
      * milliseconds. Each window costs one signature, one change position and one push to the followers, however many
      * join.
      */
-    CHATS_ROSTER_WINDOW(50L, 60_000L, 1_000L),
+    CHATS_ROSTER_WINDOW(50L, ChatRosterBatch.MAX_WINDOW, 1_000L),
 
     /**
      * The most roster batches a public group keeps among its messages (the oldest go first). They count no bytes of its
@@ -243,7 +244,28 @@ public enum ServerLimit implements LimitInterface
     /**
      * The most entries of one account's block list, and of its grant revocation list.
      */
-    RELATIONSHIPS_MAX_ENTRIES(16, 1_000_000, 100_000);
+    RELATIONSHIPS_MAX_ENTRIES(16, 1_000_000, 100_000),
+
+    /**
+     * How long the name of an erased account stays unregistrable, in milliseconds, so nobody passes for it to the
+     * people who knew it.
+     */
+    ERASE_NAME_HOLD(0L, 3650L * 86400000, 90L * 86400000),
+
+    /**
+     * How many invitations an account that is no administrator may have open
+     */
+    INVITATIONS_MAX_OPEN(1, 100_000, 10),
+
+    /**
+     * How many uses each of its invitations may have, 0 for any number
+     */
+    INVITATIONS_MAX_USES(0, 1_000_000, 10),
+
+    /**
+     * How long an invitation's code works when its creator does not say, in milliseconds
+     */
+    INVITATIONS_LIFETIME(3_600_000L, 3650L * 86400000, 7L * 86400000);
 
     private final long minimum;
     private final long maximum;
