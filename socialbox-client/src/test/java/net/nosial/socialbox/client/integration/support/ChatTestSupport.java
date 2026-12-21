@@ -41,4 +41,9 @@ public abstract class ChatTestSupport extends SocialboxTestCase
         return messages.stream().filter(message -> message.content() != null && message.content().text() != null).map(message ->
                 message.content().text()).collect(Collectors.toSet());
     }
+
+    protected static List<ChatMessageView> written(List<ChatMessageView> messages)
+    {
+        return messages.stream().filter(message -> !message.isService()).toList();
+    }
 }
