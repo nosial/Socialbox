@@ -42,7 +42,18 @@ public enum EventType implements NamedEnumInterface
     /**
      * A board of this server the account owns or administers changed (an entry was appended). Data: the BoardNotice.
      */
-    BOARD_CHANGED("boards.changed");
+    BOARD_CHANGED("boards.changed"),
+
+    /**
+     * Someone pressed a button of this bot's content. Data: the ButtonPress. Only bots receive it.
+     */
+    BOTS_PRESS("bots.press"),
+
+    /**
+     * The account's erasure was scheduled or cancelled. Data: {@code {erase_at}}, the time it happens, 0 once
+     * cancelled. Every session shows it, so an erasure nobody asked for is seen in time to cancel it.
+     */
+    SETTINGS_ERASE("settings.erase");
 
     private final String name;
 
