@@ -32,9 +32,11 @@ public final class BoardsMethods
      *
      * @param board The board.
      * @param entries The signed entries.
+     * @param picture The image of the new picture a settings entry names, null if none does.
      */
     public record BoardsAppend(@Param("board") BoardAddress board,
-                               @Param(value = "entries", maxItems = 64) List<BoardEntry> entries)
+                               @Param(value = "entries", maxItems = 64) List<BoardEntry> entries,
+                               @Param(value = "picture", required = false) byte[] picture)
             implements MethodParametersInterface<BoardInfo>
     {
     }
