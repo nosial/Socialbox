@@ -22,7 +22,12 @@ public enum MediaType implements NamedEnumInterface
     VIDEO,
 
     /**
-     * A sound or music recording.
+     * Music or a sound recording.
      */
-    AUDIO;
+    AUDIO,
+
+    /**
+     * A recorded voice note, shown as a bubble whose waveform the receiving client draws from the audio.
+     */
+    VOICE;
 }
