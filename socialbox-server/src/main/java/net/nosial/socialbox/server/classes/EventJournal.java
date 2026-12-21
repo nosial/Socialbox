@@ -114,6 +114,17 @@ public final class EventJournal
     }
 
     /**
+     * Drops every event of an account being erased.
+     *
+     * @param accountUuid The account.
+     */
+    public static void erase(UUID accountUuid)
+    {
+        String owner = accountUuid.toString();
+        EVENTS.trim(owner, EVENTS.last(owner));
+    }
+
+    /**
      * Drops events older than the retention, keeping every account's newest.
      *
      * @return How many accounts' journals were trimmed.
