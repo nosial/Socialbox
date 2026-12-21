@@ -11,13 +11,24 @@ import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 public final class TcpTransport extends AbstractStreamingTransport
 {
+    private static final int MAX_ADDRESSES = 8;
+    private static final long ADDRESS_DELAY = 250L;
     private final Socket socket;
     private final DataOutputStream output;
     private final Object writeLock;
@@ -40,13 +51,26 @@ public final class TcpTransport extends AbstractStreamingTransport
         try
         {
             SocketFactory factory = tls ? SSLSocketFactory.getDefault() : SocketFactory.getDefault();
-            this.socket = factory.createSocket();
-            this.socket.connect(new InetSocketAddress(uri.getHost(), port), (int) TIMEOUT);
+            this.socket = connect(factory, Stream.of(InetAddress.getAllByName(uri.getHost())).limit(MAX_ADDRESSES)
+                    .map(address -> new InetSocketAddress(address, port)).toList());
             this.socket.setTcpNoDelay(true);
             this.output = new DataOutputStream(new BufferedOutputStream(this.socket.getOutputStream()));
             this.output.write(Protocol.TCP_PREAMBLE);
             this.output.flush();
-            input = new DataInputStream(new BufferedInputStream(this.socket.getInputStream()));
+            input = new DataInputStream(new BufferedInputStream(new FilterInputStream(this.socket.getInputStream())
+            {
+                @Override
+                public int read(byte[] buffer, int offset, int length) throws IOException
+                {
+                    int read = super.read(buffer, offset, length);
+                    if(read > 0)
+                    {
+                        TcpTransport.this.heard();
+                    }
+
+                    return read;
+                }
+            }));
         }
         catch(IOException | IllegalArgumentException e)
         {
@@ -54,6 +78,88 @@ public final class TcpTransport extends AbstractStreamingTransport
         }
 
         Thread.ofVirtual().name("socialbox-tcp-reader").start(() -> this.readLoop(input));
+    }
+
+    /**
+     * Connects to the first of a host's addresses that answers. The next address is tried when one fails or has not
+     * answered for a moment, so an address that never answers (broken IPv6) does not hold up the others.
+     *
+     * @param factory Creates the sockets.
+     * @param addresses The addresses, at least one.
+     * @return The connected socket. Attempts that come too late close theirs.
+     * @throws IOException If no address can be connected to.
+     */
+    static Socket connect(SocketFactory factory, List<InetSocketAddress> addresses) throws IOException
+    {
+        CompletableFuture<Socket> connected = new CompletableFuture<>();
+        AtomicInteger left = new AtomicInteger(addresses.size());
+        try
+        {
+            for(InetSocketAddress address : addresses)
+            {
+                CompletableFuture<Void> failed = new CompletableFuture<>();
+                Thread.ofVirtual().name("socialbox-tcp-connect").start(() ->
+                {
+                    try
+                    {
+                        Socket socket = factory.createSocket();
+                        try
+                        {
+                            socket.connect(address, (int) TIMEOUT);
+                        }
+                        catch(IOException e)
+                        {
+                            socket.close();
+                            throw e;
+                        }
+
+                        if(!connected.complete(socket))
+                        {
+                            socket.close();
+                        }
+                    }
+                    catch(IOException | RuntimeException e)
+                    {
+                        if(left.decrementAndGet() == 0)
+                        {
+                            connected.completeExceptionally(e);
+                        }
+
+                        failed.complete(null);
+                    }
+                });
+
+                try
+                {
+                    CompletableFuture.anyOf(connected, failed).get(ADDRESS_DELAY, TimeUnit.MILLISECONDS);
+                }
+                catch(TimeoutException ignored)
+                {
+                    // Still connecting, so the next address is tried alongside
+                }
+
+                if(connected.isDone())
+                {
+                    break;
+                }
+            }
+
+            return connected.get();
+        }
+        catch(ExecutionException e)
+        {
+            throw e.getCause() instanceof IOException failure ? failure : new IOException(e.getCause());
+        }
+        catch(InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            if(!connected.completeExceptionally(e) && !connected.isCompletedExceptionally())
+            {
+                connected.join().close();
+            }
+
+            throw new IOException("Interrupted while connecting", e);
+        }
     }
 
     @Override
