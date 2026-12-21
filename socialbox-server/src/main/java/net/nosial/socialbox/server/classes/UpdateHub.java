@@ -415,6 +415,18 @@ public final class UpdateHub
             }
 
             positions.add(new UpdatePage(name, cursor, List.of(), cursor, false, false, null, null));
+            if(stream.cursor().proof() != null)
+            {
+                try
+                {
+                    stream.provider().open(session, stream.cursor(), method);
+                }
+                catch(RuntimeException e)
+                {
+                    unsubscribe(session, List.of(name));
+                    throw e;
+                }
+            }
         }
 
         if(!target.isListening())
@@ -524,6 +536,29 @@ public final class UpdateHub
         }
 
         return removed;
+    }
+
+    /**
+     * Ends every subscription of a topic, after the access they were opened with stopped counting (a private space was
+     * rekeyed). Whoever still has access subscribes again from its position and misses nothing.
+     *
+     * @param topic The topic.
+     */
+    public static void end(String topic)
+    {
+        Set<Subscriber> subscribers = TOPICS.remove(topic);
+        if(subscribers == null)
+        {
+            return;
+        }
+
+        for(Subscriber subscriber : subscribers)
+        {
+            for(String stream : List.copyOf(subscriber.byTopic.getOrDefault(topic, Set.of())))
+            {
+                subscriber.unfollow(stream);
+            }
+        }
     }
 
     /**
@@ -869,6 +904,12 @@ public final class UpdateHub
                 {
                     log.debug("Failed to read an update stream for a push", e);
                     retryLater(subscriber, stream);
+                    continue;
+                }
+
+                if(subscriber.streams.get(stream) != followed)
+                {
+                    // Ended or subscribed again while the page was read
                     continue;
                 }
 
