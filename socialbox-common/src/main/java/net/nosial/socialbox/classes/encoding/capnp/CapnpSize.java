@@ -5,6 +5,7 @@ import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
@@ -91,7 +92,7 @@ public final class CapnpSize
             case NamedEnumInterface named -> OVERHEAD + words(3L * named.getName().length() + 1);
             case Enum<?> constant -> OVERHEAD + words(3L * constant.name().length() + 1);
             case Collection<?> items -> sum(items, depth);
-            case Object[] items -> sum(java.util.Arrays.asList(items), depth);
+            case Object[] items -> sum(Arrays.asList(items), depth);
             case Map<?, ?> entries -> map(entries, depth);
             case Record record -> record(record, depth);
             default -> TEXTUAL.get(value.getClass()) ? OVERHEAD + words(3L * value.toString().length() + 1) : UNKNOWN;
