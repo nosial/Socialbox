@@ -14,6 +14,7 @@ public final class AuthKeyFile
     public static final String ACCOUNT = "account";
     public static final String SESSION = "session";
     public static final String BOT = "bot";
+    public static final String HOST = "host";
 
     /**
      * Encodes an authentication key.
