@@ -2,9 +2,11 @@ package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,7 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class NotificationsMethodsTest extends SocialboxTestCase
 {
     @Test
@@ -59,15 +62,15 @@ public class NotificationsMethodsTest extends SocialboxTestCase
     @Test
     public void testMalformedAndAnonymous()
     {
-        TestUser alice = this.register("alice", this.fourth);
+        TestUser alice = this.register("alice", this.home);
         UUID kept = Uuids.generate();
         List<UUID> tooMany = IntStream.range(0, 1_001).mapToObj(i -> Uuids.generate()).toList();
-        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().mute(this.fourth, tooMany, true));
-        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().listMuted(this.fourth, tooMany));
-        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().mute(this.fourth, List.of(kept, new UUID(0, 0)), true));
-        assertTrue(alice.client().notifications().listMuted(this.fourth, List.of(kept)).isEmpty());
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().mute(this.home, tooMany, true));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().listMuted(this.home, tooMany));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().notifications().mute(this.home, List.of(kept, new UUID(0, 0)), true));
+        assertTrue(alice.client().notifications().listMuted(this.home, List.of(kept)).isEmpty());
 
-        SocialboxClient anonymous = this.anonymous(this.fourth, TransportType.HTTP);
+        SocialboxClient anonymous = this.anonymous(this.home, TransportType.HTTP);
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> anonymous.call(StandardMethod.NOTIFICATIONS_LIST_MUTED, Map.of("thread_uuids",
                 List.of(kept)), Object.class));
         assertError(StandardError.METHOD_NOT_ALLOWED, () -> anonymous.call(StandardMethod.NOTIFICATIONS_MUTE, Map.of("thread_uuids",

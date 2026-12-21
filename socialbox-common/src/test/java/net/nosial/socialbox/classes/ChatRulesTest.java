@@ -16,6 +16,8 @@ import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.chats.ChatState;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.shareables.Shareable;
 import net.nosial.socialbox.objects.spaces.SpaceMembership;
 import org.junit.jupiter.api.Test;
 
@@ -143,6 +145,22 @@ public class ChatRulesTest
         assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), stranger, ChatContent.text("Hi"), null));
         ChatMessage hello = ChatMessage.create("direct:00", MEMBER, ChatMessageType.MESSAGE, null, null, ChatContent.text("Hi"), KEY);
         assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), hello, ChatContent.text("Hi"), null));
+    }
+
+    @Test
+    public void testDirectFilesAreTheAuthorsOwn()
+    {
+        ChatContent own = new ChatContent("Look", null, List.of(Shareable.file(file(MEMBER.toString()))), null, null, null, 0, null);
+        ChatContent elsewhere = new ChatContent("Look", null, List.of(Shareable.file(file("tracker@evil.example"))), null, null, null, 0, null);
+        assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), ChatMessage.create("direct:00", MEMBER, ChatMessageType.MESSAGE, null, null, own, KEY),
+                own, null));
+        assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), ChatMessage.create("direct:00", MEMBER, ChatMessageType.MESSAGE, null, null,
+                elsewhere, KEY), elsewhere, null));
+    }
+
+    private static FileReference file(String location)
+    {
+        return new FileReference(location, UUID.randomUUID(), new byte[32], "a.txt", "text/plain", 10, 262144, new byte[32]);
     }
 
     @Test

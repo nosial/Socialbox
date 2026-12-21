@@ -1,9 +1,11 @@
 package net.nosial.socialbox.client.integration.inbox;
 
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.contacts.ContactLink;
 import net.nosial.socialbox.objects.contacts.ReachPass;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class ReachPassTest extends SocialboxTestCase
 {
     @Test

@@ -3,9 +3,11 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.enums.InvitationStatus;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
@@ -22,6 +24,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.CHATS}, home = FunctionSet.BOARDS, privateSpaces = true)
 public class InvitationsTest extends ChatTestSupport
 {
     @Test

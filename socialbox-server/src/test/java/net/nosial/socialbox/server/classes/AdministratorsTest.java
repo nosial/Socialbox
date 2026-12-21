@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.classes;
 
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.server.classes.configuration.ManagementConfiguration;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.server.enums.ServerMethod;
@@ -155,6 +156,36 @@ public class AdministratorsTest
                 """);
         Configuration.initialize(file);
         assertFalse(ServerMethod.MANAGEMENT_GET_SERVER.isEnabled());
+    }
+
+    @Test
+    public void testTheOperatorHoldsTheCurrentHostKey(@TempDir Path directory) throws IOException
+    {
+        SigningKeyPair hostKey = SigningKeyPair.generate();
+        Path file = directory.resolve("socialbox.yml");
+        Files.writeString(file, "instance:\n  domain: example.org\ncryptography:\n  host_private_key: \"" + hostKey.toPrivateString() + "\"\n");
+        Configuration.initialize(file);
+
+        SessionRow operator = hostSession("example.org", hostKey);
+        assertTrue(Administrators.isAdministrator(operator));
+        assertFalse(Administrators.isOperator(hostSession("example.org", SigningKeyPair.generate())), "a key the server replaced still operates it");
+        assertFalse(Administrators.isOperator(hostSession("other.org", hostKey)));
+
+        assertTrue(ServerMethod.MANAGEMENT_WITHHOLD_SPACE.allowsSession(operator));
+        assertTrue(ServerMethod.INVITATIONS_CREATE.allowsSession(operator));
+        assertTrue(ServerMethod.BOARDS_LIST_POSTS.allowsSession(operator));
+        assertFalse(ServerMethod.INBOX_DELIVER.allowsSession(operator));
+        assertFalse(ServerMethod.CHATS_DELIVER.allowsSession(operator));
+        assertFalse(ServerMethod.BOARDS_CREATE.allowsSession(operator));
+        assertFalse(ServerMethod.INBOX_SEND.allowsSession(operator));
+        assertTrue(ServerMethod.INBOX_DELIVER.allowsSession(hostSession("other.org", hostKey)));
+        assertFalse(ServerMethod.INVITATIONS_CREATE.allowsSession(hostSession("other.org", hostKey)));
+    }
+
+    private static SessionRow hostSession(String domain, SigningKeyPair key)
+    {
+        return new SessionRow(UUID.randomUUID(), PeerAddress.host(domain), null, key.publicKey(), "test", "1", null, Set.of(), true, 0, 0, 0, SESSION_CREATED,
+                SESSION_CREATED, false);
     }
 
     private static AccountRow account(String username, AccountStatus status)

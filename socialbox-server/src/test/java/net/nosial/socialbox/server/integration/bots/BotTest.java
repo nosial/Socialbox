@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.BotsMethods;
@@ -41,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.CHATS, FunctionSet.BOTS})
 public class BotTest extends SocialboxTestCase
 {
     @Test

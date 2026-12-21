@@ -5,6 +5,7 @@ import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.SendResult;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
@@ -17,6 +18,7 @@ import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.InboxItem;
 import net.nosial.socialbox.objects.inbox.Message;
 import net.nosial.socialbox.objects.inbox.MessageSummary;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class InboxSendTest extends SocialboxTestCase
 {
     @Test
@@ -71,7 +74,7 @@ public class InboxSendTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.third);
         TestUser local = this.register("local", this.third);
-        TestUser remote = this.register("remote", this.fourth);
+        TestUser remote = this.register("remote", this.home);
         SendResult sent = alice.client().inbox().send(MailDraft.mail(List.of(local.address(), remote.address()), "Hello", "To two"));
         assertEquals(2, sent.results().size());
         assertEquals(local.address(), sent.results().get(0).recipient());

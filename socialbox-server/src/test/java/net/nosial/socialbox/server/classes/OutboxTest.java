@@ -4,6 +4,8 @@ import net.nosial.socialbox.enums.StandardError;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 
@@ -50,6 +52,40 @@ public class OutboxTest
         List<List<Integer>> batches = Outbox.batches(sizes, size -> size, 3, 60);
         assertEquals(List.of(List.of(10, 10, 10), List.of(50, 5, 5), List.of(200), List.of(1)), batches);
         assertEquals(sizes.size(), batches.stream().mapToInt(List::size).sum());
+    }
+
+    @Test
+    public void testASlowDomainLeavesRoomForOthers() throws InterruptedException
+    {
+        Outbox.Worker worker = new Outbox.Worker("test-delivery", () -> {});
+        worker.start(16, 60_000);
+        CountDownLatch answer = new CountDownLatch(1);
+        CountDownLatch served = new CountDownLatch(1);
+        try
+        {
+            for(int i = 0; i < 32; i++)
+            {
+                worker.serve("slow.example", List.of("slow/" + i), () ->
+                {
+                    try
+                    {
+                        answer.await();
+                    }
+                    catch(InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+
+            worker.serve("fast.example", List.of("fast"), served::countDown);
+            assertTrue(served.await(10, TimeUnit.SECONDS), "a domain that hangs holds up the others");
+        }
+        finally
+        {
+            answer.countDown();
+            worker.stop();
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -10,6 +11,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +20,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.CHATS, privateSpaces = true)
 public class SpacesKeysTest extends SocialboxTestCase
 {
     @Test
@@ -47,8 +50,8 @@ public class SpacesKeysTest extends SocialboxTestCase
     @Test
     public void testOwnerKeyChanges()
     {
-        SocialboxClient session = this.anonymous(this.remote, TransportType.HTTP);
-        SpaceFixture space = SpaceFixture.of(this.remote);
+        SocialboxClient session = this.anonymous(this.home, TransportType.HTTP);
+        SpaceFixture space = SpaceFixture.of(this.home);
         space.create(session);
         TypedKey next = SpaceCryptography.ownerKey(SpaceType.CHAT, space.nonce, SpaceCryptography.generateSecret()).publicKey();
         byte[] digest = SpaceCryptography.digestSetOwnerKey(next);
@@ -56,7 +59,7 @@ public class SpacesKeysTest extends SocialboxTestCase
                 digest, true)));
 
         List<byte[]> secrets = List.of(SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
-        List<SocialboxClient> sessions = List.of(session, this.anonymous(this.remote, TransportType.TCP), this.anonymous(this.remote, TransportType.TCP));
+        List<SocialboxClient> sessions = List.of(session, this.anonymous(this.home, TransportType.TCP), this.anonymous(this.home, TransportType.TCP));
         List<Boolean> applied = parallel(3, index ->
         {
             TypedKey candidate = SpaceCryptography.ownerKey(SpaceType.CHAT, space.nonce, secrets.get(index)).publicKey();
@@ -82,15 +85,15 @@ public class SpacesKeysTest extends SocialboxTestCase
     @Test
     public void testPolicy()
     {
-        SocialboxClient session = this.anonymous(this.third, TransportType.TCP);
-        SpaceFixture space = SpaceFixture.of(this.third);
+        SocialboxClient session = this.anonymous(this.home, TransportType.TCP);
+        SpaceFixture space = SpaceFixture.of(this.home);
         space.create(session);
-        byte[] digest = SpaceCryptography.digestPolicy(0, null);
+        byte[] digest = SpaceCryptography.digestPolicy(0, null, null);
         assertError(StandardError.ACCESS_INVALID, () -> space.setPolicy(session, 0, space.proof(session, StandardMethod.SPACES_SET_POLICY, digest,
                 false)));
         assertTrue(space.setPolicy(session, 0, space.proof(session, StandardMethod.SPACES_SET_POLICY, digest, true)));
         assertTrue(space.setPolicy(session, 0, space.ownerProof(session, StandardMethod.SPACES_SET_POLICY, digest)));
         assertCleanAnswer("a negative cleanup", () -> space.setPolicy(session, -1, space.proof(session, StandardMethod.SPACES_SET_POLICY,
-                SpaceCryptography.digestPolicy(-1, null), true)));
+                SpaceCryptography.digestPolicy(-1, null, null), true)));
     }
 }

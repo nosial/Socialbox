@@ -6,12 +6,14 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.ContactsMethods;
 import net.nosial.socialbox.client.objects.contacts.BlockedPeer;
 import net.nosial.socialbox.client.objects.contacts.Relationship;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.contacts.RelationshipEntryType;
 import net.nosial.socialbox.enums.contacts.TrustScope;
@@ -37,6 +39,7 @@ import net.nosial.socialbox.enums.boards.BoardSort;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.CHATS}, home = FunctionSet.BOARDS)
 public class RelationshipsVerificationTest extends ChatTestSupport
 {
     @Test

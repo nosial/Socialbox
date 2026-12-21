@@ -2,6 +2,7 @@ package net.nosial.socialbox.client.integration.inbox;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.InboxMethods;
@@ -10,6 +11,7 @@ import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.MailboxState;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.Folder;
@@ -29,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class MailboxStateTest extends SocialboxTestCase
 {
     @Test

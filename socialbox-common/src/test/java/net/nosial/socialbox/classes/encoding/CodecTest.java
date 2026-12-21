@@ -10,7 +10,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
-import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.server.ServerInfo;
 import org.junit.jupiter.api.Test;
@@ -32,8 +32,7 @@ public class CodecTest
         SigningKeyPair host = SigningKeyPair.generate();
         ServerInfo information = ServerInfo.create("example.com", CryptographyParameters.DEFAULT, List.of(new HostKey(host.publicKey(), 0)),
                 List.of(TransportType.TCP, TransportType.HTTP), List.of(), ServerProperty.defaults(),
-                new FileReference("alice@example.com", UUID.randomUUID(), new byte[32], "picture.jxl",
-                        "image/jxl", 4000, 4 * 1024 * 1024), host, List.of());
+                new Picture(UUID.randomUUID(), new byte[32], 4000, null), host, List.of());
 
         AccountLogEntry entry = sessionAdd();
 
@@ -42,7 +41,7 @@ public class CodecTest
             ServerInfo decodedInformation = Codec.decode(encoding, Codec.encode(encoding, information), ServerInfo.class);
             assertTrue(decodedInformation.verifySignature(), encoding.name());
             assertEquals(information.keys(), decodedInformation.keys());
-            assertTrue(FileReference.same(information.picture(), decodedInformation.picture()), encoding.name());
+            assertTrue(Picture.same(information.picture(), decodedInformation.picture()), encoding.name());
 
             AccountLogEntry decodedEntry = Codec.decode(encoding, Codec.encode(encoding, entry), AccountLogEntry.class);
             assertTrue(decodedEntry.verifySignature(), encoding.name());

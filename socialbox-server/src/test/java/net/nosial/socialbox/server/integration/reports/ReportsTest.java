@@ -4,6 +4,7 @@ import net.nosial.socialbox.client.objects.SessionIdentity;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
@@ -14,6 +15,7 @@ import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatMessage;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -24,9 +26,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.REPORTS}, home = FunctionSet.BOARDS)
 public class ReportsTest extends SocialboxTestCase
 {
     private static final int REPORTS_PER_DAY = 20;
@@ -42,11 +47,15 @@ public class ReportsTest extends SocialboxTestCase
         BoardItemView post = author.client().boards().post(board, "Buy now", "Cheap pills", List.of());
 
         carol.client().reports().reportItem(board, post.item().itemUuid(), "spam", "Advertising");
-        NotificationEntry entry = this.awaitReport(owner, "(1 reporter)");
+        NotificationEntry entry = this.awaitReport(owner, 1);
         assertTrue(entry.isVerified(), String.valueOf(entry.entry().verification().reason()));
+        assertEquals("spam", entry.content().details().report().reason());
+        assertEquals("Advertising", entry.content().details().report().note());
+        assertFalse(entry.content().text() != null && entry.content().text().contains("Advertising"));
     }
 
     @Test
+    @Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.REPORTS})
     public void testReportersAreCountedOncePerSubjectAndCappedPerDomain()
     {
         TestUser owner = this.register("owner", this.home);
@@ -58,16 +67,16 @@ public class ReportsTest extends SocialboxTestCase
         TestUser first = this.register("reporter", this.remote);
         first.client().reports().reportItem(board, item, "harassment", null);
         first.client().reports().reportItem(board, item, "harassment", "Again");
-        this.awaitReport(owner, "(1 reporter)");
+        this.awaitReport(owner, 1);
 
         for(int i = 1; i <= REPORTERS_PER_DOMAIN; i++)
         {
             this.register("reporter", this.remote).client().reports().reportItem(board, item, "harassment", null);
         }
-        this.awaitReport(owner, "(" + REPORTERS_PER_DOMAIN + " reporters)");
+        this.awaitReport(owner, REPORTERS_PER_DOMAIN);
 
         this.register("reporter", this.third).client().reports().reportItem(board, item, "harassment", null);
-        this.awaitReport(owner, "(" + (REPORTERS_PER_DOMAIN + 1) + " reporters)");
+        this.awaitReport(owner, REPORTERS_PER_DOMAIN + 1);
     }
 
     @Test
@@ -173,14 +182,14 @@ public class ReportsTest extends SocialboxTestCase
         client.originOf(domain).call(StandardMethod.REPORTS_CREATE, new HashMap<>(parameters), Boolean.class);
     }
 
-    private NotificationEntry awaitReport(TestUser reviewer, String count)
+    private NotificationEntry awaitReport(TestUser reviewer, long reporters)
     {
         String category = NotificationCategory.REPORTS_RECEIVED.getName();
         return eventually(() ->
         {
             reviewer.client().notifications().sync();
             return reviewer.client().notifications().listEntries().stream().filter(entry -> entry.content() != null &&
-                    category.equals(entry.content().category()) && entry.content().text() != null && entry.content().text().contains(count))
+                    category.equals(entry.content().category()) && entry.content().details().report().reporters() == reporters)
                     .findFirst().orElse(null);
         }, entry -> entry != null, 20_000);
     }

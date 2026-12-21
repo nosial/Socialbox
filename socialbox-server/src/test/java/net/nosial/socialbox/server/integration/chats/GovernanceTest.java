@@ -1,7 +1,11 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.chats.ChatServiceType;
+import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -31,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.CHATS, FunctionSet.BOTS})
 public class GovernanceTest extends ChatTestSupport
 {
     private static final List<SpacePermission> PROMOTER = List.of(SpacePermission.PROMOTE, SpacePermission.MEMBERS, SpacePermission.BAN);
@@ -127,7 +132,8 @@ public class GovernanceTest extends ChatTestSupport
         assertError(StandardError.FORBIDDEN, () -> user.client().chats().send(chat, ChatContent.text("Anyone?"), null));
         assertError(StandardError.FORBIDDEN, () -> this.register("late", this.remote).client().chats().join(chat));
         assertRefused(() -> owner.client().chats().setRole(chat, user.address(), SpaceRole.ADMIN, BANNER));
-        eventually(() -> user.client().chats().listHistory(chat, null, 50), List::isEmpty);
+        List<ChatMessageView> left = eventually(() -> user.client().chats().listHistory(chat, null, 50), views -> views.size() == 1);
+        assertEquals(ChatServiceType.DELETED, user.client().chats().readServiceMessages(chat, left).values().iterator().next().getFirst().type());
     }
 
     @Test

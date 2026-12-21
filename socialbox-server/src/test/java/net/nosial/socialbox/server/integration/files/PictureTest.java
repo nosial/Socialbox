@@ -1,14 +1,19 @@
 package net.nosial.socialbox.server.integration.files;
 
-import net.nosial.socialbox.Protocol;
-import net.nosial.socialbox.classes.cryptography.FileCryptography;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.objects.Picture;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.classes.Pictures;
+import java.util.Arrays;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.BotsMethods;
 import net.nosial.socialbox.enums.PictureProblem;
-import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -19,8 +24,6 @@ import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.chats.ChatSettings;
-import net.nosial.socialbox.objects.files.FileEntry;
-import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.server.ServerInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -30,9 +33,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -40,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS, FunctionSet.BOTS}, privateSpaces = true)
 public class PictureTest extends SocialboxTestCase
 {
     @TempDir
@@ -53,34 +57,38 @@ public class PictureTest extends SocialboxTestCase
         TestUser carol = this.register("carol", this.remote);
         byte[] image = fixture("valid-64.jxl");
 
-        FileReference picture = alice.client().pictures().set(this.write("valid-64.jxl"));
-        assertEquals(picture.fileUuid(), alice.client().getSelf().picture().fileUuid());
-
+        Picture picture = alice.client().pictures().set(this.write("valid-64.jxl"));
+        assertTrue(Picture.same(picture, alice.client().getSelf().picture()));
         Peer seen = john.client().resolvePeer(alice.address());
-        assertNotNull(seen.picture());
-        assertEquals(picture.fileUuid(), seen.picture().fileUuid());
+        assertTrue(Picture.same(picture, seen.picture()));
         assertArrayEquals(image, john.client().pictures().of(seen));
 
         carol.client().setProxyRemote(true);
         assertArrayEquals(image, carol.client().pictures().download(picture, this.home));
+        assertTrue(alice.client().files().list(1, null).items().isEmpty());
 
         SocialboxClient anonymous = this.anonymous(this.home, TransportType.HTTP);
-        assertArrayEquals(image, anonymous.files().downloadBytes(picture));
+        assertArrayEquals(image, get(anonymous, picture));
+        assertError(StandardError.NOT_FOUND, () -> get(this.anonymous(this.remote, TransportType.HTTP), picture));
 
-        assertError(StandardError.PICTURE_INVALID, () -> john.client().pictures().download(picture, this.remote));
+        Picture replaced = alice.client().pictures().set(this.write("valid-alpha-128.jxl"));
+        assertArrayEquals(fixture("valid-alpha-128.jxl"), get(anonymous, replaced));
+        assertError(StandardError.NOT_FOUND, () -> get(anonymous, picture));
 
-        FileReference replaced = alice.client().pictures().set(this.write("valid-alpha-128.jxl"));
-        assertArrayEquals(fixture("valid-alpha-128.jxl"), anonymous.files().downloadBytes(replaced));
-        assertError(StandardError.NOT_FOUND, () -> anonymous.files().downloadBytes(picture));
-
-        assertTrue(alice.client().settings().deletePicture());
+        assertTrue(alice.client().pictures().delete());
+        assertFalse(alice.client().pictures().delete());
         assertNull(alice.client().getSelf().picture());
-        assertError(StandardError.NOT_FOUND, () -> anonymous.files().downloadBytes(replaced));
-        assertArrayEquals(fixture("valid-alpha-128.jxl"), alice.client().files().downloadBytes(replaced));
+        assertError(StandardError.NOT_FOUND, () -> get(anonymous, replaced));
+    }
 
-        FileReference third = alice.client().pictures().set(this.write("valid-1024.jxl"));
-        alice.client().files().delete(List.of(third.fileUuid()));
-        assertNull(alice.client().getSelf().picture());
+    @Test
+    public void testWrongImageIsRefused() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        Picture picture = alice.client().pictures().set(this.write("valid-64.jxl"));
+        Picture forged = new Picture(picture.pictureUuid(), Pictures.describe(fixture("valid-1024.jxl"), null).hash(), picture.size(), null);
+        assertProblem(PictureProblem.HASH, () -> john.client().pictures().download(forged, this.home));
     }
 
     @Test
@@ -88,36 +96,23 @@ public class PictureTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.home);
         TestUser bob = this.register("bob", this.home);
-        TestUser dave = this.register("dave", this.home);
 
-        assertProblem(PictureProblem.UNDECODABLE, () -> alice.client().settings().setPicture(this.upload(alice, "truncated.jxl")));
-        assertProblem(PictureProblem.UNDECODABLE, () -> alice.client().settings().setPicture(this.upload(alice, "garbled.jxl")));
-        assertProblem(PictureProblem.INCORRECT_SIZE, () -> alice.client().settings().setPicture(this.upload(alice, "not-square.jxl")));
-        assertProblem(PictureProblem.DIMENSIONS, () -> alice.client().settings().setPicture(this.upload(alice, "too-small.jxl")));
-        assertProblem(PictureProblem.FORMAT, () -> dave.client().settings().setPicture(this.upload(dave, "container.jxl")));
+        assertProblem(PictureProblem.UNDECODABLE, () -> alice.client().settings().setPicture(fixture("truncated.jxl")));
+        assertProblem(PictureProblem.UNDECODABLE, () -> alice.client().settings().setPicture(fixture("garbled.jxl")));
+        assertProblem(PictureProblem.INCORRECT_SIZE, () -> alice.client().settings().setPicture(fixture("not-square.jxl")));
+        assertProblem(PictureProblem.DIMENSIONS, () -> alice.client().settings().setPicture(fixture("too-small.jxl")));
+        assertProblem(PictureProblem.FORMAT, () -> alice.client().settings().setPicture(fixture("container.jxl")));
+        long largest = alice.client().getServer().information().getProperty(ServerProperty.MAX_PICTURE_SIZE);
+        assertProblem(PictureProblem.SIZE, () -> alice.client().settings().setPicture(new byte[(int) largest + 1]));
+        assertProblem(PictureProblem.SIZE, () -> alice.client().settings().setPicture(new byte[2]));
 
-        FileReference good = this.upload(alice, "valid-64.jxl");
-        assertProblem(PictureProblem.KEY, () -> alice.client().settings().setPicture(withKey(good, FileCryptography.generateKey())));
-        assertProblem(PictureProblem.CONTENT_TYPE, () -> alice.client().settings().setPicture(new FileReference(good.location(), good.fileUuid(), good.key(),
-                good.name(), "image/png", good.size(), good.chunkSize())));
-        assertProblem(PictureProblem.HOST, () -> alice.client().settings().setPicture(new FileReference("alice@" + this.remote, good.fileUuid(), good.key(),
-                good.name(), good.contentType(), good.size(), good.chunkSize())));
-        assertProblem(PictureProblem.FILE, () -> alice.client().settings().setPicture(new FileReference(good.location(), good.fileUuid(), good.key(),
-                good.name(), good.contentType(), good.size() + 1, good.chunkSize())));
-
-        assertProblem(PictureProblem.FRAMES, () -> bob.client().settings().setPicture(this.upload(bob, "animated-too-many-frames.jxl")));
-        assertProblem(PictureProblem.DURATION, () -> bob.client().settings().setPicture(this.upload(bob, "animated-too-long.jxl")));
-        assertProblem(PictureProblem.PIXELS, () -> bob.client().settings().setPicture(this.upload(bob, "animated-too-many-pixels.jxl")));
-
-        assertProblem(PictureProblem.FILE, () -> bob.client().settings().setPicture(good));
-        int chunkSize = ProtocolConstant.FILES_CHUNK_SIZE.getInt();
-        UUID unfinished = dave.client().files().create(chunkSize, 1, FileCryptography.finalChunkSealedSize(1485, chunkSize), null).file().fileUuid();
-        assertProblem(PictureProblem.FILE, () -> dave.client().settings().setPicture(new FileReference(dave.address().toString(), unfinished,
-                FileCryptography.generateKey(), "p.jxl", Protocol.PICTURE_CONTENT_TYPE, 1485, chunkSize)));
+        assertProblem(PictureProblem.FRAMES, () -> bob.client().settings().setPicture(fixture("animated-too-many-frames.jxl")));
+        assertProblem(PictureProblem.DURATION, () -> bob.client().settings().setPicture(fixture("animated-too-long.jxl")));
+        assertProblem(PictureProblem.PIXELS, () -> bob.client().settings().setPicture(fixture("animated-too-many-pixels.jxl")));
 
         assertNull(alice.client().getSelf().picture());
         assertProblem(PictureProblem.INCORRECT_SIZE, () -> alice.client().pictures().set(this.write("not-square.jxl")));
-        assertTrue(alice.client().settings().setPicture(good));
+        assertNoAccountRefusal(() -> this.anonymous(this.home, TransportType.TCP).settings().setPicture(fixture("valid-64.jxl")));
     }
 
     @Test
@@ -126,18 +121,12 @@ public class PictureTest extends SocialboxTestCase
         TestUser alice = this.register("alice", this.home);
         TestUser john = this.register("john", this.remote);
         byte[] image = fixture("animated.jxl");
-
-        FileReference picture = alice.client().pictures().set(this.write("animated.jxl"));
-        Peer seen = john.client().resolvePeer(alice.address());
-        assertEquals(picture.fileUuid(), seen.picture().fileUuid());
-        assertArrayEquals(image, john.client().pictures().of(seen));
-        assertArrayEquals(image, this.anonymous(this.home, TransportType.HTTP).files().downloadBytes(picture));
+        alice.client().pictures().set(this.write("animated.jxl"));
+        assertArrayEquals(image, john.client().pictures().of(john.client().resolvePeer(alice.address())));
 
         ChatAddress chat = alice.client().chats().create(uniqueName("anim"), ChatSettings.group("Animated", null)).chat();
-        FileReference chatPicture = alice.client().chats().setPicture(chat, this.write("animated.jxl"));
-        FileReference named = john.client().chats().resolve(chat).settings().picture();
-        assertEquals(chatPicture.fileUuid(), named.fileUuid());
-        assertArrayEquals(image, john.client().pictures().download(named, chat.domain()));
+        alice.client().chats().setPicture(chat, this.write("animated.jxl"));
+        assertArrayEquals(image, john.client().chats().downloadPicture(chat, john.client().chats().resolve(chat).settings().picture()));
     }
 
     @Test
@@ -149,9 +138,9 @@ public class PictureTest extends SocialboxTestCase
         BotKey key = BotsMethods.load(BotsMethods.export(created.key(), "secret"), "secret");
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(key).connect());
 
-        FileReference picture = bot.pictures().set(this.write("valid-64.jxl"));
+        Picture picture = bot.pictures().set(this.write("valid-64.jxl"));
         Peer seen = john.client().resolvePeer(created.bot().address());
-        assertEquals(picture.fileUuid(), seen.picture().fileUuid());
+        assertTrue(Picture.same(picture, seen.picture()));
         assertArrayEquals(fixture("valid-64.jxl"), john.client().pictures().of(seen));
     }
 
@@ -162,43 +151,45 @@ public class PictureTest extends SocialboxTestCase
         TestUser john = this.register("john", this.remote);
 
         BoardAddress board = alice.client().boards().create(uniqueName("pics"), BoardSettings.community("Pictures", null)).board();
-        FileReference boardPicture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
-        FileReference named = john.client().boards().resolve(board).settings().picture();
-        assertEquals(boardPicture.fileUuid(), named.fileUuid());
-        assertArrayEquals(fixture("valid-64.jxl"), john.client().pictures().download(named, board.domain()));
+        Picture boardPicture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
+        Picture named = john.client().boards().resolve(board).settings().picture();
+        assertTrue(Picture.same(boardPicture, named));
+        assertArrayEquals(fixture("valid-64.jxl"), john.client().boards().downloadPicture(board, named));
+        // It is no file of the board
+        assertTrue(alice.client().files().list(board.container(), 1, null).items().isEmpty());
 
         ChatAddress chat = alice.client().chats().create(uniqueName("pics"), ChatSettings.group("Pictures", null)).chat();
-        FileReference chatPicture = alice.client().chats().setPicture(chat, this.write("valid-alpha-128.jxl"));
-        named = john.client().chats().resolve(chat).settings().picture();
-        assertEquals(chatPicture.fileUuid(), named.fileUuid());
-        assertArrayEquals(fixture("valid-alpha-128.jxl"), john.client().pictures().download(named, chat.domain()));
-
-        FileReference replacement = alice.client().chats().setPicture(chat, this.write("valid-1024.jxl"));
-        assertArrayEquals(fixture("valid-1024.jxl"), john.client().pictures().download(replacement, chat.domain()));
-        eventually(() ->
-        {
-            try
-            {
-                alice.client().files().downloadBytes(chatPicture);
-                return false;
-            }
-            catch(SocialboxException e)
-            {
-                return e.is(StandardError.NOT_FOUND);
-            }
-        }, done -> done);
-
-        FileReference invalid = alice.client().files().uploadToContainer(this.write("not-square.jxl"), "p.jxl", Protocol.PICTURE_CONTENT_TYPE,
-                board.container(), null);
-        BoardSettings current = alice.client().boards().getState(board).getSettings();
-        assertProblem(PictureProblem.INCORRECT_SIZE, () -> alice.client().boards().setSettings(board, current.withPicture(invalid)));
-
-        FileReference own = this.upload(alice, "valid-64.jxl");
-        assertProblem(PictureProblem.FILE, () -> alice.client().boards().setSettings(board, current.withPicture(own)));
+        Picture chatPicture = alice.client().chats().setPicture(chat, this.write("valid-alpha-128.jxl"));
+        assertArrayEquals(fixture("valid-alpha-128.jxl"), john.client().chats().downloadPicture(chat, john.client().chats().resolve(chat).settings().picture()));
+        alice.client().chats().setPicture(chat, this.write("valid-1024.jxl"));
+        SocialboxClient anonymous = this.anonymous(this.home, TransportType.HTTP);
+        assertError(StandardError.NOT_FOUND, () -> get(anonymous, chatPicture));
 
         alice.client().boards().deletePicture(board);
         assertNull(john.client().boards().resolve(board).settings().picture());
-        assertError(StandardError.NOT_FOUND, () -> john.client().files().downloadBytes(boardPicture));
+        assertError(StandardError.NOT_FOUND, () -> get(anonymous, boardPicture));
+    }
+
+    @Test
+    public void testPublicSpacePicturePermissions() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        Path image = this.write("valid-64.jxl");
+        BoardAddress board = alice.client().boards().create(uniqueName("perm"), BoardSettings.community("Permissions", null)).board();
+        Picture picture = alice.client().boards().setPicture(board, image);
+        assertError(StandardError.FORBIDDEN, () -> john.client().boards().setPicture(board, image));
+        assertError(StandardError.FORBIDDEN, () -> john.client().boards().setPicture(board, this.write("garbled.jxl")));
+
+        BoardSettings current = alice.client().boards().getState(board).getSettings();
+        alice.client().boards().setSettings(board, current);
+        assertArrayEquals(fixture("valid-64.jxl"), john.client().boards().downloadPicture(board, picture));
+
+        assertProblem(PictureProblem.HASH, () -> alice.client().boards().setSettings(board, current.withPicture(Pictures.describe(fixture("valid-1024.jxl"), null))));
+        Picture reused = new Picture(picture.pictureUuid(), Pictures.describe(fixture("valid-1024.jxl"), null).hash(), picture.size(), null);
+        assertProblem(PictureProblem.HASH, () -> alice.client().boards().setSettings(board, current.withPicture(reused)));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().boards().create(uniqueName("perm"), current));
+        assertTrue(Picture.same(picture, john.client().boards().resolve(board).settings().picture()));
     }
 
     @Test
@@ -206,10 +197,19 @@ public class PictureTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.home);
         BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Hidden", null));
-        FileReference picture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
-        assertEquals(picture.fileUuid(), alice.client().boards().readPrivate(board).state().getSettings().picture().fileUuid());
+        Picture picture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
+        assertTrue(Picture.same(picture, alice.client().boards().readPrivate(board).state().getSettings().picture()));
+
+        SocialboxClient laptop = this.signIn(alice.identity());
+        assertArrayEquals(fixture("valid-64.jxl"), laptop.boards().downloadPicture(board, laptop.boards().readPrivate(board).state().getSettings().picture()));
+        // The origin holds it sealed
+        SocialboxClient anonymous = this.anonymous(this.home, TransportType.HTTP);
+        byte[] held = anonymous.call(StandardMethod.PICTURES_GET, AbstractMethods.parameters("picture_uuid", picture.pictureUuid()), byte[].class);
+        assertFalse(Arrays.equals(fixture("valid-64.jxl"), held));
+
         alice.client().boards().deletePicture(board);
         assertNull(alice.client().boards().readPrivate(board).state().getSettings().picture());
+        assertError(StandardError.NOT_FOUND, () -> get(anonymous, picture));
     }
 
     // Pinned, only teapot.com has a host picture in docker/test
@@ -226,10 +226,9 @@ public class PictureTest extends SocialboxTestCase
     }
 
 
-    private FileReference upload(TestUser user, String fixture) throws IOException
+    private static byte[] get(SocialboxClient client, Picture picture)
     {
-        FileEntry entry = user.client().files().upload(this.write(fixture), fixture, Protocol.PICTURE_CONTENT_TYPE, null);
-        return entry.reference();
+        return client.call(StandardMethod.PICTURES_GET, AbstractMethods.parameters("picture_uuid", picture.pictureUuid()), byte[].class);
     }
 
     private Path write(String fixture) throws IOException
@@ -245,12 +244,6 @@ public class PictureTest extends SocialboxTestCase
         {
             return stream.readAllBytes();
         }
-    }
-
-    private static FileReference withKey(FileReference reference, byte[] key)
-    {
-        return new FileReference(reference.location(), reference.fileUuid(), key, reference.name(), reference.contentType(), reference.size(),
-                reference.chunkSize());
     }
 
     private static void assertProblem(PictureProblem problem, Executable executable)

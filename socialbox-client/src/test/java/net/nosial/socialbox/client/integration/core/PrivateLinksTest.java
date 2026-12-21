@@ -1,8 +1,10 @@
 package net.nosial.socialbox.client.integration.core;
 
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.ResolvedLink;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.CHATS}, privateSpaces = true)
 public class PrivateLinksTest extends ChatTestSupport
 {
     @Test

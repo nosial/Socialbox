@@ -1,13 +1,17 @@
 package net.nosial.socialbox.classes;
 
-import net.nosial.socialbox.Protocol;
+import net.nosial.socialbox.objects.Picture;
+import net.nosial.socialbox.exceptions.CryptographyException;
+import net.nosial.socialbox.classes.cryptography.FileCryptography;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.PictureProblem;
-import net.nosial.socialbox.objects.files.FileReference;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -242,24 +246,31 @@ public class JxlHeaderTest
     }
 
     @Test
-    public void checksPictureReferences()
+    public void checksSpacePictures()
     {
-        int chunk = 4 * 1024 * 1024;
-        FileReference good = new FileReference("alice@coffee.com", UUID.randomUUID(), new byte[32], "picture.jxl", Protocol.PICTURE_CONTENT_TYPE, 5000, chunk);
-        assertNull(Pictures.checkReference(good, "coffee.com", 256 * 1024));
-        assertNull(Pictures.checkReference(good, "COFFEE.com", 256 * 1024));
-        assertEquals(PictureProblem.HOST, Pictures.checkReference(good, "teapot.com", 256 * 1024));
-        assertEquals(PictureProblem.REFERENCE, Pictures.checkReference(null, "coffee.com", 256 * 1024));
-        assertEquals(PictureProblem.REFERENCE, Pictures.checkReference(new FileReference("alice@coffee.com", UUID.randomUUID(), new byte[3], "p",
-                Protocol.PICTURE_CONTENT_TYPE, 5000, chunk), "coffee.com", 256 * 1024));
-        assertEquals(PictureProblem.CONTENT_TYPE, Pictures.checkReference(new FileReference("alice@coffee.com", UUID.randomUUID(), new byte[32], "p",
-                "image/png", 5000, chunk), "coffee.com", 256 * 1024));
-        assertEquals(PictureProblem.SIZE, Pictures.checkReference(new FileReference("alice@coffee.com", UUID.randomUUID(), new byte[32], "p",
-                Protocol.PICTURE_CONTENT_TYPE, 300 * 1024, chunk), "coffee.com", 256 * 1024));
-        assertEquals(PictureProblem.SIZE, Pictures.checkReference(new FileReference("alice@coffee.com", UUID.randomUUID(), new byte[32], "p",
-                Protocol.PICTURE_CONTENT_TYPE, 5000, 4096), "coffee.com", 256 * 1024));
-        assertNotNull(Pictures.checkSpacePicture(good, "teapot.com"));
-        assertNull(Pictures.checkSpacePicture(good, "coffee.com"));
-        assertNull(Pictures.checkSpacePicture(null, "coffee.com"));
+        byte[] image = Cryptography.randomBytes(5000);
+        Picture open = Pictures.describe(image, null);
+        Picture sealed = Pictures.describe(image, FileCryptography.generateKey());
+        assertNull(Pictures.checkSpacePicture(null, false));
+        assertNull(Pictures.checkSpacePicture(open, false));
+        assertNull(Pictures.checkSpacePicture(sealed, true));
+        assertNotNull(Pictures.checkSpacePicture(open, true));
+        assertNotNull(Pictures.checkSpacePicture(sealed, false));
+        assertNotNull(Pictures.checkSpacePicture(new Picture(open.pictureUuid(), new byte[3], open.size(), null), false));
+
+        assertTrue(open.matches(image));
+        image[17] ^= 1;
+        assertFalse(open.matches(image));
+    }
+
+    @Test
+    public void sealedPicturesAreBoundToTheirIdentifier()
+    {
+        byte[] image = Cryptography.randomBytes(5000);
+        Picture picture = Pictures.describe(image, FileCryptography.generateKey());
+        byte[] sealed = Pictures.seal(picture, image);
+        assertArrayEquals(image, Pictures.open(picture, sealed));
+        Picture other = new Picture(UUID.randomUUID(), picture.hash(), picture.size(), picture.key());
+        assertThrows(CryptographyException.class, () -> Pictures.open(other, sealed));
     }
 }

@@ -2,11 +2,13 @@ package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.InboxSettings;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class InboxSettingsTest extends SocialboxTestCase
 {
     private static final long DAY = 86_400_000L;
@@ -57,7 +60,7 @@ public class InboxSettingsTest extends SocialboxTestCase
     @Test
     public void testSettingsAreShared()
     {
-        TestUser bob = this.register("bob", this.fourth);
+        TestUser bob = this.register("bob", this.home);
         List<SocialboxClient> sessions = parallel(4, index -> index == 0 ? bob.client() : this.signIn(bob.identity()));
         List<InboxSettings> written = parallel(4, index -> sessions.get(index).inbox().setSettings(new InboxSettings(index % 2 == 0, index % 2 == 0,
                 index % 2 == 1, index % 2 == 1)));
@@ -67,8 +70,8 @@ public class InboxSettingsTest extends SocialboxTestCase
         assertEquals(stored.invitation(), stored.notification());
         assertFalse(stored.message() == stored.invitation());
 
-        SocialboxClient visitor = this.register("visitor", this.home).client().forDomain(this.fourth);
-        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.fourth, TransportType.HTTP)))
+        SocialboxClient visitor = this.register("visitor", this.remote).client().forDomain(this.home);
+        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.home, TransportType.HTTP)))
         {
             assertNoAccountRefusal(() -> caller.inbox().getSettings());
             assertNoAccountRefusal(() -> caller.inbox().setSettings(new InboxSettings(false, false, false, false)));

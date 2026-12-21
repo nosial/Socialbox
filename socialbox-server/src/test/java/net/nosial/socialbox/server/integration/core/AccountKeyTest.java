@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
@@ -16,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class AccountKeyTest extends SocialboxTestCase
 {
     @Test

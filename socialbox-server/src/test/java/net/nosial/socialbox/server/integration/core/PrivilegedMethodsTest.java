@@ -5,6 +5,7 @@ import net.nosial.socialbox.client.methods.ManagementMethods;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.StandingStatus;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import org.junit.jupiter.api.function.Executable;
@@ -14,6 +15,7 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.bots.BotCreated;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS, FunctionSet.BOTS, FunctionSet.INBOX, FunctionSet.P2P, FunctionSet.REPORTS, FunctionSet.PROXY}, openRegistration = true)
 public class PrivilegedMethodsTest extends SocialboxTestCase
 {
     private static final List<StandardMethod> HOST_ONLY = List.of(StandardMethod.INBOX_DELIVER, StandardMethod.CHATS_DELIVER,
@@ -143,6 +146,9 @@ public class PrivilegedMethodsTest extends SocialboxTestCase
                 () -> management.getReports(victim.address().toString()),
                 () -> management.deleteReports(victim.address().toString()),
                 () -> management.listLog(0),
+                () -> management.block(new PeerAddress("host", this.remote), null),
+                () -> management.unblock(new PeerAddress("host", this.remote)),
+                () -> management.listBlocks(0),
                 () -> management.deleteAccount(victim.address()));
         for(Executable attempt : attempts)
         {

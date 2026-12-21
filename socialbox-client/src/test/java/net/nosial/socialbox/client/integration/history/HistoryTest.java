@@ -4,9 +4,11 @@ import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.classes.UpdateStream;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.interfaces.FileKey;
@@ -25,6 +27,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class HistoryTest extends SocialboxTestCase
 {
     @Test

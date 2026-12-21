@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.board;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
@@ -9,6 +10,7 @@ import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.boards.BoardVote;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -19,6 +21,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.BOARDS)
 public class BoardsWriteTest extends SocialboxTestCase
 {
     @Test
@@ -47,9 +50,9 @@ public class BoardsWriteTest extends SocialboxTestCase
     @Test
     public void testOnlyCurrentWellFormedVotes()
     {
-        TestUser alice = this.register("alice", this.third);
-        TestUser bob = this.register("bob", this.third);
-        TestUser carol = this.register("carol", this.fourth);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.remote);
         BoardAddress board = this.board(alice);
         BoardAddress other = this.board(alice);
         UUID item = alice.client().boards().post(board, "Order", null, List.of()).item().itemUuid();
@@ -79,8 +82,8 @@ public class BoardsWriteTest extends SocialboxTestCase
     @Test
     public void testVotesNeedAnItem()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser bob = this.register("bob", this.home);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         BoardAddress board = this.board(alice);
         BoardItemView post = alice.client().boards().post(board, "Short lived", null, List.of());
         alice.client().boards().deleteItem(board, post);
@@ -98,13 +101,13 @@ public class BoardsWriteTest extends SocialboxTestCase
     @Test
     public void testParallelVoters()
     {
-        TestUser alice = this.register("alice", this.fourth);
+        TestUser alice = this.register("alice", this.home);
         BoardAddress board = this.board(alice);
         UUID item = alice.client().boards().post(board, "Popular", null, List.of()).item().itemUuid();
         List<TestUser> voters = this.registerAcross("voter", 8);
         parallel(voters.size(), index -> voters.get(index).client().boards().vote(board, item, 1));
 
-        TestUser bob = this.register("bob", this.home);
+        TestUser bob = this.register("bob", this.remote);
         List<SocialboxClient> sessions = parallel(4, index -> index == 0 ? bob.client() : this.signIn(bob.identity()));
         parallel(4, index -> sessions.get(index).boards().vote(board, item, 1));
         BoardItemView counted = alice.client().boards().getItems(board, List.of(item)).getFirst();

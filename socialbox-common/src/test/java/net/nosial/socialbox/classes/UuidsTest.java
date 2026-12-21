@@ -25,6 +25,21 @@ public class UuidsTest
     }
 
     @Test
+    public void testFileUuidsCarryTheirOwner()
+    {
+        byte[] alice = Uuids.fileOwner(new byte[]{1, 2, 3});
+        byte[] mallory = Uuids.fileOwner(new byte[]{4, 5, 6});
+        UUID file = Uuids.file(alice);
+        assertEquals(8, file.version());
+        assertEquals(2, file.variant());
+        assertTrue(Uuids.isFileOf(file, alice));
+        assertFalse(Uuids.isFileOf(file, mallory));
+        assertFalse(Uuids.isFileOf(file, Uuids.fileOwner("#lounge@coffee.com")));
+        assertFalse(Uuids.isFileOf(Uuids.generate(), alice));
+        assertNotEquals(file, Uuids.file(alice));
+    }
+
+    @Test
     public void testFromHash()
     {
         byte[] hash = new byte[32];

@@ -23,21 +23,18 @@ public class FactorAuthorizationTest
         PeerAddress address = PeerAddress.parse("john@example.org");
         UUID session = UUID.randomUUID();
         SigningKeyPair accountKey = SigningKeyPair.generate();
-        FactorAuthorization authorization = FactorAuthorization.create(address, StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey);
+        FactorAuthorization authorization = FactorAuthorization.create(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey);
         long now = System.currentTimeMillis();
 
-        assertTrue(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey.publicKey(), now, WINDOW));
-        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_OTP, session, accountKey.publicKey(), now, WINDOW));
-        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, UUID.randomUUID(), accountKey.publicKey(), now, WINDOW));
-        assertFalse(authorization.approves(PeerAddress.parse("jane@example.org"), StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey.publicKey(),
+        assertTrue(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_OTP, session, null, accountKey.publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, UUID.randomUUID(), null, accountKey.publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(PeerAddress.parse("jane@example.org"), StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(),
                 now, WINDOW));
-        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, SigningKeyPair.generate().publicKey(), now, WINDOW));
-        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey.publicKey(), now + 2 * WINDOW, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, SigningKeyPair.generate().publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(), now + 2 * WINDOW, WINDOW));
     }
 
-    /**
-     * A session key signing in the account key's name is refused, because the signer must be the account key.
-     */
     @Test
     public void testSessionKeyCannotForgeIt()
     {
@@ -45,9 +42,26 @@ public class FactorAuthorizationTest
         UUID session = UUID.randomUUID();
         SigningKeyPair accountKey = SigningKeyPair.generate();
         SigningKeyPair sessionKey = SigningKeyPair.generate();
-        FactorAuthorization forged = FactorAuthorization.create(address, StandardMethod.SETTINGS_SET_PASSWORD, session, sessionKey);
+        FactorAuthorization forged = FactorAuthorization.create(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, sessionKey);
         FactorAuthorization relabeled = new FactorAuthorization(address, forged.method(), session, forged.time(), accountKey.publicKey(), forged.signature());
-        assertFalse(forged.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey.publicKey(), System.currentTimeMillis(), WINDOW));
-        assertFalse(relabeled.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, accountKey.publicKey(), System.currentTimeMillis(), WINDOW));
+        assertFalse(forged.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(), System.currentTimeMillis(), WINDOW));
+        assertFalse(relabeled.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(), System.currentTimeMillis(), WINDOW));
+    }
+
+    @Test
+    public void testBindsTheNewValue()
+    {
+        PeerAddress address = PeerAddress.parse("john@example.org");
+        UUID session = UUID.randomUUID();
+        SigningKeyPair accountKey = SigningKeyPair.generate();
+        byte[] chosen = new byte[32];
+        byte[] other = new byte[32];
+        other[0] = 1;
+        FactorAuthorization authorization = FactorAuthorization.create(address, StandardMethod.SETTINGS_SET_PASSWORD, session, chosen, accountKey);
+        long now = System.currentTimeMillis();
+
+        assertTrue(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, chosen, accountKey.publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, other, accountKey.publicKey(), now, WINDOW));
+        assertFalse(authorization.approves(address, StandardMethod.SETTINGS_SET_PASSWORD, session, null, accountKey.publicKey(), now, WINDOW));
     }
 }

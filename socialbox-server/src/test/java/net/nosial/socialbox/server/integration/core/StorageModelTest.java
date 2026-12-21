@@ -1,6 +1,9 @@
 package net.nosial.socialbox.server.integration.core;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
@@ -31,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.CHATS}, privateSpaces = true)
 public class StorageModelTest extends SocialboxTestCase
 {
     private static final long SHORT = 2_000;
@@ -82,11 +86,11 @@ public class StorageModelTest extends SocialboxTestCase
         ChatSettings secret = new ChatSettings("Secret brief", null, SpacePosting.MEMBERS, SpaceJoin.INVITE, true, true, 0, true, false, true, SHORT);
         ChatAddress group = alice.client().chats().createPrivate(this.home, secret);
         alice.client().chats().send(group, ChatContent.text("Sealed and soon gone"), null);
-        assertEquals(1, alice.client().chats().readPrivate(group).messages().size());
+        assertEquals(1, alice.client().chats().readPrivate(group).messages().stream().filter(message -> !message.isService()).count());
         sleep(8_000);
         SocialboxClient laptop = this.signIn(alice.identity());
         PrivateChatView later = laptop.chats().readPrivate(group);
-        assertTrue(later.messages().isEmpty());
+        assertTrue(later.messages().stream().allMatch(ChatMessageView::isService));
         assertEquals(alice.address(), later.state().getOwner());
     }
 
@@ -118,8 +122,8 @@ public class StorageModelTest extends SocialboxTestCase
         Files.write(source, new byte[100_000]);
         alice.client().files().upload(source, "data.bin", "application/octet-stream", null);
         BoardAddress board = alice.client().boards().create(uniqueName("usage"), BoardSettings.community("Usage", null)).board();
-        alice.client().boards().addFile(board, source, "Mine", null);
-        bob.client().boards().addFile(board, source, "Theirs", null);
+        alice.client().boards().post(board, "Mine", null, List.of(source));
+        bob.client().boards().post(board, "Theirs", null, List.of(source));
 
         List<UsageEntry> after = alice.client().getUsage();
         UsageEntry files = find(after, "files");

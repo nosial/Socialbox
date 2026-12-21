@@ -1,9 +1,11 @@
 package net.nosial.socialbox.client.integration.chats;
 
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
@@ -15,6 +17,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.CHATS, privateSpaces = true)
 public class ChatReinviteTest extends ChatTestSupport
 {
     @Test

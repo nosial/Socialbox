@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.files;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.CHATS)
 public class ShareablesTest extends SocialboxTestCase
 {
     @TempDir

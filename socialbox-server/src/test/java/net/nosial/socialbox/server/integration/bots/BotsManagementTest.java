@@ -1,12 +1,14 @@
 package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.bots.BotCommand;
 import net.nosial.socialbox.objects.bots.BotCreated;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.BOTS)
 public class BotsManagementTest extends SocialboxTestCase
 {
     @Test
@@ -39,8 +42,8 @@ public class BotsManagementTest extends SocialboxTestCase
     @Test
     public void testOnlyTheOwnerManages()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser mallory = this.register("mallory", this.remote);
+        TestUser alice = this.register("alice", this.home);
+        TestUser mallory = this.register("mallory", this.home);
         BotCreated created = alice.client().bots().create(botName("owned"), "Owned");
         PeerAddress bot = created.bot().address();
 
@@ -51,8 +54,8 @@ public class BotsManagementTest extends SocialboxTestCase
         assertCleanAnswer("a stranger deleting the bot", () -> mallory.client().bots().delete(bot));
         assertTrue(mallory.client().bots().list().isEmpty());
 
-        SocialboxClient visitor = this.register("visitor", this.third).client().forDomain(this.remote);
-        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.remote, TransportType.TCP)))
+        SocialboxClient visitor = this.register("visitor", this.remote).client().forDomain(this.home);
+        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.home, TransportType.TCP)))
         {
             assertNoAccountRefusal(() -> caller.bots().list());
             assertNoAccountRefusal(() -> caller.bots().delete(bot));
@@ -68,7 +71,7 @@ public class BotsManagementTest extends SocialboxTestCase
     @Test
     public void testCommands()
     {
-        TestUser alice = this.register("alice", this.third);
+        TestUser alice = this.register("alice", this.home);
         PeerAddress bot = alice.client().bots().create(botName("cmd"), null).bot().address();
         List<BotCommand> kept = List.of(new BotCommand("start", "Starts"), new BotCommand("help", null));
         alice.client().bots().setCommands(bot, kept);
@@ -89,7 +92,7 @@ public class BotsManagementTest extends SocialboxTestCase
     @Test
     public void testFeatures()
     {
-        TestUser alice = this.register("alice", this.fourth);
+        TestUser alice = this.register("alice", this.home);
         BotCreated created = alice.client().bots().create(botName("feat"), null);
         PeerAddress bot = created.bot().address();
         assertEquals(List.of(BotFeature.GROUPS), alice.client().bots().update(bot, List.of(BotFeature.GROUPS)).enabled());

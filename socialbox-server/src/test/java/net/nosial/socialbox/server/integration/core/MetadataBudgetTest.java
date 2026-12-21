@@ -1,6 +1,7 @@
 package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
@@ -18,6 +19,7 @@ import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class MetadataBudgetTest extends SocialboxTestCase
 {
     private static final int CROWD = 12;

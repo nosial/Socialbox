@@ -47,8 +47,8 @@ public class ServerMethodsTest
                 ServerMethod.BOARDS_LIST_POSTS, ServerMethod.BOARDS_LIST_COMMENTS, ServerMethod.BOARDS_GET_ITEMS, ServerMethod.BOARDS_LIST_DIRECTORY,
                 ServerMethod.BOARDS_LIST_CHANGES, ServerMethod.BOARDS_LIST_FILES, ServerMethod.CHATS_LIST_HISTORY, ServerMethod.CHATS_GET_MESSAGES,
                 ServerMethod.CHATS_LIST_CHANGES, ServerMethod.CHATS_RESOLVE, ServerMethod.CHATS_GET_LOG, ServerMethod.CHATS_LIST_DIRECTORY,
-                ServerMethod.CHATS_LIST_MEMBERS, ServerMethod.CHATS_LIST_ROSTER_HISTORY, ServerMethod.CHATS_LIST_FILES, ServerMethod.CHATS_SIGNAL,
-                ServerMethod.SESSIONS_REFILL, ServerMethod.P2P_SIGNAL, ServerMethod.P2P_GET_CALL),
+                ServerMethod.CHATS_LIST_MEMBERS, ServerMethod.CHATS_LIST_FILES, ServerMethod.CHATS_SIGNAL,
+                ServerMethod.SESSIONS_REFILL, ServerMethod.PICTURES_GET, ServerMethod.P2P_SIGNAL, ServerMethod.P2P_GET_CALL),
                 select(declaration -> !declaration.requireAuthentication() && !declaration.hostOnly()));
     }
 
@@ -72,7 +72,7 @@ public class ServerMethodsTest
                 ServerMethod.INBOX_REQUEST, ServerMethod.BOARDS_GET_MY_VOTES, ServerMethod.BOARDS_CREATE, ServerMethod.BOARDS_APPEND, ServerMethod.BOARDS_SEND,
                 ServerMethod.BOARDS_VOTE, ServerMethod.CHATS_CREATE, ServerMethod.CHATS_APPEND, ServerMethod.CHATS_JOIN, ServerMethod.CHATS_LEAVE,
                 ServerMethod.CHATS_SEND, ServerMethod.CHATS_REQUEST_JOIN, ServerMethod.CHATS_LIST_REQUESTS, ServerMethod.CHATS_DELETE_REQUEST,
-                ServerMethod.REPORTS_CREATE),
+                ServerMethod.REPORTS_CREATE, ServerMethod.BOTS_PRESS),
                 select(declaration -> declaration.requireAuthentication() && declaration.external() && !declaration.hostOnly()));
     }
 

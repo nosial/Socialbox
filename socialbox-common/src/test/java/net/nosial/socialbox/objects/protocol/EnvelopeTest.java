@@ -14,6 +14,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class EnvelopeTest
@@ -34,6 +35,40 @@ public class EnvelopeTest
         byte[] tampered = envelope.clone();
         tampered[20] ^= 1;
         assertCryptography(() -> Envelope.open(SealedEnvelope.fromBytes(tampered), key));
+    }
+
+    /**
+     * Envelopes are padded to Padmé lengths (the same lengths as rsocialbox's test), and other lengths are refused.
+     */
+    @Test
+    public void testPadding()
+    {
+        int[][] lengths = {{12, 12}, {13, 14}, {100, 104}, {1000, 1024}, {4097, 4352}, {65536, 65536}, {1_000_000, 1_015_808}};
+        for(int[] length : lengths)
+        {
+            assertEquals(length[1], Envelope.paddedLength(length[0]));
+        }
+
+        byte[] key = Cryptography.randomBytes(32);
+        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 7);
+        for(int size = 0; size < 600; size++)
+        {
+            SealedEnvelope sealed = Envelope.seal(header, key, new byte[size], null);
+            assertEquals(Envelope.paddedLength(12 + size) + Cryptography.SEAL_OVERHEAD, sealed.payload().length);
+            assertEquals(size, Envelope.open(sealed, key).body().length);
+        }
+
+        // An unpadded plaintext, a length that is not the sender's, and padding that is not zero
+        byte[] dirty = new byte[104];
+        dirty[3] = 96;
+        dirty[7] = 88;
+        assertEquals(88, Envelope.open(new SealedEnvelope(header, Cryptography.seal(key, dirty, header.encode())), key).body().length);
+        dirty[103] = 1;
+        for(byte[] plaintext : new byte[][]{new byte[8], Arrays.copyOf(dirty, 112), dirty})
+        {
+            SealedEnvelope sealed = new SealedEnvelope(header, Cryptography.seal(key, plaintext, header.encode()));
+            assertThrows(IllegalArgumentException.class, () -> Envelope.open(sealed, key));
+        }
     }
 
     @Test

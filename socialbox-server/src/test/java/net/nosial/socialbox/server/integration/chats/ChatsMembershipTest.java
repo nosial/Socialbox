@@ -1,5 +1,8 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.objects.chats.ChatServiceMessage;
+import net.nosial.socialbox.enums.chats.ChatServiceType;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.StandardError;
@@ -12,6 +15,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.CHATS)
 public class ChatsMembershipTest extends ChatTestSupport
 {
     @Test
@@ -46,11 +51,11 @@ public class ChatsMembershipTest extends ChatTestSupport
     @Test
     public void testParallelJoins()
     {
-        TestUser alice = this.register("alice", this.third);
+        TestUser alice = this.register("alice", this.home);
         ChatAddress chat = this.chat(alice, ChatSettings.group("Crowd", null));
         List<TestUser> joiners = this.registerAcross("joiner", 8);
         parallel(joiners.size(), index -> joiners.get(index).client().chats().join(chat));
-        TestUser bob = this.register("bob", this.fourth);
+        TestUser bob = this.register("bob", this.remote);
         List<SocialboxClient> sessions = parallel(3, index -> index == 0 ? bob.client() : this.signIn(bob.identity()));
         parallel(3, index ->
         {
@@ -74,9 +79,9 @@ public class ChatsMembershipTest extends ChatTestSupport
     @Test
     public void testJoinRequests()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser bob = this.register("bob", this.home);
-        TestUser carol = this.register("carol", this.remote);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.home);
         ChatSettings open = ChatSettings.group("Club", null);
         ChatAddress chat = this.chat(alice, new ChatSettings(open.title(), open.description(), open.posting(), SpaceJoin.INVITE, open.files(),
                 open.reactions(), open.slowMode(), open.history(), open.listed(), open.remote()));
@@ -89,7 +94,7 @@ public class ChatsMembershipTest extends ChatTestSupport
         assertThrows(SocialboxException.class, () -> carol.client().chats().listRequests(chat, 1));
         assertCleanAnswer("a stranger dismissing a request", () -> carol.client().chats().deleteRequest(chat, bob.address()));
         assertEquals(1, alice.client().chats().listRequests(chat, 1).items().size());
-        SocialboxClient anonymous = this.anonymous(this.remote, TransportType.TCP);
+        SocialboxClient anonymous = this.anonymous(this.home, TransportType.TCP);
         assertNoAccountRefusal(() -> anonymous.call(StandardMethod.CHATS_REQUEST_JOIN, AbstractMethods.parameters("chat", chat, "note",
                 "Anonymous"), Boolean.class));
 
@@ -99,16 +104,20 @@ public class ChatsMembershipTest extends ChatTestSupport
     }
 
     @Test
-    public void testRosterHistory()
+    public void testEveryReaderSeesTheSameJoinsAndLeaves()
     {
-        TestUser alice = this.register("alice", this.fourth);
-        TestUser bob = this.register("bob", this.third);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatAddress chat = this.chat(alice, ChatSettings.group("History", null));
         bob.client().chats().join(chat);
         bob.client().chats().leave(chat);
         bob.client().chats().join(chat);
-        int owner = eventually(() -> alice.client().chats().listRosterHistory(chat, null, 50).size(), size -> size >= 1);
-        eventually(() -> bob.client().chats().listRosterHistory(chat, null, 50).size(), size -> size == owner);
+        List<ChatServiceType> expected = List.of(ChatServiceType.JOINED, ChatServiceType.LEFT, ChatServiceType.JOINED);
+        for(TestUser reader : List.of(alice, bob))
+        {
+            eventually(() -> services(reader, chat).stream().filter(service -> service.peers().contains(bob.address())).map(ChatServiceMessage::type)
+                    .toList(), expected::equals);
+        }
     }
 
     @Test

@@ -1,7 +1,9 @@
 package net.nosial.socialbox.client.integration.history;
 
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.boards.BoardItemView;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS})
 public class ArchiveTest extends SocialboxTestCase
 {
     @Test

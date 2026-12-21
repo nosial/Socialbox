@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.p2p;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -9,6 +10,7 @@ import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.p2p.IceServer;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = {FunctionSet.CHATS, FunctionSet.P2P})
 public class P2pMethodsTest extends ChatTestSupport
 {
     @Test
@@ -39,15 +42,15 @@ public class P2pMethodsTest extends ChatTestSupport
     @Test
     public void testCallsAreSeenByMembers()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser bob = this.register("bob", this.third);
-        TestUser carol = this.register("carol", this.fourth);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.third);
         ChatAddress chat = alice.client().chats().create(uniqueName("calls"), ChatSettings.group("Calls", null)).chat();
         bob.client().chats().join(chat);
 
         assertCleanAnswer("a member reading a quiet call", () -> bob.client().p2p().getCall(chat));
         assertError(StandardError.FORBIDDEN, () -> carol.client().p2p().getCall(chat));
-        assertThrows(RuntimeException.class, () -> this.anonymous(this.remote, TransportType.HTTP).p2p().getCall(chat));
+        assertThrows(RuntimeException.class, () -> this.anonymous(this.home, TransportType.HTTP).p2p().getCall(chat));
     }
 
     @Test

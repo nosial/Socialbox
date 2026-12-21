@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.inbox;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
@@ -21,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.BOARDS)
 public class NotificationTest extends SocialboxTestCase
 {
     @Test

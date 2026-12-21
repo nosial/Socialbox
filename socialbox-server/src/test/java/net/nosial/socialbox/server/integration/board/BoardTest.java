@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.integration.board;
 
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.files.FileUpload;
 import net.nosial.socialbox.objects.files.FileReference;
@@ -8,8 +9,8 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.boards.TimelineItem;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.BOARDS)
 public class BoardTest extends SocialboxTestCase
 {
     @TempDir
@@ -76,8 +78,8 @@ public class BoardTest extends SocialboxTestCase
     @Test
     public void testParallelUsersFromEveryServer()
     {
-        int users = 2 * TestServers.ALL.size();
-        TestUser alice = this.register("alice", this.third);
+        int users = 2 * this.servers.size();
+        TestUser alice = this.register("alice", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("busy"), BoardSettings.community("Busy", null)).board();
         BoardItemView seed = alice.client().boards().post(board, "Vote here", null, List.of());
         List<TestUser> posters = this.registerAcross("poster", users);

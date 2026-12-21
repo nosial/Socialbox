@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.board;
 
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.objects.ResolvedLink;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS})
 public class PublicLinksTest extends ChatTestSupport
 {
     @TempDir

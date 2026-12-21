@@ -1,10 +1,15 @@
 package net.nosial.socialbox.classes.rpc;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
+import net.nosial.socialbox.classes.encoding.capnp.CapnpSchema;
+import net.nosial.socialbox.classes.encoding.capnp.StructSchema;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpStruct;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import org.capnproto.MessageBuilder;
+import org.capnproto.StructList;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -267,5 +272,47 @@ public class RpcStateTest
         assertEquals(StandardError.RATE_LIMITED, error.getError());
         assertEquals("Slow down", error.getMessage());
         assertEquals(3L, ((Map<?, ?>) error.getData()).get("retry_after"));
+    }
+
+    private static byte[] finish(int questionId)
+    {
+        StructSchema messages = CapnpSchema.get().struct("core.capnp:Messages");
+        StructSchema message = CapnpSchema.get().struct("capnp/rpc.capnp:Message");
+        StructSchema finish = CapnpSchema.get().struct("capnp/rpc.capnp:Finish");
+        MessageBuilder builder = new MessageBuilder();
+        StructList.Builder<CapnpStruct.Builder> list = builder.initRoot(messages.factory()).initList(messages.field("list"), 1);
+        list.get(0).initStruct(message.field("finish")).setLong(finish.field("questionId"), questionId);
+        return Capnp.pack(builder);
+    }
+
+    @Test
+    public void testAnEarlyFinishDoesNotFreeARunningCall() throws Exception
+    {
+        RpcState.Deferred running = RpcState.Results.deferred();
+        RpcState.Target<Void> core = (interfaceId, methodId, call) -> running;
+        RpcState.Target<Void> session = (interfaceId, methodId, call) -> RpcState.Results.capability(core);
+        // The session, its function set and one call
+        RpcState<Void> server = new RpcState<>(session, new RpcState.Limits(128, 3, 256, 64, 64, 1024), null);
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+
+        RpcState.Pending bootstrap = client.bootstrap();
+        RpcState.Pending core1 = client.call(bootstrap.pipeline(), RpcMethods.SESSION_INTERFACE, FunctionSet.CORE.getIndex(), (content, caps) -> {}, true);
+        RpcState.Pending first = client.call(core1.pipeline(0), CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        pump(client, server);
+        pump(server, client);
+        server.receive(read(finish(first.questionId())), null);
+
+        RpcState.Pending second = client.call(core1.pipeline(0), CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        pump(client, server);
+        pump(server, client);
+        assertEquals(StandardError.SERVER_UNAVAILABLE, failure(second.result()).getError());
+
+        running.complete(RpcState.Results.of(content -> RpcMethods.writeResults(StandardMethod.PING, true, content)));
+        pump(server, client);
+        assertTrue(first.result().isDone());
+        RpcState.Pending third = client.call(core1.pipeline(0), CORE, 0, (content, caps) -> RpcMethods.writeParams(StandardMethod.PING, Map.of(), content));
+        pump(client, server);
+        pump(server, client);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, third.result().get(1, TimeUnit.SECONDS).content()));
     }
 }

@@ -51,6 +51,18 @@ public class AccountStateTest
     }
 
     @Test
+    public void testGenesisTimeIsTheAccountsBirth()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        AccountLogEntry genesis = AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey());
+        AccountState state = AccountState.replay(ADDRESS, List.of(genesis));
+        AccountState later = state.apply(add(state, account, SigningKeyPair.generate().publicKey()));
+        assertEquals(genesis.time(), state.getGenesisTime());
+        assertEquals(genesis.time(), later.getGenesisTime());
+        assertEquals(0, AccountState.empty(ADDRESS).getGenesisTime());
+    }
+
+    @Test
     public void testOnlyTheAccountKeyWrites()
     {
         SigningKeyPair account = SigningKeyPair.generate();

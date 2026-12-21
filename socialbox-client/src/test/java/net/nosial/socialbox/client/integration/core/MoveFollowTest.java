@@ -2,10 +2,12 @@ package net.nosial.socialbox.client.integration.core;
 
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.MovingMethods;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -16,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+@Servers(FunctionSet.INBOX)
 public class MoveFollowTest extends SocialboxTestCase
 {
     @Test
@@ -27,7 +30,7 @@ public class MoveFollowTest extends SocialboxTestCase
         byte[] accountId = carol.client().contacts().resolve(alice.address()).getAccountId();
 
         PeerAddress next = randomAddress("alice", this.remote);
-        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, challengeHandler(null, null)));
+        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, registrationHandler(next.domain())));
         assertNotNull(moved);
 
         eventually(() ->

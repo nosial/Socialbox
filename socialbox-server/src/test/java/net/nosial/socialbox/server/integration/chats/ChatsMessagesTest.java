@@ -1,6 +1,7 @@
 package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -11,6 +12,7 @@ import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.CHATS)
 public class ChatsMessagesTest extends ChatTestSupport
 {
     @Test
@@ -51,7 +54,7 @@ public class ChatsMessagesTest extends ChatTestSupport
                 assertTrue(page.get(i).seq() < page.get(i - 1).seq(), "history is not newest first");
             }
 
-            page.forEach(view -> seen.add(view.message().messageUuid()));
+            written(page).forEach(view -> seen.add(view.message().messageUuid()));
             before = page.getLast().seq();
         }
 
@@ -61,21 +64,21 @@ public class ChatsMessagesTest extends ChatTestSupport
     @Test
     public void testChangesOnlyForReaders()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser bob = this.register("bob", this.third);
-        TestUser carol = this.register("carol", this.fourth);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.third);
         ChatAddress chat = alice.client().chats().create(uniqueName("changes"), ChatSettings.group("Changes", null)).chat();
         bob.client().chats().join(chat);
         alice.client().chats().send(chat, ChatContent.text("Secret enough"), null);
 
         ChatChanges first = bob.client().chats().listChanges(chat, 0, 50);
-        assertTrue(first.messages().stream().anyMatch(view -> "Secret enough".equals(view.content().text())));
+        assertTrue(first.messages().stream().anyMatch(view -> view.content() != null && "Secret enough".equals(view.content().text())));
         ChatMessage next = alice.client().chats().send(chat, ChatContent.text("Next"), null);
         ChatChanges second = bob.client().chats().listChanges(chat, first.cursor(), 50);
         assertTrue(second.cursor() > first.cursor());
-        assertEquals(List.of(next.messageUuid()), second.messages().stream().map(view -> view.message().messageUuid()).toList());
+        assertEquals(List.of(next.messageUuid()), written(second.messages()).stream().map(view -> view.message().messageUuid()).toList());
 
-        for(SocialboxClient outsider : List.of(carol.client(), this.anonymous(this.remote, TransportType.HTTP)))
+        for(SocialboxClient outsider : List.of(carol.client(), this.anonymous(this.home, TransportType.HTTP)))
         {
             assertTrue(outsider.chats().listChanges(chat, 0, 50).messages().isEmpty(), "an outsider read the chat");
         }
@@ -103,12 +106,12 @@ public class ChatsMessagesTest extends ChatTestSupport
     @Test
     public void testSendNeedsAMembership()
     {
-        TestUser alice = this.register("alice", this.third);
-        TestUser bob = this.register("bob", this.fourth);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         ChatAddress chat = alice.client().chats().create(uniqueName("closed"), ChatSettings.group("Closed", null)).chat();
         assertError(StandardError.FORBIDDEN, () -> bob.client().chats().send(chat, ChatContent.text("Not yet"), null));
         ChatAddress ghost = ChatAddress.parse(chat.toString().replace(chat.name(), uniqueName("ghost")));
         assertThrows(SocialboxException.class, () -> bob.client().chats().send(ghost, ChatContent.text("Nobody"), null));
-        assertTrue(alice.client().chats().listHistory(chat, null, 10).isEmpty());
+        assertTrue(written(alice.client().chats().listHistory(chat, null, 10)).isEmpty());
     }
 }

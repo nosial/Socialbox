@@ -3,6 +3,8 @@ package net.nosial.socialbox.server.integration.core;
 import net.nosial.socialbox.classes.cryptography.ContentSignature;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -23,6 +25,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.BOTS)
 public class RemotePeerTest extends SocialboxTestCase
 {
     @Test

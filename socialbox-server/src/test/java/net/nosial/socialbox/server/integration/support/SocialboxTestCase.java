@@ -10,6 +10,7 @@ import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
+import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -84,11 +85,15 @@ public abstract class SocialboxTestCase
     @BeforeEach
     public void pickServers(TestInfo info)
     {
-        this.servers = TestServers.shuffled(info.getTestClass().map(Class::getName).orElse("") + "#" + info.getTestMethod().map(Method::getName).orElse(""));
-        this.home = this.servers.get(0);
-        this.remote = this.servers.get(1);
-        this.third = this.servers.get(2);
-        this.fourth = this.servers.get(3);
+        Class<?> type = info.getTestClass().orElseThrow();
+        Method method = info.getTestMethod().orElseThrow();
+        Servers needs = method.isAnnotationPresent(Servers.class) ? method.getAnnotation(Servers.class) : type.getAnnotation(Servers.class);
+        TestServers.Pick pick = TestServers.pick(type.getName() + "#" + method.getName(), needs);
+        this.servers = pick.matching();
+        this.home = pick.all().get(0);
+        this.remote = pick.all().get(1);
+        this.third = pick.all().get(2);
+        this.fourth = pick.all().get(3);
     }
 
     protected List<TestUser> registerAcross(String prefix, int count)
@@ -157,7 +162,7 @@ public abstract class SocialboxTestCase
         SocialboxClient client = this.track(SocialboxClient.builder()
                 .identity(identity)
                 .transport(transport)
-                .challengeHandler(challengeHandler(null, null))
+                .challengeHandler(registrationHandler(domain))
                 .connect());
         return new TestUser(identity, client);
     }
@@ -178,6 +183,12 @@ public abstract class SocialboxTestCase
         return client;
     }
 
+    protected static ChallengeHandlerInterface registrationHandler(String domain)
+    {
+        ChallengeHandlerInterface handler = challengeHandler(null, null);
+        return challenge -> challenge.flag() == SessionFlag.VER_INVITATION ? TestServers.invitationCode(domain) : handler.answer(challenge);
+    }
+
     protected static ChallengeHandlerInterface challengeHandler(String password, byte[] otpSecret)
     {
         return challengeHandler(password, otpSecret, 0);
@@ -190,7 +201,8 @@ public abstract class SocialboxTestCase
             case NONE -> "";
             case PASSWORD -> password;
             case OTP -> otpSecret == null ? null : Totp.generate(otpSecret, System.currentTimeMillis() / 1000L + (long) stepOffset * Totp.PERIOD);
-            case TEXT -> InformationFieldName.DISPLAY_NAME.getName().equals(challenge.parameters().get("field")) ? DISPLAY_NAME : null;
+            case TEXT -> challenge.parameters() != null && InformationFieldName.DISPLAY_NAME.getName().equals(challenge.parameters().get("field")) ?
+                    DISPLAY_NAME : null;
         };
     }
 

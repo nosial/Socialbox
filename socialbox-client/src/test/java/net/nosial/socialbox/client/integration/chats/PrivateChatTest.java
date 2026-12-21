@@ -1,5 +1,8 @@
 package net.nosial.socialbox.client.integration.chats;
 
+import net.nosial.socialbox.client.integration.support.Servers;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
@@ -26,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.CHATS, privateSpaces = true)
 public class PrivateChatTest extends ChatTestSupport
 {
     @Test
@@ -42,9 +46,10 @@ public class PrivateChatTest extends ChatTestSupport
         bob.client().chats().send(chat, ChatContent.text("Indeed"), hello.messageUuid());
         bob.client().chats().react(chat, hello.messageUuid(), "🔒");
         PrivateChatView view = alice.client().chats().readPrivate(chat);
-        assertEquals(2, view.messages().size());
+        List<ChatMessageView> written = written(view.messages());
+        assertEquals(2, written.size());
         assertEquals(SpaceRole.MEMBER, view.state().roleOf(bob.address()));
-        assertEquals(Map.of("🔒", 1L), view.messages().getFirst().reactions());
+        assertEquals(Map.of("🔒", 1L), written.getFirst().reactions());
 
         // The origin cannot read or even list the chat without the key
         SocialboxClient stranger = this.anonymous(this.home, TransportType.TCP);
@@ -57,20 +62,16 @@ public class PrivateChatTest extends ChatTestSupport
         assertError(StandardError.ACCESS_INVALID, () -> bob.client().chats().readPrivate(chat));
     }
 
-    /**
-     * A private chat hosted on sugar.com gets a member from each other server, then everyone posts at the same time.
-     * Every member decrypts the same complete history.
-     */
     @Test
     public void testMembersFromEveryServer()
     {
         int messages = 3;
-        TestUser alice = this.register("alice", this.fourth);
-        ChatAddress chat = alice.client().chats().createPrivate(this.fourth, ChatSettings.privateGroup("Everywhere", null));
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().createPrivate(TestServers.SUGAR, ChatSettings.privateGroup("Everywhere", null));
         List<TestUser> members = new ArrayList<>(List.of(alice));
-        for(String domain : TestServers.ALL)
+        for(String domain : this.servers)
         {
-            if(!domain.equals(this.fourth))
+            if(!domain.equals(this.home))
             {
                 TestUser member = this.register("member", domain);
                 alice.client().chats().invite(chat, member.address());
@@ -92,7 +93,7 @@ public class PrivateChatTest extends ChatTestSupport
         parallel(members.size(), index ->
         {
             PrivateChatView view = members.get(index).client().chats().readPrivate(chat);
-            assertEquals(members.size() * messages, view.messages().size());
+            assertEquals(members.size() * messages, written(view.messages()).size());
             for(TestUser member : members)
             {
                 assertNotEquals(SpaceRole.VISITOR, view.state().roleOf(member.address()));

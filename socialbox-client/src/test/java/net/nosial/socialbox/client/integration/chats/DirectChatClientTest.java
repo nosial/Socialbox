@@ -3,7 +3,9 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -20,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers({FunctionSet.INBOX, FunctionSet.CHATS})
 public class DirectChatClientTest extends ChatTestSupport
 {
 

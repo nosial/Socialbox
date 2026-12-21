@@ -3,8 +3,10 @@ package net.nosial.socialbox.client.integration.chats;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
@@ -34,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.BOARDS, FunctionSet.CHATS}, privateSpaces = true)
 public class PrivateGovernanceTest extends ChatTestSupport
 {
     @Test

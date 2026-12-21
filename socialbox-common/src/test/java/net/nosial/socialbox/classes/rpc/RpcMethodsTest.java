@@ -4,8 +4,15 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardMethod;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -26,6 +33,26 @@ public class RpcMethodsTest
             assertEquals(RpcMethods.parameterClass(method), entry.parameterType(), method.getName());
             assertTrue(places.add(entry.interfaceId() + "/" + entry.ordinal()), method.getName());
         }
+    }
+
+    @Test
+    public void testMethodsAreNumberedAsTheSchemasNumberThem() throws IOException
+    {
+        // Both ends of a Java connection share StandardMethod's order, so only the schemas tell when it is wrong
+        Map<String, Integer> schema = new TreeMap<>();
+        Matcher matcher = Pattern.compile("(?m)^\\s+(\\w+) @(\\d+) \\w+Methods\\.").matcher(Files.readString(Path.of("src/main/capnp/interfaces.capnp")));
+        while(matcher.find())
+        {
+            schema.put(matcher.group(1), Integer.parseInt(matcher.group(2)));
+        }
+
+        Map<String, Integer> java = new TreeMap<>();
+        for(StandardMethod method : StandardMethod.values())
+        {
+            java.put(method.getName(), RpcMethods.entry(method).ordinal());
+        }
+
+        assertEquals(schema, java);
     }
 
     @Test

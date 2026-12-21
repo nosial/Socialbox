@@ -1,5 +1,7 @@
 package net.nosial.socialbox.client.integration.inbox;
 
+import net.nosial.socialbox.client.integration.support.Servers;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.accounts.Witness;
@@ -38,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class InboxVerificationTest extends SocialboxTestCase
 {
     @Test
@@ -118,7 +121,7 @@ public class InboxVerificationTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.home);
         TestUser bob = this.register("bob", this.home);
-        FileReference elsewhere = new FileReference("carol@" + this.remote, UUID.randomUUID(), new byte[32], "x", "text/plain", 1, 65536);
+        FileReference elsewhere = new FileReference("carol@" + this.remote, UUID.randomUUID(), new byte[32], "x", "text/plain", 1, 262144, new byte[32]);
         assertThrows(IllegalArgumentException.class, () -> alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "x", "x").withAttachments(List.of(elsewhere))));
 
         Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();

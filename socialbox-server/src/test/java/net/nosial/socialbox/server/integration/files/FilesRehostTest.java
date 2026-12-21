@@ -24,6 +24,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class FilesRehostTest extends SocialboxTestCase
 {
@@ -50,16 +51,24 @@ public class FilesRehostTest extends SocialboxTestCase
         TestUser bob = this.register("bob", this.remote);
         FileEntry mine = this.upload(alice, "mine");
         FileEntry theirs = this.upload(bob, "theirs");
-        PeerAddress next = randomAddress("alice", this.remote);
-        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, challengeHandler(null, null)));
 
+        // Another account that moved there first cannot take the uuid, since it does not carry its prefix
+        TestUser mallory = this.register("mallory", this.home);
+        PeerAddress mallorysNext = randomAddress("mallory", this.remote);
+        SocialboxClient squatter = this.track(mallory.client().moving().moveTo(mallory.identity(), mallorysNext, registrationHandler(mallorysNext.domain())));
+        assertError(StandardError.FORBIDDEN, () -> rehost(squatter, mine.reference()));
+
+        PeerAddress next = randomAddress("alice", this.remote);
+        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, registrationHandler(next.domain())));
+
+        assertThrows(IllegalArgumentException.class, () -> moved.files().rehost(mine.reference(), this.directory.resolve("theirs")));
         moved.files().rehost(mine.reference(), this.directory.resolve("mine"));
         assertEquals(next, moved.files().getInfo(mine.reference().fileUuid()).owner());
         assertError(StandardError.CONFLICT, () -> rehost(moved, mine.reference()));
 
         FileReference stolen = new FileReference(this.remote, theirs.reference().fileUuid(), mine.reference().key(), "stolen", "text/plain",
-                mine.reference().size(), mine.reference().chunkSize());
-        assertError(StandardError.CONFLICT, () -> rehost(moved, stolen));
+                mine.reference().size(), mine.reference().chunkSize(), mine.reference().hash());
+        assertError(StandardError.FORBIDDEN, () -> rehost(moved, stolen));
         assertEquals(bob.address(), bob.client().files().getInfo(theirs.reference().fileUuid()).owner());
         assertArrayEquals(Files.readAllBytes(this.directory.resolve("theirs")), bob.client().files().downloadBytes(theirs.reference()));
     }

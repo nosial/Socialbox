@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -9,6 +10,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.DirectChatInfo;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.CHATS)
 public class ChatsDirectTest extends ChatTestSupport
 {
     @Test
@@ -40,9 +43,9 @@ public class ChatsDirectTest extends ChatTestSupport
     @Test
     public void testChatsAreTheAccountsOwn()
     {
-        TestUser alice = this.register("alice", this.third);
-        TestUser bob = this.register("bob", this.third);
-        TestUser carol = this.register("carol", this.third);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser carol = this.register("carol", this.home);
         UUID chat = Uuids.generate();
         open(alice.client(), chat, bob.address());
 
@@ -50,8 +53,8 @@ public class ChatsDirectTest extends ChatTestSupport
         assertTrue(list(carol.client()).stream().noneMatch(info -> info.chatUuid().equals(chat)));
         assertTrue(list(alice.client()).stream().anyMatch(info -> info.chatUuid().equals(chat)));
 
-        SocialboxClient visitor = this.register("visitor", this.fourth).client().forDomain(this.third);
-        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.third, TransportType.TCP)))
+        SocialboxClient visitor = this.register("visitor", this.remote).client().forDomain(this.home);
+        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.home, TransportType.TCP)))
         {
             assertNoAccountRefusal(() -> list(caller));
             assertNoAccountRefusal(() -> close(caller, chat));
@@ -63,8 +66,8 @@ public class ChatsDirectTest extends ChatTestSupport
     @Test
     public void testParallelOpensMakeOneChat()
     {
-        TestUser alice = this.register("alice", this.fourth);
-        TestUser bob = this.register("bob", this.home);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
         List<SocialboxClient> sessions = parallel(4, index -> index == 0 ? alice.client() : this.signIn(alice.identity()));
         List<UUID> chats = List.of(Uuids.generate(), Uuids.generate(), Uuids.generate(), Uuids.generate());
         List<String> outcomes = parallel(4, index ->
@@ -91,7 +94,7 @@ public class ChatsDirectTest extends ChatTestSupport
     @Test
     public void testAcks()
     {
-        TestUser alice = this.register("alice", this.remote);
+        TestUser alice = this.register("alice", this.home);
         for(long position : new long[]{-1, 0, 1, Long.MAX_VALUE})
         {
             assertCleanAnswer("an ack at " + position, () -> alice.client().call(StandardMethod.CHATS_ACK, Map.of("position", position), Boolean.class));

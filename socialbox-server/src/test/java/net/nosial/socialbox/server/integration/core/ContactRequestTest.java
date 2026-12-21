@@ -4,6 +4,7 @@ import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -14,6 +15,7 @@ import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.inbox.InboxSettings;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -21,8 +23,10 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class ContactRequestTest extends SocialboxTestCase
 {
     private static final int REQUESTS_PER_PAIR = 3;
@@ -139,6 +143,23 @@ public class ContactRequestTest extends SocialboxTestCase
         assertTrue(ask(alice, bob.address(), passFor(alice, bob.address(), revoked), null));
         bob.client().inbox().sync();
         assertTrue(bob.client().contacts().listRequests().isEmpty());
+    }
+
+    @Test
+    public void testRevokingASessionReissuesItsGrants()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        var other = this.signIn(alice.identity());
+        other.requireKeyRing();
+        TrustGrant first = other.contacts().grant(bob.address(), List.of(TrustScope.CONTACT), 0);
+        alice.client().revokeSession(alice.identity(), other.getIdentityKeyPair().publicKey());
+
+        // The grant the revoked session signed lapses, so the revoking device hands bob a new one with the same scopes
+        TrustGrant next = alice.client().contacts().issued(bob.address());
+        assertNotEquals(first.grantUuid(), next.grantUuid());
+        assertEquals(alice.client().getIdentityKeyPair().publicKey(), next.signer());
+        assertEquals(first.scopes(), next.scopes());
     }
 
     @Test

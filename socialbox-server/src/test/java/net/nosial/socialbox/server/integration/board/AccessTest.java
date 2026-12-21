@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.board;
 
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.boards.BoardSort;
@@ -19,6 +21,7 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import java.util.Map;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS}, privateSpaces = true)
 public class AccessTest extends SocialboxTestCase
 {
     @Test

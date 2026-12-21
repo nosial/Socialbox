@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.classes.cryptography.Totp;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(openRegistration = true)
 public class RegistrationTest extends SocialboxTestCase
 {
     @Test
@@ -42,7 +44,7 @@ public class RegistrationTest extends SocialboxTestCase
         for(Challenge challenge : state.challenges())
         {
             assertNotNull(challenge.method(), challenge.flag().name());
-            assertNotNull(challenge.input().label(), challenge.flag().name());
+            assertNotNull(challenge.input().type(), challenge.flag().name());
         }
 
         assertError(StandardError.AUTHENTICATION_REQUIRED, () -> client.settings().listSessions());

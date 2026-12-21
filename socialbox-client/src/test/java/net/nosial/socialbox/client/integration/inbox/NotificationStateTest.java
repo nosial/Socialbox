@@ -1,10 +1,12 @@
 package net.nosial.socialbox.client.integration.inbox;
 
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.NotificationsMethods;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationStack;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.notifications.NotificationActionType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -20,6 +22,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.BOARDS)
 public class NotificationStateTest extends SocialboxTestCase
 {
     @Test

@@ -1,7 +1,9 @@
 package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.StandardError;
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+@Servers(home = FunctionSet.CHATS)
 public class MaliciousChatTest extends ChatTestSupport
 {
     @Test

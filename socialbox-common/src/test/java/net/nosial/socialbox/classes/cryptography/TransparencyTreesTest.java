@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,5 +89,24 @@ public class TransparencyTreesTest
         one.put(keys.get(5), keys.get(6));
         assertTrue(SparseMerkleMap.verify(one.root(), keys.get(5), keys.get(6), one.prove(keys.get(5))));
         assertEquals(0, one.prove(keys.get(5)).size());
+    }
+
+    @Test
+    public void testMapCacheStaysCurrent()
+    {
+        Map<String, byte[]> keysAndValues = new HashMap<>();
+        SparseMerkleMap map = new SparseMerkleMap();
+        for(int i = 0; i < 120; i++)
+        {
+            byte[] key = Cryptography.hash(("key " + (i % 3 == 2 ? i / 2 : i) / 2).getBytes(StandardCharsets.UTF_8));
+            key[31] = (byte) (i % 2);
+            map.put(key, Cryptography.hash(("value " + i).getBytes(StandardCharsets.UTF_8)));
+            keysAndValues.put(HexFormat.of().formatHex(key), map.get(key));
+
+            SparseMerkleMap fresh = new SparseMerkleMap();
+            keysAndValues.forEach((name, value) -> fresh.put(HexFormat.of().parseHex(name), value));
+            assertArrayEquals(fresh.root(), map.root(), "step " + i);
+            assertTrue(SparseMerkleMap.verify(map.root(), key, map.get(key), map.prove(key)));
+        }
     }
 }

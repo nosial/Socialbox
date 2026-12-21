@@ -3,10 +3,13 @@ package net.nosial.socialbox.client.integration.core;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.ServerResolver;
 import net.nosial.socialbox.client.classes.stores.MemoryHostKeyStore;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
+import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
+import net.nosial.socialbox.enums.FunctionSet;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -15,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+@Servers(home = FunctionSet.INBOX)
 public class ClientOptionsTest extends SocialboxTestCase
 {
     @Test
@@ -46,9 +50,10 @@ public class ClientOptionsTest extends SocialboxTestCase
     {
         IdentityFile identity = IdentityFile.generate(randomAddress("carol", this.remote));
         MemoryHostKeyStore own = new MemoryHostKeyStore();
+        TestServers.invitationCode(this.remote);
         ServerResolver shared = ServerResolver.getDefault();
         shared.getHostKeyStore().setPinnedKeys(this.remote, List.of());
-        this.track(SocialboxClient.builder().identity(identity).hostKeyStore(own).challengeHandler(challengeHandler(null, null)).connect());
+        this.track(SocialboxClient.builder().identity(identity).hostKeyStore(own).challengeHandler(registrationHandler(this.remote)).connect());
         assertFalse(own.getPinnedKeys(this.remote).isEmpty());
         assertEquals(List.of(), shared.getHostKeyStore().getPinnedKeys(this.remote));
     }

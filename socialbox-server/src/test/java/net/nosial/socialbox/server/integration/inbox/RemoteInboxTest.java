@@ -1,8 +1,9 @@
 package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
-import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class RemoteInboxTest extends SocialboxTestCase
 {
     @TempDir
@@ -77,14 +79,14 @@ public class RemoteInboxTest extends SocialboxTestCase
     @Test
     public void testEveryServerPair()
     {
-        int servers = TestServers.ALL.size();
-        List<TestUser> senders = parallel(servers, index -> this.register("sender", TestServers.ALL.get(index)));
-        List<TestUser> recipients = parallel(servers, index -> this.register("recipient", TestServers.ALL.get(index)));
+        int servers = this.servers.size();
+        List<TestUser> senders = parallel(servers, index -> this.register("sender", this.servers.get(index)));
+        List<TestUser> recipients = parallel(servers, index -> this.register("recipient", this.servers.get(index)));
 
         List<SendResult> sent = parallel(servers, index ->
         {
-            List<TestUser> foreign = recipients.stream().filter(recipient -> !recipient.address().domain().equals(TestServers.ALL.get(index))).toList();
-            return senders.get(index).client().inbox().send(MailDraft.mail(foreign.stream().map(TestUser::address).toList(), "Hello", "From " + TestServers.ALL.get(index)));
+            List<TestUser> foreign = recipients.stream().filter(recipient -> !recipient.address().domain().equals(this.servers.get(index))).toList();
+            return senders.get(index).client().inbox().send(MailDraft.mail(foreign.stream().map(TestUser::address).toList(), "Hello", "From " + this.servers.get(index)));
         });
 
         parallel(servers, index ->
@@ -93,7 +95,7 @@ public class RemoteInboxTest extends SocialboxTestCase
             List<MailboxEntry> entries = eventually(() -> recipient.client().inbox().sync(), all -> all.size() >= servers - 1, 30_000L);
             assertEquals(servers - 1, entries.size());
             assertTrue(entries.stream().allMatch(entry -> entry.verification().isVerified()));
-            assertEquals(TestServers.ALL.stream().filter(domain -> !domain.equals(TestServers.ALL.get(index))).sorted().toList(),
+            assertEquals(this.servers.stream().filter(domain -> !domain.equals(this.servers.get(index))).sorted().toList(),
                     entries.stream().map(entry -> entry.item().origin()).sorted().toList());
             return null;
         });

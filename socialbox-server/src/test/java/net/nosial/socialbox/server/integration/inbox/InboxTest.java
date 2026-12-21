@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Servers(FunctionSet.INBOX)
 public class InboxTest extends SocialboxTestCase
 {
     @Test

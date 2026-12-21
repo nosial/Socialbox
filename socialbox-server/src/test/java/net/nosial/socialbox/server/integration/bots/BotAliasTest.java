@@ -2,7 +2,9 @@ package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.SocialboxBot;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
@@ -41,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.CHATS}, home = {FunctionSet.BOARDS, FunctionSet.BOTS})
 public class BotAliasTest extends ChatTestSupport
 {
     private static final Alias JOHN = new Alias("john@telegram.org", "John", "telegram");
@@ -88,7 +91,7 @@ public class BotAliasTest extends ChatTestSupport
         owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX, BotFeature.ALIASES));
         ChatMessage sent = eventually(() -> bot.chats().send(chat, ChatContent.text("As John").withAlias(JOHN), null), Objects::nonNull, 20_000L);
 
-        ChatMessageView seen = owner.client().chats().listHistory(chat, null, 20).stream().filter(view -> Objects.equals(view.message().messageUuid(),
+        ChatMessageView seen = owner.client().chats().listHistory(chat, null, 20).stream().filter(view -> !view.isService() && Objects.equals(view.message().messageUuid(),
                 sent.messageUuid())).findFirst().orElseThrow();
         assertEquals(address, seen.message().author());
         assertEquals(JOHN, seen.content().alias());

@@ -2,10 +2,12 @@ package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers({FunctionSet.INBOX, FunctionSet.CHATS})
 public class DirectChatTest extends ChatTestSupport
 {
     @Test
@@ -145,6 +148,22 @@ public class DirectChatTest extends ChatTestSupport
         DirectChat unwanted = carol.client().chats().startDirect(alice.address());
         assertNotNull(unwanted);
         assertError(StandardError.NOT_FOUND, () -> carol.client().chats().sendDirect(Uuids.generate(), ChatContent.text("Spam"), null));
+    }
+
+    @Test
+    public void testMessagesSentBeforeAcceptingArriveAtOnce()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        DirectChat chat = alice.client().chats().startDirect(bob.address());
+        alice.client().chats().sendDirect(chat.chatUuid(), ChatContent.text("Are you there?"), null);
+        OpenedMessage invitation = this.awaitMessage(bob, InboxMessageType.CHAT_INVITE);
+
+        long accepted = System.currentTimeMillis();
+        bob.client().chats().acceptInvite(invitation);
+        this.awaitMessages(bob.client(), chat.chatUuid(), 1);
+        long waited = System.currentTimeMillis() - accepted;
+        assertTrue(waited < 10_000, "the message waited for its backoff (" + waited + " ms)");
     }
 
     private DirectChat start(TestUser alice, TestUser bob)

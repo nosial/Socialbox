@@ -2,6 +2,7 @@ package net.nosial.socialbox.classes.cryptography;
 
 import static net.nosial.socialbox.ErrorAssert.assertCryptography;
 
+import net.nosial.socialbox.enums.shareables.MediaType;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -27,24 +28,87 @@ public class FileCryptographyTest
             byte[] plaintext = Cryptography.randomBytes(size);
             byte[] key = FileCryptography.generateKey();
             UUID fileUuid = UUID.randomUUID();
+            FileCryptography.Digest digest = FileCryptography.digest(plaintext, CHUNK_SIZE);
             List<byte[]> chunks = seal(key, fileUuid, plaintext);
             long count = FileCryptography.chunkCount(size, CHUNK_SIZE);
             int finalSize = FileCryptography.finalChunkSealedSize(size, CHUNK_SIZE);
             assertEquals(count, chunks.size());
             assertTrue(FileCryptography.isWellFormedFinalChunk(finalSize, CHUNK_SIZE), "size " + size);
 
+            byte[] last = FileCryptography.openLast(key, fileUuid, size, CHUNK_SIZE, digest.hash(), chunks.getLast());
             long total = 0;
             ByteArrayOutputStream opened = new ByteArrayOutputStream();
             for(int i = 0; i < chunks.size(); i++)
             {
                 assertEquals(FileCryptography.sealedChunkSize(i, count, CHUNK_SIZE, finalSize), chunks.get(i).length);
                 total += chunks.get(i).length;
-                opened.writeBytes(FileCryptography.openChunk(key, fileUuid, i, i == count - 1, CHUNK_SIZE, chunks.get(i)));
+                if(i < count - 1)
+                {
+                    byte[] chunk = FileCryptography.openChunk(key, fileUuid, i, false, CHUNK_SIZE, chunks.get(i));
+                    FileCryptography.requireChunk(last, size, CHUNK_SIZE, i, chunk);
+                    opened.writeBytes(chunk);
+                }
             }
 
+            opened.writeBytes(FileCryptography.tail(last, size, CHUNK_SIZE));
             assertEquals(FileCryptography.sealedFileSize(count, CHUNK_SIZE, finalSize), total);
             assertArrayEquals(plaintext, opened.toByteArray());
         }
+    }
+
+    @Test
+    public void testIndex() throws Exception
+    {
+        byte[] plaintext = Cryptography.randomBytes(3 * CHUNK_SIZE + 10);
+        byte[] key = FileCryptography.generateKey();
+        UUID fileUuid = UUID.randomUUID();
+        List<byte[]> chunks = seal(key, fileUuid, plaintext);
+        FileCryptography.Digest digest = FileCryptography.digest(plaintext, CHUNK_SIZE);
+        java.nio.file.Path source = java.nio.file.Files.createTempFile("file-cryptography", ".bin");
+        try
+        {
+            java.nio.file.Files.write(source, plaintext);
+            assertArrayEquals(digest.last(), FileCryptography.digest(source, CHUNK_SIZE).last());
+        }
+        finally
+        {
+            java.nio.file.Files.delete(source);
+        }
+
+        assertCryptography(() -> FileCryptography.openLast(key, fileUuid, plaintext.length, CHUNK_SIZE, Cryptography.hash(new byte[]{1}), chunks.getLast()));
+        assertCryptography(() -> FileCryptography.openLast(key, fileUuid, plaintext.length + 1, CHUNK_SIZE, digest.hash(), chunks.getLast()));
+
+        byte[] last = FileCryptography.openLast(key, fileUuid, plaintext.length, CHUNK_SIZE, digest.hash(), chunks.getLast());
+        byte[] first = Arrays.copyOfRange(plaintext, 0, CHUNK_SIZE);
+        byte[] second = Arrays.copyOfRange(plaintext, CHUNK_SIZE, 2 * CHUNK_SIZE);
+        FileCryptography.requireChunk(last, plaintext.length, CHUNK_SIZE, 0, first);
+        assertCryptography(() -> FileCryptography.requireChunk(last, plaintext.length, CHUNK_SIZE, 1, first));
+        second[5] ^= 1;
+        assertCryptography(() -> FileCryptography.requireChunk(last, plaintext.length, CHUNK_SIZE, 1, second));
+        assertCryptography(() -> FileCryptography.requireChunk(last, plaintext.length, CHUNK_SIZE, 3, first));
+    }
+
+    @Test
+    public void testChunkSizes()
+    {
+        int small = FileCryptography.CHUNK_SIZES[0];
+        int middle = FileCryptography.CHUNK_SIZES[1];
+        int large = FileCryptography.CHUNK_SIZES[2];
+        assertEquals(small, FileCryptography.chooseChunkSize(1000, MediaType.VOICE));
+        assertEquals(middle, FileCryptography.chooseChunkSize(1000, MediaType.VIDEO));
+        assertEquals(large, FileCryptography.chooseChunkSize(1000, null));
+        assertEquals(large, FileCryptography.chooseChunkSize(1000, MediaType.UNKNOWN));
+
+        long most = (2L * small - 4) / FileCryptography.HASH_LENGTH * small;
+        assertTrue(FileCryptography.indexFits(most, small));
+        assertFalse(FileCryptography.indexFits(most + small, small));
+        assertEquals(middle, FileCryptography.chooseChunkSize(most + small, MediaType.VOICE));
+        assertTrue(FileCryptography.isWellFormedFinalChunk(FileCryptography.finalChunkSealedSize(most, small), small));
+        assertCryptography(() -> FileCryptography.chooseChunkSize(Long.MAX_VALUE / 2, null));
+
+        assertTrue(FileCryptography.isAllowedChunkSize(small));
+        assertFalse(FileCryptography.isAllowedChunkSize(CHUNK_SIZE));
+        assertFalse(FileCryptography.isAllowedChunkSize(2 * large));
     }
 
     @Test
@@ -56,7 +120,6 @@ public class FileCryptographyTest
 
         assertCryptography(() -> FileCryptography.openChunk(key, UUID.randomUUID(), 0, false, CHUNK_SIZE, chunks.get(0)));
         assertCryptography(() -> FileCryptography.openChunk(key, fileUuid, 1, false, CHUNK_SIZE, chunks.get(0)));
-        // Truncation by presenting chunk 1 as the last one fails
         assertCryptography(() -> FileCryptography.openChunk(key, fileUuid, 1, true, CHUNK_SIZE, chunks.get(1)));
         assertCryptography(() -> FileCryptography.openChunk(FileCryptography.generateKey(), fileUuid, 0, false, CHUNK_SIZE, chunks.get(0)));
 
@@ -71,7 +134,7 @@ public class FileCryptographyTest
         byte[] key = FileCryptography.generateKey();
         UUID fileUuid = UUID.randomUUID();
         assertCryptography(() -> FileCryptography.sealChunk(key, fileUuid, 0, false, CHUNK_SIZE, new byte[CHUNK_SIZE - 1]));
-        assertCryptography(() -> FileCryptography.sealChunk(key, fileUuid, 0, true, CHUNK_SIZE, new byte[CHUNK_SIZE]));
+        assertCryptography(() -> FileCryptography.sealChunk(key, fileUuid, 0, true, CHUNK_SIZE, new byte[2 * CHUNK_SIZE]));
 
         assertTrue(FileCryptography.isWellFormedFinalChunk(256 + 28, CHUNK_SIZE));
         assertTrue(FileCryptography.isWellFormedFinalChunk(2L * CHUNK_SIZE + 28, CHUNK_SIZE));
@@ -80,27 +143,16 @@ public class FileCryptographyTest
         assertFalse(FileCryptography.isWellFormedFinalChunk(128 + 28, CHUNK_SIZE));
     }
 
-    /**
-     * Seals the given plaintext into a list of encrypted chunks.
-     *
-     * The plaintext is divided into chunks of a fixed size, determined by the constant {@code CHUNK_SIZE}.
-     * Each chunk is sealed individually using the {@link FileCryptography#sealChunk} method.
-     * The last chunk may be smaller than the standard chunk size and is appropriately handled.
-     *
-     * @param key The key to encrypt the chunks.
-     * @param fileUuid The unique identifier of the file being sealed.
-     * @param plaintext The full plaintext data to be encrypted.
-     * @return A list of sealed (encrypted) chunks.
-     */
     private static List<byte[]> seal(byte[] key, UUID fileUuid, byte[] plaintext)
     {
         long count = FileCryptography.chunkCount(plaintext.length, CHUNK_SIZE);
+        byte[] last = FileCryptography.digest(plaintext, CHUNK_SIZE).last();
         List<byte[]> chunks = new ArrayList<>();
         for(int i = 0; i < count; i++)
         {
             int start = i * CHUNK_SIZE;
-            int end = i == count - 1 ? plaintext.length : start + CHUNK_SIZE;
-            chunks.add(FileCryptography.sealChunk(key, fileUuid, i, i == count - 1, CHUNK_SIZE, Arrays.copyOfRange(plaintext, start, end)));
+            byte[] chunk = i == count - 1 ? last : Arrays.copyOfRange(plaintext, start, start + CHUNK_SIZE);
+            chunks.add(FileCryptography.sealChunk(key, fileUuid, i, i == count - 1, CHUNK_SIZE, chunk));
         }
 
         return chunks;

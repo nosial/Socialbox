@@ -1,8 +1,17 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import java.util.HashMap;
+import java.util.ArrayList;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
+import net.nosial.socialbox.objects.spaces.SpaceProperty;
+import net.nosial.socialbox.enums.spaces.SpacePropertyName;
+import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.UpdateStream;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
@@ -33,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,6 +51,7 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.objects.chats.ChatChanges;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.CHATS}, privateSpaces = true)
 public class ChatFeaturesTest extends ChatTestSupport
 {
     @Test
@@ -166,26 +177,58 @@ public class ChatFeaturesTest extends ChatTestSupport
     }
 
     @Test
-    public void testRosterHistory()
+    public void testServiceMessagesStandAmongTheMessages()
     {
         TestUser alice = this.register("alice", this.home);
         TestUser bob = this.register("bob", this.remote);
         TestUser carol = this.register("carol", this.home);
-        ChatAddress chat = alice.client().chats().create(uniqueName("roster"), ChatSettings.group("Roster", null)).chat();
+        ChatAddress chat = alice.client().chats().create(uniqueName("service"), ChatSettings.group("Service", null)).chat();
         bob.client().chats().join(chat);
         carol.client().chats().join(chat);
-        carol.client().chats().leave(chat);
+        ChatMessage first = alice.client().chats().send(chat, ChatContent.text("First"), null);
+        alice.client().chats().setRole(chat, bob.address(), SpaceRole.ADMIN, List.of(SpacePermission.SETTINGS));
+        bob.client().chats().setProperty(chat, SpacePropertyName.TOPIC, "Harvest");
+        ChatMessage second = alice.client().chats().send(chat, ChatContent.text("Second"), null);
+        long until = System.currentTimeMillis() + 3_600_000;
+        alice.client().chats().ban(chat, carol.address(), until);
+        assertError(StandardError.SPACE_LOG_INVALID, () -> carol.client().chats().setProperty(chat, SpacePropertyName.TOPIC, "Mine"));
 
-        List<ChatServiceMessage> history = eventually(() -> bob.client().chats().listRosterHistory(chat, null, 50), read -> read.stream().filter(service ->
-                carol.address().equals(service.actor())).count() == 2);
-        assertEquals(List.of(ChatServiceType.JOINED, ChatServiceType.LEFT), history.stream().filter(service -> carol.address().equals(service.actor()))
-                .map(ChatServiceMessage::type).toList());
-        assertTrue(history.stream().anyMatch(service -> bob.address().equals(service.actor()) && service.type() == ChatServiceType.JOINED));
-        List<ChatServiceMessage> newest = bob.client().chats().listRosterHistory(chat, null, 1);
-        assertFalse(newest.isEmpty());
-        assertTrue(newest.size() <= history.size());
-        assertTrue(newest.stream().allMatch(service -> service.position() == newest.getFirst().position()));
-        assertError(StandardError.FORBIDDEN, () -> carol.client().chats().listRosterHistory(chat, null, 50));
+        List<ChatMessageView> history = eventually(() -> bob.client().chats().listHistory(chat, null, 50).reversed(), views -> bob.client().chats()
+                .readServiceMessages(chat, views).values().stream().flatMap(List::stream).filter(service -> service.type() == ChatServiceType.JOINED)
+                .flatMap(service -> service.peers().stream()).toList().containsAll(List.of(bob.address(), carol.address())));
+        Map<Long, List<ChatServiceMessage>> says = bob.client().chats().readServiceMessages(chat, history);
+        List<Object> told = new ArrayList<>();
+        for(ChatMessageView view : history)
+        {
+            if(!view.isService())
+            {
+                told.add(view.message().messageUuid());
+                continue;
+            }
+
+            assertNull(view.message());
+            says.get(view.seq()).stream().filter(service -> service.type() != ChatServiceType.JOINED && service.type() != ChatServiceType.LEFT)
+                    .forEach(service -> told.add(service.type()));
+        }
+
+        assertEquals(List.of(ChatServiceType.CREATED, first.messageUuid(), ChatServiceType.PROMOTED, ChatServiceType.SETTINGS_CHANGED, second.messageUuid(),
+                ChatServiceType.BANNED), told);
+        Map<ChatServiceType, ChatServiceMessage> byType = new HashMap<>();
+        says.values().forEach(services -> services.forEach(service -> byType.put(service.type(), service)));
+        assertEquals(alice.address(), byType.get(ChatServiceType.PROMOTED).actor());
+        assertEquals(List.of(bob.address()), byType.get(ChatServiceType.PROMOTED).peers());
+        assertEquals(bob.address(), byType.get(ChatServiceType.SETTINGS_CHANGED).actor());
+        assertEquals(List.of(new SpaceProperty(SpacePropertyName.TOPIC, "Harvest")), byType.get(ChatServiceType.SETTINGS_CHANGED).properties());
+        assertEquals(until, byType.get(ChatServiceType.BANNED).until());
+
+        NotificationEntry promoted = this.awaitNotification(bob, NotificationCategory.CHAT_ROLE.getName());
+        assertEquals("Service", promoted.content().title());
+        assertNull(promoted.content().text());
+        assertEquals(SpaceRole.ADMIN, promoted.content().details().role());
+        assertTrue(promoted.content().actions().stream().allMatch(action -> action.label() == null));
+        NotificationEntry banned = this.awaitNotification(carol, NotificationCategory.CHAT_BANNED.getName());
+        assertNull(banned.content().text());
+        assertEquals(until, banned.content().details().until());
     }
 
     @Test

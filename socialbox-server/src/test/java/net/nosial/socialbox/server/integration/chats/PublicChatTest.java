@@ -2,8 +2,9 @@ package net.nosial.socialbox.server.integration.chats;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
-import net.nosial.socialbox.server.integration.support.TestServers;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.CHATS)
 public class PublicChatTest extends ChatTestSupport
 {
     @TempDir
@@ -63,7 +65,7 @@ public class PublicChatTest extends ChatTestSupport
         ChatMessage oops = bob.client().chats().send(chat, ChatContent.text("Oops"), null);
         bob.client().chats().deleteMessage(chat, oops.messageUuid());
 
-        List<ChatMessageView> history = alice.client().chats().listHistory(chat, null, 50);
+        List<ChatMessageView> history = written(alice.client().chats().listHistory(chat, null, 100));
         assertEquals(3, history.size());
         ChatMessageView first = history.getLast();
         assertEquals("Hello from teapot.com", first.content().text());
@@ -79,7 +81,7 @@ public class PublicChatTest extends ChatTestSupport
     @Test
     public void testParallelMembersFromEveryServer()
     {
-        int members = 2 * TestServers.ALL.size();
+        int members = 2 * this.servers.size();
         int messages = 4;
         TestUser alice = this.register("alice", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("busy"), ChatSettings.group("Busy", null)).chat();
@@ -103,7 +105,7 @@ public class PublicChatTest extends ChatTestSupport
             return null;
         });
 
-        List<ChatMessageView> history = alice.client().chats().listHistory(chat, null, 50);
+        List<ChatMessageView> history = written(alice.client().chats().listHistory(chat, null, 100));
         assertEquals(members * messages + 1, history.size());
         assertEquals(members * messages + 1, history.stream().map(view -> view.message().messageUuid()).distinct().count());
         assertTrue(history.stream().allMatch(view -> alice.client().chats().verify(view)));
@@ -113,7 +115,7 @@ public class PublicChatTest extends ChatTestSupport
         List<?> order = history.stream().map(view -> view.message().messageUuid()).toList();
         parallel(members, index ->
         {
-            assertEquals(order, users.get(index).client().chats().listHistory(chat, null, 50).stream().map(view -> view.message().messageUuid()).toList());
+            assertEquals(order, written(users.get(index).client().chats().listHistory(chat, null, 100)).stream().map(view -> view.message().messageUuid()).toList());
             return null;
         });
     }
@@ -181,8 +183,8 @@ public class PublicChatTest extends ChatTestSupport
         dave.client().chats().join(chat);
         UpdatePage result = dave.client().updates().poll(List.of(UpdateCursor.of(chat.toString(), 0L)), null, null).streams().getFirst();
         assertFalse(result.items().isEmpty());
-        assertTrue(Codec.convert(result.items().getFirst(), ChatChanges.class).messages().stream().anyMatch(message -> "Live!".equals(
-                message.content().text())));
+        assertTrue(Codec.convert(result.items().getFirst(), ChatChanges.class).messages().stream().anyMatch(message -> message.content() != null &&
+                "Live!".equals(message.content().text())));
     }
 
     @Test
@@ -196,7 +198,7 @@ public class PublicChatTest extends ChatTestSupport
         Files.write(photo, Cryptography.randomBytes(3000));
         FileReference file = bob.client().chats().uploadFile(chat, photo, "photo.png", "image/png");
         bob.client().chats().send(chat, new ChatContent("A photo", null, Shareable.files(List.of(file)), null, null, null, 0, null), null);
-        ChatMessageView view = alice.client().chats().listHistory(chat, null, 10).getFirst();
+        ChatMessageView view = written(alice.client().chats().listHistory(chat, null, 10)).getFirst();
         assertArrayEquals(Files.readAllBytes(photo), alice.client().chats().downloadFile(chat, view.content().files().getFirst()));
         assertEquals(view.message().messageUuid(), alice.client().chats().listFiles(chat, null, 10).getFirst().message().messageUuid());
         assertEquals(this.home, alice.client().chats().saveFile(chat, view.content().files().getFirst(), null).reference().host());

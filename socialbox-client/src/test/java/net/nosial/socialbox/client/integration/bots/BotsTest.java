@@ -1,5 +1,13 @@
 package net.nosial.socialbox.client.integration.bots;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import net.nosial.socialbox.client.integration.support.Servers;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.enums.TextFormat;
+import net.nosial.socialbox.enums.AccentColor;
+import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.ChatCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -48,6 +56,7 @@ import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 
+@Servers(value = {FunctionSet.INBOX, FunctionSet.CHATS}, home = {FunctionSet.BOARDS, FunctionSet.BOTS})
 public class BotsTest extends ChatTestSupport
 {
     private static final Alias JOHN = new Alias("john@telegram.org", "John", "telegram");
@@ -169,6 +178,70 @@ public class BotsTest extends ChatTestSupport
                         created.bot().address().equals(entry.summary().from()) && entry.summary().type() == InboxMessageType.MAIL)
                         .filter(entry -> "You chose yes".equals(alice.client().inbox().open(entry).mail().text())).findFirst().orElse(null);
             }, entry -> entry != null);
+        }
+    }
+
+    @Test
+    public void testButtons()
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser alice = this.register("alice", this.remote);
+        TestUser carol = this.register("carol", this.home);
+        String name = uniqueName("Menu") + "Bot";
+        BotCreated created = owner.client().bots().create(name, "Menu");
+        PeerAddress address = created.bot().address();
+        List<String> presses = new CopyOnWriteArrayList<>();
+
+        try(SocialboxBot bot = SocialboxBot.builder(created.key())
+                .onButtonPress(press ->
+                {
+                    presses.add(press.presser().username() + ":" + press.action());
+                    press.edit("You chose <b>" + Markup.escape(press.action()) + "</b>");
+                })
+                .build())
+        {
+            bot.start();
+            DirectChat chat = alice.client().chats().startDirect(address);
+            eventually(() ->
+            {
+                alice.client().chats().syncDirect();
+                return alice.client().chats().direct(chat.chatUuid()).chat().state();
+            }, DirectChat.ACTIVE::equals);
+
+            String keyboard = "Pick one<p>" + Markup.button("yes", AccentColor.GREEN, "<b>Yes</b>") + " " + Markup.button("no", AccentColor.RED, "No") + "</p>";
+            ChatMessage sent = bot.getClient().chats().sendDirect(chat.chatUuid(), new ChatContent(keyboard, null, null, null, null, null, 0, null), null);
+            ChatMessageView shown = eventually(() ->
+            {
+                alice.client().chats().syncDirect();
+                return alice.client().chats().direct(chat.chatUuid()).messages().stream()
+                        .filter(message -> message.message().messageUuid().equals(sent.messageUuid())).findFirst().orElse(null);
+            }, message -> message != null);
+            List<Markup.Node> body = shown.content().body(shown.message().author());
+            assertTrue(body.stream().anyMatch(node -> node instanceof Markup.Element paragraph && paragraph.children().stream()
+                    .anyMatch(child -> child instanceof Markup.Element button && button.name().equals("button") && "yes".equals(button.attribute("action")))));
+            assertTrue(Markup.render(keyboard, TextFormat.RICH, null, alice.address()).stream()
+                    .noneMatch(node -> node instanceof Markup.Element paragraph && paragraph.children().stream()
+                            .anyMatch(child -> child instanceof Markup.Element button && button.name().equals("button"))));
+
+            byte[] shownHash = shown.message().contentSha256();
+            assertTrue(carol.client().bots().press(address, "no", sent.messageUuid(), chat.chatUuid(), null, shownHash));
+            assertTrue(alice.client().bots().press(address, "no", sent.messageUuid(), chat.chatUuid(), null, new byte[32]));
+
+            assertTrue(alice.client().bots().press(address, "yes", sent.messageUuid(), chat.chatUuid(), null, shownHash));
+            eventually(() ->
+            {
+                alice.client().chats().syncDirect();
+                return alice.client().chats().direct(chat.chatUuid()).messages().stream()
+                        .filter(message -> message.message().messageUuid().equals(sent.messageUuid())).findFirst()
+                        .map(message -> message.content().text()).orElse("");
+            }, "You chose <b>yes</b>"::equals);
+            assertEquals(List.of(alice.address().username() + ":yes"), presses);
+
+            assertThrows(IllegalArgumentException.class, () -> alice.client().bots().press(alice.address(), "yes", sent.messageUuid(), null, null, null));
+            assertThrows(SocialboxException.class, () -> alice.client().bots().press(address, "yes", sent.messageUuid(), chat.chatUuid(), "#lounge@coffee.com", shownHash));
+            assertThrows(SocialboxException.class, () -> alice.client().bots().press(new PeerAddress("nonebot", address.domain()), "yes", sent.messageUuid(), null, null, null));
+
+            assertTrue(alice.client().bots().press(PeerAddress.host(address.domain()), "menu", sent.messageUuid(), null, null, null));
         }
     }
 

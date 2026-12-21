@@ -73,10 +73,22 @@ public class InformationFieldNameTest
         }
     }
 
-    /**
-     * Contact details start private and names start at contacts, so a new account leaks nothing to strangers (core
-     * section 12).
-     */
+    @Test
+    public void testBiographyAndLocation()
+    {
+        assertTrue(InformationFieldName.BIOGRAPHY.validate("Gardener\n\tand baker"));
+        assertTrue(InformationFieldName.BIOGRAPHY.validate("x".repeat(2_000)));
+        assertFalse(InformationFieldName.BIOGRAPHY.validate("x".repeat(2_001)));
+        assertFalse(InformationFieldName.BIOGRAPHY.validate("\n \t"));
+        assertFalse(InformationFieldName.BIOGRAPHY.validate("Gardener\u202E"));
+        assertFalse(InformationFieldName.BIOGRAPHY.validate("Gardener\u0000"));
+        assertTrue(InformationFieldName.LOCATION.validate("Porto, Portugal"));
+        assertFalse(InformationFieldName.LOCATION.validate("Porto\nPortugal"));
+        assertFalse(InformationFieldName.LOCATION.validate("x".repeat(101)));
+        assertEquals(PrivacyState.CONTACTS, InformationFieldName.BIOGRAPHY.getDefaultPrivacy());
+        assertEquals(PrivacyState.PRIVATE, InformationFieldName.LOCATION.getDefaultPrivacy());
+    }
+
     @Test
     public void testDefaultsHideFromStrangers()
     {

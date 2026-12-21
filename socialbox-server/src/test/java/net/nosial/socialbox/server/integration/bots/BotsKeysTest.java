@@ -2,11 +2,13 @@ package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.methods.BotsMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.BOTS)
 public class BotsKeysTest extends SocialboxTestCase
 {
     @Test
@@ -43,8 +46,8 @@ public class BotsKeysTest extends SocialboxTestCase
     @Test
     public void testOnlyTheOwnerHoldsKeys()
     {
-        TestUser alice = this.register("alice", this.remote);
-        TestUser mallory = this.register("mallory", this.remote);
+        TestUser alice = this.register("alice", this.home);
+        TestUser mallory = this.register("mallory", this.home);
         BotCreated created = alice.client().bots().create(uniqueName("guarded") + "bot", null);
         PeerAddress bot = created.bot().address();
         TypedKey first = BotsMethods.identity(created.key()).signingKeyPair().publicKey();

@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
@@ -20,6 +22,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = {FunctionSet.CHATS, FunctionSet.BOTS}, privateSpaces = true)
 public class ChatInviteTest extends ChatTestSupport
 {
     @Test

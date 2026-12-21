@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.integration.inbox;
 
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -9,6 +10,7 @@ import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.objects.CursorPage;
 import net.nosial.socialbox.objects.inbox.Delivery;
 import net.nosial.socialbox.objects.inbox.InboxItem;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(FunctionSet.INBOX)
 public class InboxMailboxTest extends SocialboxTestCase
 {
     @Test
@@ -91,8 +94,8 @@ public class InboxMailboxTest extends SocialboxTestCase
     @Test
     public void testAcksAndCallers()
     {
-        TestUser alice = this.register("alice", this.fourth);
-        TestUser bob = this.register("bob", this.fourth);
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
         SocialboxClient laptop = this.signIn(bob.identity());
         alice.client().inbox().send(List.of(InboxSendTest.seal(alice, bob)));
         for(long position : new long[]{-1, 0, 1, Long.MAX_VALUE})
@@ -103,8 +106,8 @@ public class InboxMailboxTest extends SocialboxTestCase
         bob.client().requestCleanup();
         assertEquals(1, laptop.inbox().list(0, null).items().size());
 
-        SocialboxClient visitor = this.register("visitor", this.home).client().forDomain(this.fourth);
-        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.fourth, TransportType.TCP)))
+        SocialboxClient visitor = this.register("visitor", this.remote).client().forDomain(this.home);
+        for(SocialboxClient caller : List.of(visitor, this.anonymous(this.home, TransportType.TCP)))
         {
             assertNoAccountRefusal(() -> caller.inbox().list(0, null));
             assertNoAccountRefusal(() -> caller.inbox().get(List.of(Uuids.generate())));

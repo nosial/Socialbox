@@ -3,6 +3,8 @@ package net.nosial.socialbox.server.integration.inbox;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.StandardError;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import net.nosial.socialbox.enums.TransportType;
 
+@Servers(FunctionSet.INBOX)
 public class MaliciousInboxTest extends SocialboxTestCase
 {
     @Test

@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.integration.p2p;
 
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.chats.DirectChat;
 import net.nosial.socialbox.client.objects.p2p.P2pCallView;
 import net.nosial.socialbox.client.objects.p2p.P2pReceived;
@@ -18,6 +19,7 @@ import net.nosial.socialbox.objects.p2p.IceServer;
 import net.nosial.socialbox.objects.p2p.P2pCallSettings;
 import net.nosial.socialbox.objects.p2p.P2pCapacity;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers({FunctionSet.INBOX, FunctionSet.CHATS, FunctionSet.P2P})
 public class P2pTest extends ChatTestSupport
 {
     private static final P2pCallSettings SETTINGS = new P2pCallSettings("Standup", P2pPolicy.EVERYONE, P2pPolicy.EVERYONE, P2pPolicy.EVERYONE);

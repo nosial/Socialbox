@@ -34,7 +34,7 @@ public class MoveTest extends SocialboxTestCase
         AccountState before = alice.client().resolveOwnState();
         PeerAddress next = randomAddress("alice", this.remote);
 
-        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, challengeHandler(null, null)));
+        SocialboxClient moved = this.track(alice.client().moving().moveTo(alice.identity(), next, registrationHandler(next.domain())));
         AccountState after = moved.resolveOwnState();
 
         assertEquals(next, after.getAddress());
@@ -52,7 +52,7 @@ public class MoveTest extends SocialboxTestCase
         TestUser alice = this.register("alice", this.home);
         alice.client().resolveOwnState();
         PeerAddress next = randomAddress("alice", this.remote);
-        this.track(alice.client().moving().moveTo(alice.identity(), next, challengeHandler(null, null)));
+        this.track(alice.client().moving().moveTo(alice.identity(), next, registrationHandler(next.domain())));
 
         TestUser carol = this.register("carol", this.third);
         Peer peer = carol.client().resolvePeer(alice.address());
@@ -61,7 +61,7 @@ public class MoveTest extends SocialboxTestCase
         assertThrows(SocialboxException.class, () -> this.signIn(alice.identity()));
         IdentityFile squatter = IdentityFile.generate(alice.address());
         assertThrows(SocialboxException.class, () -> this.track(SocialboxClient.builder().identity(squatter)
-                .challengeHandler(challengeHandler(null, null)).connect()));
+                .challengeHandler(registrationHandler(this.home)).connect()));
     }
 
     @Test
@@ -81,7 +81,7 @@ public class MoveTest extends SocialboxTestCase
                 .identity(identity)
                 .session(new SessionIdentity(claimed, session.signingKeyPair(), session.kexKeyPair()))
                 .importing(log, alice.client().peekKeyRing().getSecrets(), Map.of())
-                .challengeHandler(challengeHandler(null, null))
+                .challengeHandler(registrationHandler(this.remote))
                 .connect()));
     }
 
@@ -102,7 +102,7 @@ public class MoveTest extends SocialboxTestCase
                 .identity(identity)
                 .session(new SessionIdentity(next, session.signingKeyPair(), session.kexKeyPair()))
                 .importing(headless, alice.client().peekKeyRing().getSecrets(), Map.of())
-                .challengeHandler(challengeHandler(null, null))
+                .challengeHandler(registrationHandler(this.remote))
                 .connect()));
         assertError(StandardError.PEER_NOT_FOUND, () -> this.register("carol", this.remote).client().resolvePeer(next));
     }

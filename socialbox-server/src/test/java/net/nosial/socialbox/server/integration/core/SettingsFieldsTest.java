@@ -34,7 +34,9 @@ public class SettingsFieldsTest extends SocialboxTestCase
             Map.entry(InformationFieldName.URL, "https://example.org/sample"),
             Map.entry(InformationFieldName.STATUS, "BUSY"),
             Map.entry(InformationFieldName.LAST_SEEN, String.valueOf(System.currentTimeMillis() - 60_000)),
-            Map.entry(InformationFieldName.ACCENT_COLOR, "TEAL")));
+            Map.entry(InformationFieldName.ACCENT_COLOR, "TEAL"),
+            Map.entry(InformationFieldName.BIOGRAPHY, "Grows apples.\nAnd pears."),
+            Map.entry(InformationFieldName.LOCATION, "Sample Town")));
 
     @Test
     public void testEveryFieldRoundTrips()

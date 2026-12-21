@@ -1,11 +1,13 @@
 package net.nosial.socialbox.client.integration.files;
 
 import net.nosial.socialbox.classes.FolderTree;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.inbox.SharedCategory;
 import net.nosial.socialbox.enums.shareables.ShareableType;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(value = FunctionSet.INBOX, home = FunctionSet.CHATS)
 public class SharedItemsTest extends SocialboxTestCase
 {
     @TempDir

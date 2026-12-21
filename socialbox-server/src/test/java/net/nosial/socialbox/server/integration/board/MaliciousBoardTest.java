@@ -1,6 +1,8 @@
 package net.nosial.socialbox.server.integration.board;
 
 import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
@@ -28,6 +30,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@Servers(home = {FunctionSet.BOARDS, FunctionSet.CHATS})
 public class MaliciousBoardTest extends SocialboxTestCase
 {
     @Test

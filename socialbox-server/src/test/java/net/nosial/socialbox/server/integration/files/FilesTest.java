@@ -1,8 +1,11 @@
 package net.nosial.socialbox.server.integration.files;
 
+import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.FileCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.classes.FileStream;
+import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.client.interfaces.TransferListenerInterface;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -22,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -37,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -46,6 +51,23 @@ public class FilesTest extends SocialboxTestCase
 {
     @TempDir
     Path directory;
+
+    @Test
+    public void testContentsMatchTheReference() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        Path source = this.directory.resolve("mine.bin");
+        Files.write(source, Cryptography.randomBytes(900));
+        FileReference real = alice.client().files().upload(source, "mine.bin", "application/octet-stream", null).reference();
+        // Every chunk opens under the key, and the contents are still not what this reference names
+        FileReference other = new FileReference(real.location(), real.fileUuid(), real.key(), real.name(), real.contentType(), real.size(), real.chunkSize(),
+                Cryptography.hash(new byte[]{1}));
+        Path target = this.directory.resolve("out.bin");
+        assertThrows(CryptographyException.class, () -> alice.client().files().downloadBytes(other));
+        assertThrows(CryptographyException.class, () -> alice.client().files().download(other, target));
+        assertFalse(Files.exists(target));
+        assertArrayEquals(Files.readAllBytes(source), alice.client().files().downloadBytes(real));
+    }
 
     @Test
     public void testUploadAndDownload() throws IOException
@@ -133,7 +155,7 @@ public class FilesTest extends SocialboxTestCase
         assertEquals(3, alice.client().files().getUpload(fileUuid).missingCount());
 
         FileReference reference = new FileReference(alice.address().toString(), fileUuid, key, "resume.bin", "application/octet-stream",
-                content.length, chunkSize);
+                content.length, chunkSize, FileCryptography.digest(content, chunkSize).hash());
         FileEntry entry = new FileEntry(reference, null, null, null, false, System.currentTimeMillis(), System.currentTimeMillis());
         alice.client().files().putEntry(entry);
         Recorder resumed = new Recorder();
@@ -309,5 +331,63 @@ public class FilesTest extends SocialboxTestCase
         alice.client().files().deleteEntry(entry);
         assertError(StandardError.NOT_FOUND, () -> alice.client().files().open(fileUuid));
         assertTrue(alice.client().files().listEntries().isEmpty());
+    }
+
+    @Test
+    public void testStream() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        int chunkSize = FileCryptography.CHUNK_SIZES[0];
+        byte[] content = Cryptography.randomBytes(3 * chunkSize + 1000);
+        Path source = this.directory.resolve("voice.ogg");
+        Files.write(source, content);
+        FileReference reference = alice.client().files().uploadToContainer(source, "voice.ogg", "audio/ogg", MediaType.VOICE, null, null, null);
+        assertEquals(chunkSize, reference.chunkSize());
+        try(FileStream stream = alice.client().files().stream(reference))
+        {
+            assertEquals(content.length, stream.size());
+            assertArrayEquals(Arrays.copyOfRange(content, 0, 100), read(stream, 100));
+            stream.position(2L * chunkSize - 50);
+            assertArrayEquals(Arrays.copyOfRange(content, 2 * chunkSize - 50, 2 * chunkSize + 50), read(stream, 100));
+            stream.position(content.length - 10);
+            assertArrayEquals(Arrays.copyOfRange(content, content.length - 10, content.length), read(stream, 10));
+            assertEquals(-1, stream.read(ByteBuffer.allocate(1)));
+        }
+
+        assertArrayEquals(content, alice.client().files().downloadBytes(reference));
+
+        // Every chunk opens under the key, and the second is still not the one the index names
+        FileUpload upload = alice.client().files().create(chunkSize, 4, FileCryptography.finalChunkSealedSize(content.length, chunkSize), null);
+        byte[] key = FileCryptography.generateKey();
+        UUID fileUuid = upload.file().fileUuid();
+        FileCryptography.Digest digest = FileCryptography.digest(content, chunkSize);
+        for(int i = 0; i < 3; i++)
+        {
+            byte[] plaintext = i == 1 ? Cryptography.randomBytes(chunkSize) : Arrays.copyOfRange(content, i * chunkSize, (i + 1) * chunkSize);
+            alice.client().files().data().put(upload.transfer(), i, FileCryptography.sealChunk(key, fileUuid, i, false, chunkSize, plaintext), sent -> {});
+        }
+
+        alice.client().files().data().put(upload.transfer(), 3, FileCryptography.sealChunk(key, fileUuid, 3, true, chunkSize, digest.last()), sent -> {});
+        alice.client().files().complete(fileUuid);
+        FileReference swapped = new FileReference(alice.address().toString(), fileUuid, key, "swapped.ogg", "audio/ogg", content.length, chunkSize, digest.hash());
+        try(FileStream stream = alice.client().files().stream(swapped))
+        {
+            assertArrayEquals(Arrays.copyOfRange(content, 0, 100), read(stream, 100));
+            stream.position(chunkSize);
+            assertThrows(CryptographyException.class, () -> stream.read(ByteBuffer.allocate(10)));
+        }
+
+        assertThrows(CryptographyException.class, () -> alice.client().files().downloadBytes(swapped));
+    }
+
+    private static byte[] read(FileStream stream, int length) throws IOException
+    {
+        ByteBuffer buffer = ByteBuffer.allocate(length);
+        while(buffer.hasRemaining() && stream.read(buffer) >= 0)
+        {
+            // Reads stop at a chunk's end
+        }
+
+        return buffer.array();
     }
 }

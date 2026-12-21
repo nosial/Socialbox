@@ -41,7 +41,7 @@ public class RateLimiterTest
     public void testClasses()
     {
         for(String read : new String[]{"ping", "accountsGetSelf", "peersResolveMany", "inboxList", "inboxGet", "chatsListHistory", "boardsListPosts", "updatesPoll",
-                "updatesSet", "filesOpen", "syncGet", "chatsAck"})
+                "updatesSet", "filesOpen", "picturesGet", "syncGet", "chatsAck"})
         {
             assertEquals(RateClass.READ, RateClass.of(read, false), read);
         }

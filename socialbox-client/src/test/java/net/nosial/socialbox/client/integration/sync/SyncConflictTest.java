@@ -2,6 +2,7 @@ package net.nosial.socialbox.client.integration.sync;
 
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.SyncMethods;
@@ -24,11 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.INBOX)
 public class SyncConflictTest extends SocialboxTestCase
 {
     private static final String COLLECTION = "test.conflicts";

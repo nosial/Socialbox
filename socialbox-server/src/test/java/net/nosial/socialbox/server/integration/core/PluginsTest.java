@@ -10,6 +10,7 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Challenge;
 import net.nosial.socialbox.objects.InformationField;
 import net.nosial.socialbox.objects.SessionInfo;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(openRegistration = true)
 public class PluginsTest extends SocialboxTestCase
 {
     private static final String GREETING = "Hello from the test plugin";
@@ -83,7 +85,7 @@ public class PluginsTest extends SocialboxTestCase
         assertFalse(state.authenticated());
         assertTrue(state.flags().contains(SessionFlag.SET_FIRST_NAME));
         Challenge challenge = state.challenges().stream().filter(c -> c.flag() == SessionFlag.SET_FIRST_NAME).findFirst().orElseThrow();
-        assertEquals(GREETING, challenge.input().label());
+        assertEquals(GREETING, challenge.input().url());
         assertEquals("settingsAddInformationField", challenge.method());
         assertEquals(InformationFieldName.FIRST_NAME.getName(), challenge.parameters().get("field"));
 

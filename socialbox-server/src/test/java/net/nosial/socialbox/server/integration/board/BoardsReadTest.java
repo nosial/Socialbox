@@ -3,6 +3,7 @@ package net.nosial.socialbox.server.integration.board;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -17,6 +18,7 @@ import net.nosial.socialbox.objects.boards.BoardInfo;
 import net.nosial.socialbox.objects.boards.BoardItem;
 import net.nosial.socialbox.objects.boards.BoardItemView;
 import net.nosial.socialbox.objects.boards.BoardSettings;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Servers(home = FunctionSet.BOARDS)
 public class BoardsReadTest extends SocialboxTestCase
 {
     @Test
@@ -69,8 +72,8 @@ public class BoardsReadTest extends SocialboxTestCase
     @Test
     public void testUnknownBoards()
     {
-        BoardAddress ghost = BoardAddress.parse("!" + uniqueName("ghost") + "@" + this.remote);
-        SocialboxClient caller = this.anonymous(this.remote, TransportType.TCP);
+        BoardAddress ghost = BoardAddress.parse("!" + uniqueName("ghost") + "@" + this.home);
+        SocialboxClient caller = this.anonymous(this.home, TransportType.TCP);
         SocialboxException resolve = assertThrows(SocialboxException.class, () -> caller.boards().resolve(ghost));
         SocialboxException posts = assertThrows(SocialboxException.class, () -> caller.boards().listPosts(ghost, BoardSort.NEW, 1));
         SocialboxException items = assertThrows(SocialboxException.class, () -> caller.boards().getItems(ghost, List.of(UUID.randomUUID())));
@@ -82,10 +85,10 @@ public class BoardsReadTest extends SocialboxTestCase
     @Test
     public void testChangesMoveForward()
     {
-        TestUser alice = this.register("alice", this.third);
+        TestUser alice = this.register("alice", this.home);
         BoardAddress board = alice.client().boards().create(uniqueName("news"), BoardSettings.community("News", null)).board();
         alice.client().boards().post(board, "Before", null, List.of());
-        SocialboxClient reader = this.anonymous(this.third, TransportType.HTTP);
+        SocialboxClient reader = this.anonymous(this.home, TransportType.HTTP);
 
         BoardChanges first = changes(reader, new BoardCursor(board, 0));
         assertTrue(first.items().stream().anyMatch(view -> "Before".equals(view.content().title())));
@@ -104,7 +107,7 @@ public class BoardsReadTest extends SocialboxTestCase
     @Test
     public void testDirectory()
     {
-        TestUser alice = this.register("alice", this.fourth);
+        TestUser alice = this.register("alice", this.home);
         String word = uniqueName("word");
         BoardSettings listed = BoardSettings.community("Listed " + word, null);
         BoardSettings hidden = new BoardSettings("Hidden " + word, null, listed.posting(), listed.comments(), listed.votes(), listed.media(),
@@ -112,12 +115,12 @@ public class BoardsReadTest extends SocialboxTestCase
         BoardAddress shown = alice.client().boards().create(uniqueName("shown"), listed).board();
         alice.client().boards().create(uniqueName("unlisted"), hidden);
 
-        SocialboxClient anonymous = this.anonymous(this.fourth, TransportType.TCP);
-        List<BoardInfo> found = anonymous.boards().listDirectory(this.fourth, word, 1).items();
+        SocialboxClient anonymous = this.anonymous(this.home, TransportType.TCP);
+        List<BoardInfo> found = anonymous.boards().listDirectory(this.home, word, 1).items();
         assertEquals(List.of(shown), found.stream().map(BoardInfo::board).toList());
-        assertTrue(anonymous.boards().listDirectory(this.fourth, word, 1_000).items().isEmpty());
-        assertEquals(List.of(shown), anonymous.boards().listDirectory(this.fourth, "%" + word + "_", 1).items().stream().map(BoardInfo::board).toList());
-        assertCleanAnswer("a query of wildcards", () -> anonymous.boards().listDirectory(this.fourth, "%_%", 1));
+        assertTrue(anonymous.boards().listDirectory(this.home, word, 1_000).items().isEmpty());
+        assertEquals(List.of(shown), anonymous.boards().listDirectory(this.home, "%" + word + "_", 1).items().stream().map(BoardInfo::board).toList());
+        assertCleanAnswer("a query of wildcards", () -> anonymous.boards().listDirectory(this.home, "%_%", 1));
     }
 
     private static Set<UUID> uuids(List<BoardItemView> views)
