@@ -10,7 +10,7 @@ import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.Picture;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,14 +28,14 @@ import java.util.TreeSet;
  * @param transports The offered transports.
  * @param capabilities The capabilities, the names of the function sets offered, sorted.
  * @param properties The properties by name, sorted: a {@code Long} or a {@code Boolean} each.
- * @param picture The server's display picture, hosted on its own domain; null if none.
+ * @param picture The server's display picture, null if none.
  * @param issued When the information was signed, in milliseconds.
  * @param hostKey The host key that signed.
  * @param signature The signature.
  * @param endorsements Endorsements of the published keys by earlier host keys.
  */
 public record ServerInfo(String domain, String protocol, CryptographyParameters crypto, List<HostKey> keys, List<TransportType> transports,
-                         List<String> capabilities, Map<String, Object> properties, FileReference picture, long issued, TypedKey hostKey, byte[] signature,
+                         List<String> capabilities, Map<String, Object> properties, Picture picture, long issued, TypedKey hostKey, byte[] signature,
                          List<HostKeyEndorsement> endorsements) implements SignedInterface
 {
     /**
@@ -64,7 +64,7 @@ public record ServerInfo(String domain, String protocol, CryptographyParameters 
      * @return The signed information.
      */
     public static ServerInfo create(String domain, CryptographyParameters crypto, List<HostKey> keys, List<TransportType> transports,
-                                    List<FunctionSet> capabilities, Map<String, Object> properties, FileReference picture, SigningKeyPair hostKeyPair,
+                                    List<FunctionSet> capabilities, Map<String, Object> properties, Picture picture, SigningKeyPair hostKeyPair,
                                     List<HostKeyEndorsement> endorsements)
     {
         List<String> flags = new ArrayList<>();
@@ -120,7 +120,7 @@ public record ServerInfo(String domain, String protocol, CryptographyParameters 
             }
         }
 
-        FileReference.writeOptional(writer, this.picture);
+        Picture.writeOptional(writer, this.picture);
         return writer.integer(this.issued).key(this.hostKey).toByteArray();
     }
 
