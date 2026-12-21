@@ -113,7 +113,12 @@ public enum NotificationCategory implements NamedEnumInterface
      * Someone reported content or an account this account answers for (as a space's owner or administrator, or as
      * an operator of the server).
      */
-    REPORTS_RECEIVED("reports.received");
+    REPORTS_RECEIVED("reports.received"),
+
+    /**
+     * The account's erasure was scheduled; the notification says when, and that any of its sessions may cancel it.
+     */
+    ACCOUNT_ERASE("account.erase");
 
     private final String name;
 
