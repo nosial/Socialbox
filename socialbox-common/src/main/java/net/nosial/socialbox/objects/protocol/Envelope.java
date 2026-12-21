@@ -7,6 +7,7 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, byte[] signature)
 {
@@ -21,13 +22,53 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
      */
     public static SealedEnvelope seal(EnvelopeHeader header, byte[] key, byte[] body, byte[] signature)
     {
-        // lp(body) || lp(signature) is written straight into the payload and encrypted there, so the body is copied once
         byte[] content = body == null ? new byte[0] : body;
         byte[] signed = signature == null ? new byte[0] : signature;
-        byte[] payload = new byte[8 + content.length + signed.length + Cryptography.SEAL_OVERHEAD];
-        ByteBuffer.wrap(payload, Cryptography.NONCE_LENGTH, 8 + content.length + signed.length).putInt(content.length).put(content)
+        int length = 8 + content.length + signed.length;
+        byte[] payload = new byte[paddedLength(4 + length) + Cryptography.SEAL_OVERHEAD];
+        ByteBuffer.wrap(payload, Cryptography.NONCE_LENGTH, 4 + length).putInt(length).putInt(content.length).put(content)
                 .putInt(signed.length).put(signed);
         return new SealedEnvelope(header, Cryptography.sealInPlace(SessionKeys.epochKey(key, header.seq()), payload, header.encode()));
+    }
+
+    /**
+     * Returns the Padmé length of a plaintext. With {@code E = floor(log2 L)} and {@code S = floor(log2 E) + 1}, the
+     * last {@code E - S} bits are rounded up to zero, which costs at most 12 % and hides the exact size.
+     *
+     * @param length The length, at least 4.
+     * @return The padded length.
+     */
+    static int paddedLength(int length)
+    {
+        int exponent = 31 - Integer.numberOfLeadingZeros(length);
+        int mask = (1 << (exponent - (32 - Integer.numberOfLeadingZeros(exponent)))) - 1;
+        return (length + mask) & ~mask;
+    }
+
+    /**
+     * Removes the padding, refusing any plaintext the sender would not have produced.
+     *
+     * @param padded The padded plaintext.
+     * @return The content.
+     * @throws IllegalArgumentException If the padding is malformed.
+     */
+    private static byte[] unpad(byte[] padded)
+    {
+        int length = padded.length < 4 ? -1 : ByteBuffer.wrap(padded).getInt();
+        if(length < 0 || length > padded.length - 4 || paddedLength(4 + length) != padded.length)
+        {
+            throw new IllegalArgumentException("Malformed envelope padding");
+        }
+
+        for(int i = 4 + length; i < padded.length; i++)
+        {
+            if(padded[i] != 0)
+            {
+                throw new IllegalArgumentException("Malformed envelope padding");
+            }
+        }
+
+        return Arrays.copyOfRange(padded, 4, 4 + length);
     }
 
     /**
@@ -48,7 +89,7 @@ public record Envelope(EnvelopeHeader header, byte[] headerBytes, byte[] body, b
 
         try
         {
-            LpReader reader = new LpReader(plaintext);
+            LpReader reader = new LpReader(unpad(plaintext));
             byte[] body = reader.lp();
             byte[] signature = reader.lp();
             return new Envelope(envelope.header(), headerBytes, body, signature);
