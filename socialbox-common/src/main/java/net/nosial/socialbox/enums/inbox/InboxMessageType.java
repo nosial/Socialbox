@@ -86,16 +86,6 @@ public enum InboxMessageType implements NamedEnumInterface
     FILE_REQUEST("files.request", FunctionSet.FILES, InboxCategory.SYSTEM),
 
     /**
-     * A board's owner moved it to another origin.
-     */
-    BOARD_MOVED("boards.moved", FunctionSet.BOARDS, InboxCategory.SYSTEM),
-
-    /**
-     * A group chat's owner moved it to another origin.
-     */
-    CHAT_MOVED("chats.moved", FunctionSet.CHATS, InboxCategory.SYSTEM),
-
-    /**
      * A request for first contact from someone who knows the address but holds no pass of the account. The
      * recipient's server seals it with its host key, and the requester's contact pass inside proves who asks.
      */
