@@ -2,6 +2,7 @@ package net.nosial.socialbox.server.enums;
 
 import net.nosial.socialbox.classes.rpc.RpcMethods;
 import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -12,6 +13,7 @@ import net.nosial.socialbox.server.classes.Administrators;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.configuration.CapabilitiesConfiguration;
 import net.nosial.socialbox.server.classes.RateLimiter;
+import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
 import net.nosial.socialbox.server.interfaces.MethodInterface;
 import net.nosial.socialbox.server.methods.management.ManagementGetServer;
@@ -35,6 +37,7 @@ import net.nosial.socialbox.server.methods.management.ManagementListLog;
 import net.nosial.socialbox.server.methods.bots.BotsCreate;
 import net.nosial.socialbox.server.methods.bots.BotsDelete;
 import net.nosial.socialbox.server.methods.bots.BotsGet;
+import net.nosial.socialbox.server.methods.bots.BotsPress;
 import net.nosial.socialbox.server.methods.bots.BotsIssueKey;
 import net.nosial.socialbox.server.methods.bots.BotsList;
 import net.nosial.socialbox.server.methods.bots.BotsRevokeKey;
@@ -87,6 +90,16 @@ import net.nosial.socialbox.server.methods.p2p.P2pSignal;
 import net.nosial.socialbox.server.methods.pictures.PicturesGet;
 import net.nosial.socialbox.server.methods.settings.SettingsDeletePicture;
 import net.nosial.socialbox.server.methods.settings.SettingsGetReach;
+import net.nosial.socialbox.server.methods.settings.SettingsEraseAccount;
+import net.nosial.socialbox.server.methods.settings.SettingsCancelErase;
+import net.nosial.socialbox.server.methods.settings.SettingsGetErase;
+import net.nosial.socialbox.server.methods.invitations.InvitationsCreate;
+import net.nosial.socialbox.server.methods.invitations.InvitationsDelete;
+import net.nosial.socialbox.server.methods.invitations.InvitationsList;
+import net.nosial.socialbox.server.methods.management.ManagementBlock;
+import net.nosial.socialbox.server.methods.management.ManagementListBlocks;
+import net.nosial.socialbox.server.methods.management.ManagementUnblock;
+import net.nosial.socialbox.server.methods.verification.VerificationAnswerInvitation;
 import net.nosial.socialbox.server.methods.settings.SettingsSetReach;
 import net.nosial.socialbox.server.methods.settings.SettingsListSessions;
 import net.nosial.socialbox.server.methods.boards.BoardsAppend;
@@ -219,6 +232,13 @@ public enum ServerMethod
     SETTINGS_SET_PICTURE(SettingsSetPicture.class),
     SETTINGS_DELETE_PICTURE(SettingsDeletePicture.class),
     PICTURES_GET(PicturesGet.class),
+    SETTINGS_ERASE_ACCOUNT(SettingsEraseAccount.class),
+    SETTINGS_CANCEL_ERASE(SettingsCancelErase.class),
+    SETTINGS_GET_ERASE(SettingsGetErase.class),
+    VERIFICATION_ANSWER_INVITATION(VerificationAnswerInvitation.class),
+    INVITATIONS_CREATE(InvitationsCreate.class),
+    INVITATIONS_LIST(InvitationsList.class),
+    INVITATIONS_DELETE(InvitationsDelete.class),
     SETTINGS_SET_PASSWORD(SettingsSetPassword.class),
     SETTINGS_UPDATE_PASSWORD(SettingsUpdatePassword.class),
     SETTINGS_DELETE_PASSWORD(SettingsDeletePassword.class),
@@ -325,6 +345,7 @@ public enum ServerMethod
     BOTS_SET_COMMANDS(BotsSetCommands.class),
     BOTS_ISSUE_KEY(BotsIssueKey.class),
     BOTS_REVOKE_KEY(BotsRevokeKey.class),
+    BOTS_PRESS(BotsPress.class),
     BOTS_DELETE(BotsDelete.class),
     MANAGEMENT_GET_SERVER(ManagementGetServer.class),
     MANAGEMENT_LIST_ACCOUNTS(ManagementListAccounts.class),
@@ -344,6 +365,9 @@ public enum ServerMethod
     MANAGEMENT_GET_REPORTS(ManagementGetReports.class),
     MANAGEMENT_DELETE_REPORTS(ManagementDeleteReports.class),
     MANAGEMENT_LIST_LOG(ManagementListLog.class),
+    MANAGEMENT_BLOCK(ManagementBlock.class),
+    MANAGEMENT_UNBLOCK(ManagementUnblock.class),
+    MANAGEMENT_LIST_BLOCKS(ManagementListBlocks.class),
     P2P_SIGNAL(P2pSignal.class),
     P2P_DELIVER_SIGNALS(P2pDeliverSignals.class),
     P2P_GET_CALL(P2pGetCall.class),
@@ -412,7 +436,6 @@ public enum ServerMethod
     {
         if(this.declaration.value() != StandardMethod.SESSIONS_REFILL)
         {
-            // A refill is never charged to the budgets it refills
             RateLimiter.acquireClass(this.getName(), this.rateClass, context);
         }
 
@@ -516,7 +539,7 @@ public enum ServerMethod
     /**
      * Returns whether the session's identity may call the method. Every session may call methods without
      * authentication, otherwise local accounts may, and sessions of other domains when the method is external.
-     * Management methods are open only to this server's administrators.
+     * Management methods are open only to this server's administrators, and its operator has no account of its own.
      *
      * @param session The session.
      * @return True if allowed.
@@ -527,6 +550,11 @@ public enum ServerMethod
         {
             // Only this server's own administrators, never another domain's session, whatever the declaration says
             return Administrators.isAdministrator(session);
+        }
+
+        if(session.isHost() && ServerIdentity.isLocal(session.getAddress()))
+        {
+            return Administrators.isOperator(session) && (!this.declaration.requireAuthentication() || this.declaration.operator());
         }
 
         if(this.declaration.hostOnly())
@@ -561,6 +589,16 @@ public enum ServerMethod
      */
     public boolean allowsState(SessionRow session)
     {
+        if(session.hasFlag(SessionFlag.VER_INVITATION))
+        {
+            return !this.declaration.requireAuthentication() || this.getStandardMethod() == StandardMethod.VERIFICATION_ANSWER_INVITATION;
+        }
+
+        if(session.hasFlag(SessionFlag.LOG_IMPORT))
+        {
+            return !this.declaration.requireAuthentication() || this.getStandardMethod() == StandardMethod.ACCOUNTS_IMPORT_LOG;
+        }
+
         return !this.declaration.requireAuthentication() || session.isAuthenticated() || session.hasAnyFlag(this.declaration.allowedFlags());
     }
 
