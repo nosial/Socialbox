@@ -57,11 +57,6 @@ public final class Protocol
     public static final String CONTENT_TYPE_SEALED = "application/vnd.socialbox.sealed";
 
     /**
-     * The content type of every display picture, a bare JPEG XL codestream.
-     */
-    public static final String PICTURE_CONTENT_TYPE = "image/jxl";
-
-    /**
      * The username every server uses when it acts as a client of another server.
      */
     public static final String HOST_USERNAME = "host";
