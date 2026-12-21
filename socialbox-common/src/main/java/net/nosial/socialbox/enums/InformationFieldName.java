@@ -60,10 +60,22 @@ public enum InformationFieldName implements NamedEnumInterface
     /**
      * The user's accent color, one of {@link AccentColor} by name.
      */
-    ACCENT_COLOR(PrivacyState.CONTACTS);
+    ACCENT_COLOR(PrivacyState.CONTACTS),
+
+    /**
+     * What the user says about themselves, with line breaks, at most {@link #MAX_BIOGRAPHY_LENGTH} characters.
+     */
+    BIOGRAPHY(PrivacyState.CONTACTS),
+
+    /**
+     * Where the user is, in their own words, at most {@link #MAX_LOCATION_LENGTH} characters.
+     */
+    LOCATION(PrivacyState.PRIVATE);
 
     public static final int MAX_VALUE_LENGTH = 8192;
     public static final int MAX_NAME_LENGTH = 50;
+    public static final int MAX_BIOGRAPHY_LENGTH = 2000;
+    public static final int MAX_LOCATION_LENGTH = 100;
 
 
     private final PrivacyState defaultPrivacy;
@@ -100,7 +112,7 @@ public enum InformationFieldName implements NamedEnumInterface
             case PHONE_NUMBER -> SessionFlag.SET_PHONE;
             case BIRTHDAY -> SessionFlag.SET_BIRTHDAY;
             case URL -> SessionFlag.SET_URL;
-            case STATUS, LAST_SEEN, ACCENT_COLOR -> null;
+            case STATUS, LAST_SEEN, ACCENT_COLOR, BIOGRAPHY, LOCATION -> null;
         };
     }
 
@@ -128,6 +140,8 @@ public enum InformationFieldName implements NamedEnumInterface
             case STATUS -> NamedEnumInterface.isName(PresenceStatus.class, value);
             case ACCENT_COLOR -> NamedEnumInterface.isName(AccentColor.class, value);
             case LAST_SEEN -> isPastTimestamp(value);
+            case BIOGRAPHY -> Validate.multilineText(value, MAX_BIOGRAPHY_LENGTH);
+            case LOCATION -> Validate.text(value, MAX_LOCATION_LENGTH);
         };
     }
 
