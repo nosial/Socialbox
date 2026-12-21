@@ -38,6 +38,14 @@ public @interface RpcMethod
     boolean hostOnly() default false;
 
     /**
+     * Whether the server's operator ({@code host@domain} of this server's own domain) may call the method. The operator
+     * has no account, so it otherwise calls only the methods open to every session and management.
+     *
+     * @return True if the operator may call it.
+     */
+    boolean operator() default false;
+
+    /**
      * The transports the method is available on. Methods that push data or stream are limited to TCP and WebSocket.
      *
      * @return The transports.
