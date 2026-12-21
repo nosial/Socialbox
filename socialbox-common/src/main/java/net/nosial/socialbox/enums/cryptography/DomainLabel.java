@@ -357,6 +357,11 @@ public enum DomainLabel
     CHAT_SIGNAL("chat-signal"),
 
     /**
+     * The secret a direct chat's rekey seals to each account, and the next key derived from it and the current one
+     */
+    CHAT_REKEY("chat-rekey"),
+
+    /**
      * A typing signal of a private or direct chat, signed by a session of who types before it is sealed
      */
     CHAT_TYPING("chat-typing"),
