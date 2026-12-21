@@ -17,6 +17,12 @@ public class VerificationException extends RuntimeException
         KEY_CHANGED,
 
         /**
+         * Another account holds a known address now: its log has another account id, so the account seen there before
+         * was deleted rather than moved ({@link #getPeer()}, {@link #getPresentedKey()}).
+         */
+        ACCOUNT_REPLACED,
+
+        /**
          * A server showed an account log that does not extend the one seen before.
          */
         LOG_FORKED,
@@ -113,6 +119,18 @@ public class VerificationException extends RuntimeException
     public static VerificationException keyChanged(PeerAddress peer, TypedKey presentedKey)
     {
         return new VerificationException(Reason.KEY_CHANGED, "The account key of " + peer + " changed", peer, presentedKey, null);
+    }
+
+    /**
+     * Another account holds an address whose account this side pinned.
+     *
+     * @param peer The address.
+     * @param presentedKey The new account's key.
+     * @return The exception.
+     */
+    public static VerificationException accountReplaced(PeerAddress peer, TypedKey presentedKey)
+    {
+        return new VerificationException(Reason.ACCOUNT_REPLACED, peer + " belongs to another account now", peer, presentedKey, null);
     }
 
     /**
