@@ -39,7 +39,9 @@ public record MediaInfo(MediaType type, Integer width, Integer height, Long dura
      */
     public boolean isWellFormed()
     {
-        return this.type != null && (this.width == null || (this.width > 0 && this.width <= MAX_DIMENSION)) &&
+        boolean visual = this.type == MediaType.IMAGE || this.type == MediaType.VIDEO || this.type == MediaType.UNKNOWN;
+        return this.type != null && (visual || (this.width == null && this.height == null)) &&
+                (this.width == null || (this.width > 0 && this.width <= MAX_DIMENSION)) &&
                 (this.height == null || (this.height > 0 && this.height <= MAX_DIMENSION)) &&
                 (this.durationMs == null || (this.durationMs >= 0 && this.durationMs <= 1L << 40)) &&
                 (this.placeholder == null || this.placeholder.length <= MAX_PLACEHOLDER) &&
