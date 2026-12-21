@@ -4,6 +4,7 @@ import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,8 +22,9 @@ public final class PeerCache
      * @param state The verified account state.
      * @param resolved When it was verified.
      * @param keyChanged Whether its log did not extend the one cached before.
+     * @param replaced Whether another account (another account id) holds the address than the one cached before.
      */
-    public record Entry(AccountState state, long resolved, boolean keyChanged)
+    public record Entry(AccountState state, long resolved, boolean keyChanged, boolean replaced)
     {
     }
 
@@ -78,8 +80,10 @@ public final class PeerCache
     public synchronized Entry observe(AccountState state)
     {
         Entry previous = this.entries.get(state.getAddress());
-        boolean changed = previous != null && (previous.keyChanged() || !state.extendsHead(previous.state().getSeq(), previous.state().getHash()));
-        Entry entry = new Entry(state, System.currentTimeMillis(), changed);
+        boolean replaced = previous != null && (previous.replaced() || (previous.state().getAccountId() != null && state.getAccountId() != null &&
+                !Arrays.equals(previous.state().getAccountId(), state.getAccountId())));
+        boolean changed = previous != null && !replaced && (previous.keyChanged() || !state.extendsHead(previous.state().getSeq(), previous.state().getHash()));
+        Entry entry = new Entry(state, System.currentTimeMillis(), changed, replaced);
         this.entries.put(state.getAddress(), entry);
         return entry;
     }
