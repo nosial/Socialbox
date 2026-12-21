@@ -1,6 +1,11 @@
 instance:
   domain: ""
   name: "Socialbox"
+  description: ""
+  url: ""
+  location: ""
+  email: ""
+  accent_color: ""
   display_internal_errors: false
   picture: ""
 
@@ -48,6 +53,7 @@ cache:
 
 registration:
   enabled: true
+  invitations: "operator"
   accept_terms_of_service: true
   accept_privacy_policy: true
   accept_community_guidelines: true

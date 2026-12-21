@@ -1,10 +1,11 @@
-# Socialbox server configuration for the coffee test server (coffee.com).
-# Settings are grouped in sections; any setting may also come from the environment as SB_<SECTION>_<NAME>,
-# for example SB_RATE_LIMITS_SCALE. Unset settings take the server's defaults.
-
 instance:
   domain: "coffee.com"
   name: "Coffee"
+  description: "A community for everyone, with mail, chats, boards and files."
+  url: "https://coffee.com"
+  location: "The corner table"
+  email: "hello@coffee.com"
+  accent_color: "BROWN"
 
 transport:
   public_host: "coffee-socialbox"

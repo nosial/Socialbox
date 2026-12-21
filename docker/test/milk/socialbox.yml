@@ -1,10 +1,11 @@
-# Socialbox server configuration for the milk test server (milk.com).
-# Settings are grouped in sections; any setting may also come from the environment as SB_<SECTION>_<NAME>,
-# for example SB_RATE_LIMITS_SCALE. Unset settings take the server's defaults.
-
 instance:
   domain: "milk.com"
   name: "Milk"
+  description: "Public boards about anything, run by the people who make them."
+  url: "https://milk.com"
+  location: "The dairy"
+  email: "hello@milk.com"
+  accent_color: "BLUE"
 
 transport:
   public_host: "milk-socialbox"
@@ -26,7 +27,24 @@ dns:
     sugar.com: "v=sb;host=sugar-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=VodiMfhXfw38C8aa2fKXENFJIz6Y8ERY5TD5l-wRou4/0"
     mallory.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=f2NDgTua8mO9oaIFkSR1tkmJ8GHxYcQWgTCTtKVk-6w/0"
 
+capabilities:
+  enabled: "boards,inbox,reports,management"
+
+registration:
+  enabled: false
+  invitations: "administrators"
+
+management:
+  administrators:
+    - "keeper@milk.com"
+  # The tests sign in on a database that starts empty, where no one-time password secret can be known beforehand
+  require_otp: false
+
+boards:
+  remote_create: true
+
 limits:
+  private_spaces: false
   notifications_delay: 2000
   notifications_window: 10000
   cleanup_min: 2000
@@ -52,14 +70,6 @@ rate_limits:
 
 security:
   pow_bits: 12
-
-p2p:
-  stun_urls:
-    - "stun:10.250.250.10:3478"
-  turn_urls:
-    - "turn:10.250.250.10:3478?transport=udp"
-    - "turn:10.250.250.10:3478?transport=tcp"
-  turn_secret: "socialbox-test-turn-secret"
 
 plugins:
   enabled:

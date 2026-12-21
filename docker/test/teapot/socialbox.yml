@@ -1,10 +1,11 @@
-# Socialbox server configuration for the teapot test server (teapot.com).
-# Settings are grouped in sections; any setting may also come from the environment as SB_<SECTION>_<NAME>,
-# for example SB_RATE_LIMITS_SCALE. Unset settings take the server's defaults.
-
 instance:
   domain: "teapot.com"
   name: "Teapot"
+  description: "A private server for friends and family."
+  url: "https://teapot.com"
+  location: "The kitchen"
+  email: "hello@teapot.com"
+  accent_color: "TEAL"
   picture: "/etc/socialbox/picture.jxl"
 
 transport:
@@ -27,7 +28,22 @@ dns:
     sugar.com: "v=sb;host=sugar-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=VodiMfhXfw38C8aa2fKXENFJIz6Y8ERY5TD5l-wRou4/0"
     mallory.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=f2NDgTua8mO9oaIFkSR1tkmJ8GHxYcQWgTCTtKVk-6w/0"
 
+capabilities:
+  enabled: "files,inbox,chats,p2p,management"
+
+registration:
+  enabled: false
+  invitations: "administrators"
+
+management:
+  administrators:
+    - "keeper@teapot.com"
+  # The tests sign in on a database that starts empty, where no one-time password secret can be known beforehand
+  require_otp: false
+
 limits:
+  # Nobody can tell who creates a private space, so a server that hosts only its own people hosts none
+  private_spaces: false
   notifications_delay: 2000
   notifications_window: 10000
   cleanup_min: 2000
