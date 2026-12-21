@@ -4,7 +4,8 @@ create table if not exists account_pins
     primary key,
     seq     bigint       not null comment 'The seq of the pinned account log head',
     hash    varchar(64)  not null comment 'The hash of the pinned head (base64url)',
+    account_id varchar(64) not null comment 'The account id of the pinned log (base64url); another one at the address is a new account',
     updated bigint       not null comment 'When the pin last moved (ms)'
     )
-    comment 'Account log heads of remote accounts this server has seen; a remote log is only accepted if it extends its pin';
+    comment 'Account log heads of remote accounts this server has seen; a log of the same account is only accepted if it extends its pin';
 
