@@ -12,13 +12,14 @@ public enum TextFormat
     /**
      * Inline markup.
      */
-    BASIC(Set.of("b", "i", "u", "s", "code", "spoiler", "a", "br", "command")),
+    BASIC(Set.of("b", "i", "u", "s", "code", "spoiler", "a", "br", "command", "span", "time")),
 
     /**
-     * Inline markup with blocks, lists, tables, inline images and hotlink cards.
+     * Inline markup with blocks, lists, tables, inline images, hotlink cards, locations, collapsible sections, and the buttons
+     * and progress bars of bots and hosts.
      */
     RICH(Set.of("b", "i", "u", "s", "code", "spoiler", "a", "br", "command", "p", "h1", "h2", "h3", "blockquote", "pre", "ul",
-            "ol", "li", "hr", "table", "thead", "tbody", "tr", "th", "td", "img"));
+            "ol", "li", "hr", "table", "thead", "tbody", "tr", "th", "td", "img", "button", "span", "time", "details", "summary", "progress", "location"));
 
     private final Set<String> elements;
 
