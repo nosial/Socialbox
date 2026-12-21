@@ -64,6 +64,12 @@ public class VerificationException extends RuntimeException
         SESSION_EXCLUDED,
 
         /**
+         * Mail another device of the account kept is missing here, and this device's server neither serves it nor shows its
+         * deletion
+         */
+        INBOX_WITHHELD,
+
+        /**
          * A domain's DNS record does not match the server reached.
          */
         DNS_MISMATCH,
