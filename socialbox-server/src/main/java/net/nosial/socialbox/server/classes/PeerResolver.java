@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.classes;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import net.nosial.socialbox.enums.PrivacyState;
@@ -62,7 +63,8 @@ public final class PeerResolver
     }
 
     /**
-     * Resolves a peer with what a caller may see of it. Peers of other domains are resolved through
+     * Resolves a peer with what a caller may see of it. This server itself
+     * ({@code host@domain}) answers with the profile its configuration sets. Peers of other domains are resolved through
      * their home server, with the caller's pass when it shows one.
      *
      * @param context The caller, null for this server itself, which sees what anyone may.
@@ -75,6 +77,12 @@ public final class PeerResolver
     {
         if(ServerIdentity.isLocal(address))
         {
+            if(address.isHost())
+            {
+                return new Peer(address, ServerIdentity.getHostKeyPair().publicKey(), Configuration.getInstanceConfiguration().profile(), List.of(), 0, null,
+                        PictureManager.get(address.toString()));
+            }
+
             if(context == null)
             {
                 AccountRow peer = requireLocalPeer(address);
@@ -176,6 +184,45 @@ public final class PeerResolver
         return new Peer(address, peer.accountKey(), fields, List.copyOf(peer.flags()), peer.created(),
                 address.isBot() ? BotManager.profile(peer.uuid()) : null,
                 PictureManager.get(address.toString()));
+    }
+
+    /**
+     * Forgets the cached profile of an address whose account is gone ({@code Federation}).
+     *
+     * @param address The address.
+     */
+    public static void forget(PeerAddress address)
+    {
+        REMOTE_PEERS.invalidate(address.toString());
+        MISSING_REMOTE.invalidate(address.toString());
+    }
+
+    /**
+     * Returns when the account an address belongs to now was created. Anything given to the address before then was
+     * given to an earlier account, which was deleted rather than moved, and does not apply.
+     *
+     * @param address The account.
+     * @param sessionKey A session key of the account, so its home server answers for a hidden account, may be null.
+     * @return The time (ms).
+     */
+    public static long genesisTime(PeerAddress address, TypedKey sessionKey)
+    {
+        AccountState known = ServerIdentity.isLocal(address) ? null : Federation.getKnownState(address);
+        return (known != null && !known.isEmpty() ? known : resolveAccountState(address, sessionKey)).getGenesisTime();
+    }
+
+    /**
+     * Returns whether something given to an address at a time was given to the account that holds it now. Clocks may
+     * differ by the allowed skew.
+     *
+     * @param address The account.
+     * @param sessionKey A session key of the account, may be null.
+     * @param given When it was given (ms).
+     * @return True if it applies.
+     */
+    public static boolean givenToCurrent(PeerAddress address, TypedKey sessionKey, long given)
+    {
+        return given + ProtocolConstant.MAX_CLOCK_SKEW.getValue() >= genesisTime(address, sessionKey);
     }
 
     /**
