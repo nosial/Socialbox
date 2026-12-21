@@ -124,6 +124,12 @@ public enum DomainLabel
     CLIENT_FINISH("client-finish"),
 
     /**
+     * The account key's signature over a handshake transcript, which a session the account log does not list yet sends
+     * in its finish to show it holds the identity file.
+     */
+    ACCOUNT_PROOF("account-proof"),
+
+    /**
      * The account kex key, derived from the account key's seed. Key boxes for the identity file are sealed to it.
      */
     ACCOUNT_KEX("account-kex"),
@@ -403,7 +409,12 @@ public enum DomainLabel
     /**
      * The combination of the ML-KEM and X25519 shared secrets of a hybrid key encapsulation.
      */
-    HYBRID_KEM("hybrid-kem");
+    HYBRID_KEM("hybrid-kem"),
+
+    /**
+     * The hash of an invitation code, the only form a server stores it in
+     */
+    INVITATION("invitation");
 
     public static final String PREFIX = "SB ";
 
