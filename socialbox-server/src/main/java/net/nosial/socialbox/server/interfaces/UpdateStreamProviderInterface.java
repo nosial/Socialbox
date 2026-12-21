@@ -32,8 +32,9 @@ public interface UpdateStreamProviderInterface
     }
 
     /**
-     * Checks that a session may follow a stream and returns the topic that wakes it. Called once per poll or
-     * subscription; reads afterwards are not checked again.
+     * Checks that a session may follow a stream and returns the topic that wakes it. Called per poll and
+     * subscription, and reads afterwards are not checked again. What ends the access ends the subscription
+     * ({@code UpdateHub.end}).
      *
      * @param session The session.
      * @param cursor The cursor, with the proof of a private space.
