@@ -40,7 +40,12 @@ public enum DatabaseTable
     BLOCKS("blocks.sql"),
     GRANT_REVOCATIONS("grant_revocations.sql"),
     TRANSPARENCY_EPOCHS("transparency_epochs.sql"),
-    MANAGEMENT_LOG("management_log.sql");
+    MANAGEMENT_LOG("management_log.sql"),
+    ACCOUNT_ERASURES("account_erasures.sql"),
+    NAME_HOLDS("name_holds.sql"),
+    INVITATIONS("invitations.sql"),
+    INVITATION_CLAIMS("invitation_claims.sql"),
+    SERVER_BLOCKS("server_blocks.sql");
 
     private final String resource;
 
