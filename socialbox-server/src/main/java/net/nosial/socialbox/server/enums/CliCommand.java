@@ -5,34 +5,42 @@ public enum CliCommand
     /**
      * Runs the server (default).
      */
-    SERVE("serve", "Run the server"),
+    SERVE("serve", "", "Run the server (default)"),
 
     /**
-     * Generates a host key pair for the configuration and DNS.
+     * Generates everything a fresh server needs, which is its host key, the DNS record and the host's key file.
      */
-    GENERATE_HOST_KEY("generate-host-key", "Generate a host key pair"),
+    GENERATE_HOST_KEY("generate-host-key", "<domain> [--authkey <file>] [--password] [--host <host[:port]>] [--tls]",
+            "Generate a server's private key, its DNS TXT record and the key file its operator signs in with"),
+
+    /**
+     * Writes the host's key file of the configured server.
+     */
+    EXPORT_AUTHKEY("export-authkey", "<file> [--password]", "Save the key file the configured server's operator signs in with"),
 
     /**
      * Prints the DNS TXT record the domain must publish.
      */
-    DNS_RECORD("dns-record", "Print the DNS TXT record to publish"),
+    DNS_RECORD("dns-record", "", "Print the DNS TXT record to publish"),
 
     /**
      * Creates the database tables.
      */
-    INIT_DATABASE("init-database", "Create the database tables"),
+    INITIALIZE("initialize", "", "Create the database tables"),
 
     /**
      * Prints the usage.
      */
-    HELP("help", "Show this help");
+    HELP("help", "", "Show this help");
 
     private final String command;
+    private final String arguments;
     private final String description;
 
-    CliCommand(String command, String description)
+    CliCommand(String command, String arguments, String description)
     {
         this.command = command;
+        this.arguments = arguments;
         this.description = description;
     }
 
@@ -44,6 +52,16 @@ public enum CliCommand
     public String getCommand()
     {
         return this.command;
+    }
+
+    /**
+     * Returns the arguments the command takes, as its usage shows them.
+     *
+     * @return The arguments, empty if it takes none.
+     */
+    public String getArguments()
+    {
+        return this.arguments;
     }
 
     /**
