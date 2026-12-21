@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 /**
  * A retry queue of the temporary store, holding items by owner and key, each due at a time. Workers claim due items,
@@ -139,6 +140,16 @@ public final class StoreQueue<V> extends StoreCollection<V>
             Map<String, Data.QueueItem> items = data.queues.get(owner);
             return items == null || !items.containsKey(key) ? null : new Record(Record.Op.DEQUEUE, this.name, owner, key, 0, 0, null);
         }) != null;
+    }
+
+    /**
+     * Removes every owner's items whose key passes a filter.
+     *
+     * @param filter Which keys to remove.
+     */
+    public void removeKeys(Predicate<String> filter)
+    {
+        this.data().queues.forEach((owner, items) -> items.keySet().stream().filter(filter).toList().forEach(key -> this.remove(owner, key)));
     }
 
     /**
