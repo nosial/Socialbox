@@ -142,7 +142,13 @@ public enum SessionFlag implements NamedEnumInterface
      * Indicates that the associated standard account import method is used to bring
      * the account's history to this server.
      */
-    LOG_IMPORT(Category.REGISTRATION, StandardMethod.ACCOUNTS_IMPORT_LOG, null, InputType.NONE, "entries");
+    LOG_IMPORT(Category.REGISTRATION, StandardMethod.ACCOUNTS_IMPORT_LOG, null, InputType.NONE, "entries"),
+
+    /**
+     * Enter an invitation code, which a server with registration off asks of whoever it admits. It comes before every
+     * other step, and the registration does not hold the username until it is answered.
+     */
+    VER_INVITATION(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_INVITATION, null, InputType.TEXT, "code");
 
     private final Category category;
     private final StandardMethod method;
