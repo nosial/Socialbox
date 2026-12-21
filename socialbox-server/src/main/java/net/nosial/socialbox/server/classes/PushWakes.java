@@ -9,6 +9,8 @@ import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.updates.UpdateSelection;
+import net.nosial.socialbox.server.classes.rpc.SessionRpc;
+import net.nosial.socialbox.server.objects.SessionRow;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
@@ -33,6 +35,8 @@ public final class PushWakes
     private static final Logger log = LoggerFactory.getLogger(PushWakes.class);
 
     public static final int MAX_ENDPOINT = 512;
+    private static final long LOST_DELAY = 10_000L;
+    private static final long RING_CHECK_DELAY = 3_000L;
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private static final ScheduledExecutorService LATER = Executors.newSingleThreadScheduledExecutor(
@@ -120,7 +124,7 @@ public final class PushWakes
         List<Target> targets = TARGETS.get(accountUuid, PushWakes::load);
         for(Target target : targets)
         {
-            if(follows(target.streams(), stream) && !UpdateHub.isListening(target.session()))
+            if(follows(target.streams(), stream) && !isAwake(target.session()))
             {
                 schedule(target);
             }
@@ -128,9 +132,46 @@ public final class PushWakes
     }
 
     /**
+     * Returns whether a session hears its changes without a wake. Its listener outlives its connection, so that alone
+     * does not tell.
+     *
+     * @param session The session.
+     * @return True if it listens and its client can be reached.
+     */
+    private static boolean isAwake(UUID session)
+    {
+        return UpdateHub.isListening(session) && SessionRpc.isReachable(session);
+    }
+
+    /**
+     * Wakes a session whose last connection closed while pushes on it were unanswered, unless it is back after a
+     * moment.
+     *
+     * @param session The session.
+     */
+    public static void lost(SessionRow session)
+    {
+        UUID accountUuid = session.getAccountUuid();
+        if(accountUuid == null || !Configuration.getBoolean("push.enabled"))
+        {
+            return;
+        }
+
+        LATER.schedule(() -> Thread.ofVirtual().name("socialbox-push-lost").start(() ->
+        {
+            if(!isAwake(session.getUuid()))
+            {
+                TARGETS.get(accountUuid, PushWakes::load).stream().filter(target -> target.session().equals(session.getUuid()))
+                        .forEach(PushWakes::schedule);
+            }
+        }), LOST_DELAY, TimeUnit.MILLISECONDS);
+    }
+
+    /**
      * Wakes the account's sleeping sessions that follow the {@code p2p} stream at once, for a ring. A
      * call rings only briefly, so this skips {@code push.min_interval}, and sends {@code Urgency: high}. A session is
-     * woken for rings at most once every few seconds, so a caller cannot use rings to flood its push service.
+     * woken for rings at most once every few seconds, so a caller cannot use rings to flood its push service. A session
+     * that looks connected is woken too if it stays silent, because its connection may have died unnoticed.
      *
      * @param accountUuid The account.
      */
@@ -143,11 +184,33 @@ public final class PushWakes
 
         for(Target target : TARGETS.get(accountUuid, PushWakes::load))
         {
-            if(follows(target.streams(), UpdateStreams.P2P) && !UpdateHub.isListening(target.session()) &&
-                    RING_WAKES.asMap().putIfAbsent(target.session(), Boolean.TRUE) == null)
+            if(!follows(target.streams(), UpdateStreams.P2P))
             {
-                Thread.ofVirtual().name("socialbox-push-ring").start(() -> send(target, "high"));
+                continue;
             }
+
+            if(!isAwake(target.session()))
+            {
+                wakeForRing(target);
+                continue;
+            }
+
+            long rung = System.currentTimeMillis();
+            LATER.schedule(() ->
+            {
+                if(!isAwake(target.session()) || SessionRpc.isSilent(target.session(), rung))
+                {
+                    wakeForRing(target);
+                }
+            }, RING_CHECK_DELAY, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static void wakeForRing(Target target)
+    {
+        if(RING_WAKES.asMap().putIfAbsent(target.session(), Boolean.TRUE) == null)
+        {
+            Thread.ofVirtual().name("socialbox-push-ring").start(() -> send(target, "high"));
         }
     }
 
