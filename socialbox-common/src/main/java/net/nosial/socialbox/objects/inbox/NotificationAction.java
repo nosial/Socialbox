@@ -9,13 +9,17 @@ import net.nosial.socialbox.enums.notifications.NotificationCommand;
  * An interactive button of a notification.
  *
  * @param id The action's identifier within the notification, what a response names.
- * @param label The button's text.
+ * @param label The button's text. The standard actions {@link #OPEN}, {@link #ACCEPT} and {@link #DECLINE} have none, and
+ *              clients word them in their own language.
  * @param style How the button is presented.
  * @param type What the button does.
  * @param command For {@link NotificationActionType#CLIENT}, the client command (such as {@code boards.join}); otherwise null.
  */
 public record NotificationAction(String id, String label, NotificationActionStyle style, NotificationActionType type, String command)
 {
+    public static final String OPEN = "open";
+    public static final String ACCEPT = "accept";
+    public static final String DECLINE = "decline";
     public static final int MAX_ID = 64;
     public static final int MAX_LABEL = 64;
 
@@ -32,35 +36,35 @@ public record NotificationAction(String id, String label, NotificationActionStyl
     }
 
     /**
-     * Returns the standard action that opens the notification's link ({@code open}, "Open").
+     * Returns the standard action that opens the notification's link ({@link #OPEN}).
      *
      * @return The action.
      */
     public static NotificationAction open()
     {
-        return open("open", "Open");
+        return open(OPEN, null);
     }
 
     /**
-     * Returns the standard action that accepts an invitation by running a client command ({@code accept}).
+     * Returns the standard action that accepts an invitation by running a client command ({@link #ACCEPT}).
      *
      * @param command The command that accepts.
      * @return The action.
      */
     public static NotificationAction accept(NotificationCommand command)
     {
-        return client("accept", "Accept", NotificationActionStyle.PRIMARY, command.getName());
+        return client(ACCEPT, null, NotificationActionStyle.PRIMARY, command.getName());
     }
 
     /**
-     * Returns the standard action that declines an invitation by running a client command ({@code decline}).
+     * Returns the standard action that declines an invitation by running a client command ({@link #DECLINE}).
      *
      * @param command The command that declines.
      * @return The action.
      */
     public static NotificationAction decline(NotificationCommand command)
     {
-        return client("decline", "Decline", NotificationActionStyle.DANGER, command.getName());
+        return client(DECLINE, null, NotificationActionStyle.DANGER, command.getName());
     }
 
     /**
@@ -91,13 +95,23 @@ public record NotificationAction(String id, String label, NotificationActionStyl
     }
 
     /**
+     * Returns whether clients know the action by its identifier, so it needs no label.
+     *
+     * @return True for the standard actions.
+     */
+    public boolean isStandard()
+    {
+        return OPEN.equals(this.id) || ACCEPT.equals(this.id) || DECLINE.equals(this.id);
+    }
+
+    /**
      * Returns whether the action is well formed.
      *
      * @return True if well formed.
      */
     public boolean isWellFormed()
     {
-        return Validate.text(this.id, MAX_ID) && Validate.text(this.label, MAX_LABEL) && this.type != null && this.type != NotificationActionType.UNKNOWN &&
+        return Validate.text(this.id, MAX_ID) && (this.label == null ? this.isStandard() : Validate.text(this.label, MAX_LABEL)) && this.type != null && this.type != NotificationActionType.UNKNOWN &&
                 ((this.type == NotificationActionType.CLIENT) == (this.command != null && !this.command.isBlank() && this.command.length() <= MAX_ID));
     }
 }
