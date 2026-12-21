@@ -73,6 +73,11 @@ public enum DomainLabel
     FILE_SECTION("file-section"),
 
     /**
+     * The owner prefix of a file identifier
+     */
+    FILE_OWNER("file-owner"),
+
+    /**
      * The key an account's archives are encrypted under, derived from its root secret.
      */
     ARCHIVE_KEY("archive-key"),
