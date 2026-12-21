@@ -134,7 +134,35 @@ public enum ServerProperty implements LimitInterface
      * Whether accounts of other domains may create public group chats on the server ({@code chats}). Private
      * spaces are created from anonymous sessions, so no server can tell whose they are.
      */
-    CHATS_REMOTE_CREATE(0, 1, 0, true);
+    CHATS_REMOTE_CREATE(0, 1, 0, true),
+
+    /**
+     * How old a session must be before it may erase its account, in milliseconds, so a session just added (perhaps
+     * with a stolen identity file) cannot.
+     */
+    ERASE_SESSION_AGE(86_400_000L, 30L * 86_400_000, 7L * 86_400_000),
+
+    /**
+     * How long after it is asked an erasure happens, in milliseconds; any session of the account may cancel it until
+     * then.
+     */
+    ERASE_GRACE(3L * 86_400_000, 30L * 86_400_000, 14L * 86_400_000),
+
+    /**
+     * Whether the server registers accounts that answer with an invitation code while registration is off
+     */
+    REGISTRATION_INVITATION(0, 1, 0, true),
+
+    /**
+     * Whether private boards and private group chats may be created on the server or moved to it
+     */
+    PRIVATE_SPACES(0, 1, 1, true),
+
+    /**
+     * Whether every account may create invitation codes while registration is off. The operator always
+     * may, and administrators may when the configuration says so.
+     */
+    MEMBER_INVITATIONS(0, 1, 0, true);
 
     private final long minimum;
     private final long maximum;
