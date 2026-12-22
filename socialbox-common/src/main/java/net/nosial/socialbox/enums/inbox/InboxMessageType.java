@@ -89,7 +89,18 @@ public enum InboxMessageType implements NamedEnumInterface
      * A request for first contact from someone who knows the address but holds no pass of the account. The
      * recipient's server seals it with its host key, and the requester's contact pass inside proves who asks.
      */
-    CONTACT_REQUEST("core.request", FunctionSet.CORE, InboxCategory.INVITATION);
+    CONTACT_REQUEST("core.request", FunctionSet.CORE, InboxCategory.INVITATION),
+
+    /**
+     * A read receipt for mail that asked for one, sent only when the reader agrees.
+     */
+    RECEIPT("inbox.receipt", FunctionSet.INBOX, InboxCategory.SYSTEM),
+
+    /**
+     * A device alert, such as a mention or a reply in a group chat, sent by the chat's host or, in a private chat, by
+     * the message's author.
+     */
+    ALERT("inbox.alert", FunctionSet.INBOX, InboxCategory.ALERT);
 
     private final String name;
     private final FunctionSet functionSet;
