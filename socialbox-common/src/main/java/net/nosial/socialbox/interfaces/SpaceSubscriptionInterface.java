@@ -15,6 +15,13 @@ public interface SpaceSubscriptionInterface
     SpaceAddressInterface space();
 
     /**
+     * Returns when the account followed the space.
+     *
+     * @return The time in milliseconds.
+     */
+    long added();
+
+    /**
      * Returns the log head the account last verified.
      *
      * @return The head, null if none.
