@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.inbox;
 
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.shareables.Shareable;
@@ -32,11 +33,13 @@ import java.util.UUID;
  * @param items What the message shares (files, media, contacts, spaces); its files are hosted on the sender's server.
  * @param aliases Identities of other networks the message speaks for or names (a bridge's {@code from}); they never
  *                replace {@code from}.
+ * @param standing The sender's standing as its home server signed it, which shows whose key signed the message once the
+ *                 account is gone, may be null.
  */
 public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, PeerAddress from, List<PeerAddress> to,
                       List<PeerAddress> cc, List<PeerAddress> bcc, String subject, long time, UUID inReplyToUuid, List<UUID> referenceUuids,
                       Map<String, Object> content, List<Shareable> items,
-                      List<MessageAlias> aliases)
+                      List<MessageAlias> aliases, Standing standing)
 {
     /**
      * Normalizes the lists.
@@ -50,6 +53,30 @@ public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, 
         content = content == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(content));
         items = items == null ? List.of() : List.copyOf(items);
         aliases = aliases == null ? List.of() : List.copyOf(aliases);
+    }
+
+    /**
+     * Creates a message with the specified type, identifiers, participants, content, shared items, and aliases.
+     *
+     * @param type the message type
+     * @param messageUuid the unique identifier of the message
+     * @param threadUuid the unique identifier of the thread containing the message
+     * @param from the sender address
+     * @param to the primary recipient addresses
+     * @param cc the carbon-copy recipient addresses
+     * @param bcc the blind-carbon-copy recipient addresses
+     * @param subject the message subject
+     * @param time the message timestamp
+     * @param inReplyToUuid the identifier of the message this message replies to
+     * @param referenceUuids the identifiers of messages referenced by this message
+     * @param content the message content
+     * @param items the shareable items carried by the message
+     * @param aliases the aliases associated with the message
+     */
+    public Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, PeerAddress from, List<PeerAddress> to, List<PeerAddress> cc, List<PeerAddress> bcc,
+                   String subject, long time, UUID inReplyToUuid, List<UUID> referenceUuids, Map<String, Object> content, List<Shareable> items, List<MessageAlias> aliases)
+    {
+        this(type, messageUuid, threadUuid, from, to, cc, bcc, subject, time, inReplyToUuid, referenceUuids, content, items, aliases, null);
     }
 
     /**
