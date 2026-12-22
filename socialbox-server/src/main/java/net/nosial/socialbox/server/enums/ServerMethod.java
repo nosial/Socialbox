@@ -99,6 +99,7 @@ import net.nosial.socialbox.server.methods.invitations.InvitationsList;
 import net.nosial.socialbox.server.methods.management.ManagementBlock;
 import net.nosial.socialbox.server.methods.management.ManagementListBlocks;
 import net.nosial.socialbox.server.methods.management.ManagementUnblock;
+import net.nosial.socialbox.server.methods.verification.VerificationAnswerChallenge;
 import net.nosial.socialbox.server.methods.verification.VerificationAnswerInvitation;
 import net.nosial.socialbox.server.methods.settings.SettingsSetReach;
 import net.nosial.socialbox.server.methods.settings.SettingsListSessions;
@@ -155,6 +156,7 @@ import net.nosial.socialbox.server.methods.files.FilesRevoke;
 import net.nosial.socialbox.server.methods.inbox.InboxDeliver;
 import net.nosial.socialbox.server.methods.inbox.InboxRequest;
 import net.nosial.socialbox.server.methods.inbox.InboxDelete;
+import net.nosial.socialbox.server.methods.inbox.InboxDismissAlerts;
 import net.nosial.socialbox.server.methods.inbox.InboxGet;
 import net.nosial.socialbox.server.methods.inbox.InboxListDeliveries;
 import net.nosial.socialbox.server.methods.inbox.InboxGetSettings;
@@ -177,6 +179,7 @@ import net.nosial.socialbox.server.methods.notifications.NotificationsListMuted;
 import net.nosial.socialbox.server.methods.notifications.NotificationsMute;
 import net.nosial.socialbox.server.methods.spaces.SpacesCreate;
 import net.nosial.socialbox.server.methods.spaces.SpacesGetRecords;
+import net.nosial.socialbox.server.methods.spaces.SpacesGetStandings;
 import net.nosial.socialbox.server.methods.spaces.SpacesDeleteRecords;
 import net.nosial.socialbox.server.methods.spaces.SpacesPutRecords;
 import net.nosial.socialbox.server.methods.spaces.SpacesRekey;
@@ -239,6 +242,7 @@ public enum ServerMethod
     INVITATIONS_CREATE(InvitationsCreate.class),
     INVITATIONS_LIST(InvitationsList.class),
     INVITATIONS_DELETE(InvitationsDelete.class),
+    VERIFICATION_ANSWER_CHALLENGE(VerificationAnswerChallenge.class),
     SETTINGS_SET_PASSWORD(SettingsSetPassword.class),
     SETTINGS_UPDATE_PASSWORD(SettingsUpdatePassword.class),
     SETTINGS_DELETE_PASSWORD(SettingsDeletePassword.class),
@@ -272,6 +276,7 @@ public enum ServerMethod
     SPACES_SET_POLICY(SpacesSetPolicy.class),
     SPACES_GET_USAGE(SpacesGetUsage.class),
     SPACES_DELETE(SpacesDelete.class),
+    SPACES_GET_STANDINGS(SpacesGetStandings.class),
     ACCOUNTS_GET_USAGE(AccountsGetUsage.class),
     ACCOUNTS_REQUEST_CLEANUP(AccountsRequestCleanup.class),
     UPDATES_POLL(UpdatesPoll.class),
@@ -292,6 +297,7 @@ public enum ServerMethod
     INBOX_SEND(InboxSend.class),
     INBOX_DELIVER(InboxDeliver.class),
     INBOX_REQUEST(InboxRequest.class),
+    INBOX_DISMISS_ALERTS(InboxDismissAlerts.class),
     INBOX_LIST(InboxList.class),
     INBOX_GET(InboxGet.class),
     INBOX_DELETE(InboxDelete.class),
