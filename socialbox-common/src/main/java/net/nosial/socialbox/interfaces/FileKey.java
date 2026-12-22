@@ -3,7 +3,7 @@ package net.nosial.socialbox.interfaces;
 public sealed interface FileKey
 {
     /**
-     * A password: the file key is wrapped under PBKDF2-SHA256 of it.
+     * A password: the file key is wrapped under Argon2id of it.
      *
      * @param password The password.
      */
