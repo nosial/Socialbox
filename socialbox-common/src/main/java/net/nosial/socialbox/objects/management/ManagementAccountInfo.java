@@ -23,9 +23,10 @@ import java.util.UUID;
  * @param usage Its usage against its limits.
  * @param created When it was created, in milliseconds.
  * @param updated When it last changed, in milliseconds.
+ * @param admitted How many accounts registered with its invitations in the current period.
  */
 public record ManagementAccountInfo(PeerAddress address, UUID accountUuid, StandingStatus status, List<PeerFlag> flags,
                                     List<InformationField> information, PeerAddress owner, long sessions, List<UsageEntry> usage,
-                                    long created, long updated)
+                                    long created, long updated, long admitted)
 {
 }
