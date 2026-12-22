@@ -1,6 +1,8 @@
 package net.nosial.socialbox.objects.accounts;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
+import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.cryptography.Algorithm;
@@ -32,25 +34,32 @@ import java.util.List;
  * @param revocationsHead The grant revocation list head likewise.
  * @param chainFrom The generation whose root secret a {@code generation}'s link seals, 0 for the one before it. Only the account
  *                  key names an older one, to step over generations that do not open. 0 for every other type.
+ * @param rootCheck What shows a root secret to be the one of a {@code generation} ({@link SyncCryptography#rootCheck}), empty for every
+ *                  other type. The secret has 256 random bits, so this tells nobody anything about it.
  * @param compromised Whether a {@code session_revoke} revokes a session the user believes was taken. Its signatures then
  *                    count only for devices that stored them before they learned of the revocation. A retired session's
  *                    count when dated at or before the revocation. False for every other type.
+ * @param spaceHeads The space log heads the revocation of a compromised session vouches for ({@link SpaceCryptography#logHead}). What the
+ *                   session signed in a space's log counts up to the head named here. Empty for every other entry.
  * @param time When the entry was signed (ms); never goes backwards.
  * @param signer The key that signed the entry.
  * @param signature The signature.
  */
 public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
                               List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead, long chainFrom,
-                              boolean compromised, long time, TypedKey signer, byte[] signature) implements SignedInterface
+                              byte[] rootCheck, boolean compromised, List<byte[]> spaceHeads, long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
     public static final int MAX_MEMBERS = 256;
+    public static final int MAX_SPACE_HEADS = 1_024;
 
     /**
-     * Normalizes a missing member list to an empty one.
+     * Normalizes missing lists and a missing root check to empty ones.
      */
     public AccountLogEntry
     {
         members = members == null ? List.of() : List.copyOf(members);
+        rootCheck = rootCheck == null ? new byte[0] : rootCheck;
+        spaceHeads = spaceHeads == null ? List.of() : List.copyOf(spaceHeads);
     }
 
     /**
@@ -116,12 +125,55 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
                                          List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
                                          long chainFrom, boolean compromised, SigningKeyPair signerKeyPair)
     {
+        return create(head, address, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, null, compromised, null, signerKeyPair);
+    }
+
+    /**
+     * Creates and signs the revocation of a compromised session.
+     *
+     * @param head The state of the log so far.
+     * @param address The account.
+     * @param sessionKey The session's signing key.
+     * @param blocksHead The block list head, null for an empty list.
+     * @param revocationsHead The grant revocation list head, null for an empty list.
+     * @param spaceHeads The space log heads it vouches for.
+     * @param signerKeyPair The account key pair.
+     * @return The signed entry.
+     */
+    public static AccountLogEntry revokeCompromised(AccountState head, PeerAddress address, TypedKey sessionKey, RelationshipHead blocksHead,
+                                                    RelationshipHead revocationsHead, List<byte[]> spaceHeads, SigningKeyPair signerKeyPair)
+    {
+        return create(head, address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0, null, true, spaceHeads, signerKeyPair);
+    }
+
+    /**
+     * Creates and signs a {@code generation} that follows the given state.
+     *
+     * @param head The state of the log so far.
+     * @param address The account.
+     * @param encryptionKey The generation's encryption key.
+     * @param rootCheck What shows its root secret to be genuine.
+     * @param members The included sessions.
+     * @param chainFrom The generation the link seals, 0 for the one before.
+     * @param signerKeyPair The account key pair, or an active session's key pair.
+     * @return The signed entry.
+     */
+    public static AccountLogEntry generation(AccountState head, PeerAddress address, TypedKey encryptionKey, byte[] rootCheck, List<TypedKey> members,
+                                             long chainFrom, SigningKeyPair signerKeyPair)
+    {
+        return create(head, address, AccountLogEntryType.GENERATION, encryptionKey, null, members, null, null, chainFrom, rootCheck, false, null, signerKeyPair);
+    }
+
+    private static AccountLogEntry create(AccountState head, PeerAddress address, AccountLogEntryType type, TypedKey key, TypedKey kexKey,
+                                          List<TypedKey> members, RelationshipHead blocksHead, RelationshipHead revocationsHead,
+                                          long chainFrom, byte[] rootCheck, boolean compromised, List<byte[]> spaceHeads, SigningKeyPair signerKeyPair)
+    {
         long seq = head == null || head.isEmpty() ? 0 : head.getSeq() + 1;
         byte[] prev = head == null || head.isEmpty() ? new byte[0] : head.getHash();
         long time = Math.max(System.currentTimeMillis(), head == null ? 0 : head.getTime());
-        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, compromised, time,
+        AccountLogEntry unsigned = new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, rootCheck, compromised, spaceHeads, time,
                 signerKeyPair.publicKey(), new byte[0]);
-        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, compromised, time,
+        return new AccountLogEntry(address, seq, prev, type, key, kexKey, members, blocksHead, revocationsHead, chainFrom, rootCheck, compromised, spaceHeads, time,
                 signerKeyPair.publicKey(), signerKeyPair.sign(unsigned.tbs()));
     }
 
@@ -169,7 +221,9 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
 
         writeHead(writer, this.blocksHead);
         writeHead(writer, this.revocationsHead);
-        return writer.integer(this.chainFrom).bool(this.compromised).integer(this.time).key(this.signer).toByteArray();
+        writer.integer(this.chainFrom).lp(this.rootCheck).bool(this.compromised).integer(this.spaceHeads.size());
+        this.spaceHeads.forEach(writer::lp);
+        return writer.integer(this.time).key(this.signer).toByteArray();
     }
 
     @Override
@@ -184,7 +238,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
         }
 
         boolean generation = this.type == AccountLogEntryType.GENERATION;
-        if(this.chainFrom < 0 || (!generation && this.chainFrom != 0))
+        if(this.chainFrom < 0 || (!generation && this.chainFrom != 0) || this.rootCheck.length != (generation ? Cryptography.HASH_LENGTH : 0))
         {
             return false;
         }
@@ -198,6 +252,12 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
 
         boolean revoke = this.type == AccountLogEntryType.SESSION_REVOKE;
         if((!revoke && (this.blocksHead != null || this.revocationsHead != null || this.compromised)) || !isValidHead(this.blocksHead) || !isValidHead(this.revocationsHead))
+        {
+            return false;
+        }
+
+        if((!this.compromised && !this.spaceHeads.isEmpty()) || this.spaceHeads.size() > MAX_SPACE_HEADS ||
+                this.spaceHeads.stream().anyMatch(head -> head == null || head.length != Cryptography.HASH_LENGTH))
         {
             return false;
         }
