@@ -43,6 +43,21 @@ public sealed interface PortableFileInterface permits MailFileInterface, PostFil
     PortableFileInterface withFiles(List<EmbeddedFile> files);
 
     /**
+     * Returns the authors' account logs.
+     *
+     * @return The logs.
+     */
+    List<AuthorProof> authors();
+
+    /**
+     * Returns the same file with other account logs of its authors.
+     *
+     * @param authors The logs.
+     * @return The file.
+     */
+    PortableFileInterface withAuthors(List<AuthorProof> authors);
+
+    /**
      * Writes the file in the standard layout: the object, and each embedded file's bytes as
      * a blob section named by the file's UUID.
      *
