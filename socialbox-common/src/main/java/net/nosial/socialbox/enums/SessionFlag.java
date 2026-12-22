@@ -85,35 +85,36 @@ public enum SessionFlag implements NamedEnumInterface
     VER_COMMUNITY_GUIDELINES(Category.REGISTRATION, StandardMethod.DOCUMENTS_ACCEPT_COMMUNITY_GUIDELINES, null, InputType.NONE, null),
 
     /**
-     * Verify an email address (reserved, no standard implementation yet).
+     * Verify an email address with a code sent to it, an extension challenge (core section 11.1).
      */
-    VER_EMAIL(Category.REGISTRATION, null, null, InputType.TEXT, "code"),
+    VER_EMAIL(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.TEXT, "answer"),
 
     /**
-     * Verify a phone number by SMS (reserved, no standard implementation yet).
+     * Verify a phone number with a code sent by SMS, an extension challenge.
      */
-    VER_SMS(Category.REGISTRATION, null, null, InputType.TEXT, "code"),
+    VER_SMS(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.TEXT, "answer"),
 
     /**
-     * Verify a phone number by call (reserved, no standard implementation yet).
+     * Verify a phone number with a code given in a call, an extension challenge.
      */
-    VER_PHONE_CALL(Category.REGISTRATION, null, null, InputType.TEXT, "code"),
+    VER_PHONE_CALL(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.TEXT, "answer"),
 
     /**
-     * Solve an image captcha (reserved). A provider supplies an {@code image/png} URL to display next to the input.
+     * Solve an image captcha, an extension challenge whose input names the image's {@code content_type} and
+     * {@code url}.
      */
-    VER_IMAGE_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer"),
+    VER_IMAGE_CAPTCHA(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.TEXT, "answer"),
 
     /**
-     * Solve a text captcha (reserved).
+     * Answer a text captcha, an extension challenge whose input names the question's {@code url}.
      */
-    VER_TEXT_CAPTCHA(Category.REGISTRATION, null, null, InputType.TEXT, "answer"),
+    VER_TEXT_CAPTCHA(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.TEXT, "answer"),
 
     /**
-     * Complete a verification on an external web page (reserved). A provider supplies a {@code text/html} URL that
-     * the client opens in a browser.
+     * Complete a task elsewhere, an extension challenge whose input names the task's {@code url}. Whatever runs the
+     * task tells the server when it is done; answering without an answer asks whether it is.
      */
-    VER_EXTERNAL_URL(Category.REGISTRATION, null, null, InputType.NONE, null),
+    VER_EXTERNAL_URL(Category.REGISTRATION, StandardMethod.VERIFICATION_ANSWER_CHALLENGE, null, InputType.NONE, null),
 
     /**
      * Enter the account password (second factor).
@@ -185,7 +186,18 @@ public enum SessionFlag implements NamedEnumInterface
     }
 
     /**
-     * Returns the method that completes the step, or null for reserved steps without a standard method.
+     * Returns whether the flag is an extension challenge, which the protocol does not check itself (core section
+     * 11.1).
+     *
+     * @return True for an extension challenge.
+     */
+    public boolean isExtension()
+    {
+        return this.method == StandardMethod.VERIFICATION_ANSWER_CHALLENGE;
+    }
+
+    /**
+     * Returns the method that completes the step, or null for a state flag.
      *
      * @return The method or null.
      */
