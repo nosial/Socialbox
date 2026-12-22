@@ -21,9 +21,9 @@ public enum ProtocolConstant implements LimitInterface
     MAX_STANDING_LIFETIME(600_000),
 
     /**
-     * How long after an entry signed by the account key the recovery key may still replace it.
+     * How long the recovery key may still replace an entry the account key signed, counted from when a server stored it.
      */
-    OVERRIDE_WINDOW(72L * 60 * 60 * 1000),
+    OVERRIDE_WINDOW(14L * 24 * 60 * 60 * 1000),
 
     /**
      * How long a handshake may take.
