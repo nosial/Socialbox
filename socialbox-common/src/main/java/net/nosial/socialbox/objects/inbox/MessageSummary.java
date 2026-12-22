@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.enums.inbox.Importance;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.inbox.SharedCategory;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -22,19 +23,40 @@ import java.util.UUID;
  *               opening the body; null if it shares nothing.
  * @param pass The sender's contact pass for this recipient, with its grant, on the first message the sender writes to
  *             it, so the recipient can resolve the sender and reply; null otherwise.
+ * @param importance How much the message matters in the sender's word, null for normal.
  */
 public record MessageSummary(InboxMessageType type, PeerAddress from, String subject, long time, String snippet, int attachments, UUID threadUuid,
-                             UUID messageUuid, SharedCategory shared, ReachPass pass)
+                             UUID messageUuid, SharedCategory shared, ReachPass pass, Importance importance)
 {
     /**
-     * Returns this summary carrying a contact pass.
+     * Creates a message summary with normal importance.
      *
-     * @param pass The pass, null for none.
-     * @return The summary.
+     * @param type The message type.
+     * @param from The sender.
+     * @param subject The subject, may be null.
+     * @param time When the message was sent, in milliseconds.
+     * @param snippet The start of the message text, may be null.
+     * @param attachments The number of attachments.
+     * @param threadUuid The thread the message belongs to.
+     * @param messageUuid The message identifier.
+     * @param shared What the message mainly shares, or null if it shares nothing.
+     * @param pass The sender's contact pass for this recipient, or null if none.
+     */
+    public MessageSummary(InboxMessageType type, PeerAddress from, String subject, long time, String snippet, int attachments, UUID threadUuid,
+                          UUID messageUuid, SharedCategory shared, ReachPass pass)
+    {
+        this(type, from, subject, time, snippet, attachments, threadUuid, messageUuid, shared, pass, null);
+    }
+
+    /**
+     * Returns a copy of this message summary with the specified sender contact pass.
+     *
+     * @param pass The sender's contact pass for this recipient, or null if none.
+     * @return A message summary with the specified pass and the same remaining values as this summary.
      */
     public MessageSummary withPass(ReachPass pass)
     {
         return new MessageSummary(this.type, this.from, this.subject, this.time, this.snippet, this.attachments, this.threadUuid, this.messageUuid,
-                this.shared, pass);
+                this.shared, pass, this.importance);
     }
 }
