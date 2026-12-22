@@ -65,6 +65,11 @@ public enum NotificationCategory implements NamedEnumInterface
     BOARD_COMMENT("boards.comment"),
 
     /**
+     * Someone named the account in a post or comment.
+     */
+    BOARD_MENTION("boards.mention"),
+
+    /**
      * A moderator removed the account's item.
      */
     BOARD_REMOVED("boards.removed"),
@@ -134,5 +139,46 @@ public enum NotificationCategory implements NamedEnumInterface
     public String getName()
     {
         return this.name;
+    }
+
+    /**
+     * Returns whether this happens in real time and so reaches devices as an alert ({@code inbox.alert}). Everything
+     * else is a notification filed in the mailbox.
+     *
+     * @return True for an alert.
+     */
+    public boolean isAlert()
+    {
+        return this == CHAT_MENTION || this == CHAT_REPLY;
+    }
+
+    /**
+     * Returns whether an account may unsubscribe from this. The warning of an account's erasure always goes out, since
+     * whoever holds a stolen session could otherwise silence it first.
+     *
+     * @return True unless it always goes out.
+     */
+    public boolean isUnsubscribable()
+    {
+        return this != ACCOUNT_ERASE;
+    }
+
+    /**
+     * Returns the category of a name.
+     *
+     * @param name The name, may be null.
+     * @return The category, null if hosts send none of that name (a bot's own, or a newer server's).
+     */
+    public static NotificationCategory of(String name)
+    {
+        for(NotificationCategory category : values())
+        {
+            if(category.name.equals(name))
+            {
+                return category;
+            }
+        }
+
+        return null;
     }
 }
