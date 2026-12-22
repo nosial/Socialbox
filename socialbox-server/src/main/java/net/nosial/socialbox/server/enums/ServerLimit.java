@@ -272,7 +272,7 @@ public enum ServerLimit implements LimitInterface
      * How long what a moved account left here is kept, in milliseconds. Always longer than the override window, within
      * which the move can still be undone.
      */
-    MOVED_RETENTION(4L * 86400000, 3650L * 86400000, 30L * 86400000),
+    MOVED_RETENTION(15L * 86400000, 3650L * 86400000, 30L * 86400000),
 
     /**
      * How many invitations an account that is no administrator may have open
@@ -287,7 +287,23 @@ public enum ServerLimit implements LimitInterface
     /**
      * How long an invitation's code works when its creator does not say, in milliseconds
      */
-    INVITATIONS_LIFETIME(3_600_000L, 3650L * 86400000, 7L * 86400000);
+    INVITATIONS_LIFETIME(3_600_000L, 3650L * 86400000, 7L * 86400000),
+
+    /**
+     * How old an account must be to create invitations, in milliseconds, so nobody grows a chain of new accounts that
+     * invite each other
+     */
+    INVITATIONS_MIN_AGE(0, 365L * 86400000, 3L * 86400000),
+
+    /**
+     * How many accounts one account may bring in per 30 days, 0 for any number
+     */
+    INVITATIONS_MAX_ADMITTED(0, 1_000_000, 20),
+
+    /**
+     * The shortest time between two announcements of the server, in milliseconds
+     */
+    ANNOUNCEMENTS_INTERVAL(10_000L, 30L * 86400000, 6L * 3_600_000);
 
     private final long minimum;
     private final long maximum;
