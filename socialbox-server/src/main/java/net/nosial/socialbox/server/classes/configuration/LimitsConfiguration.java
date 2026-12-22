@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.classes.configuration;
 
+import net.nosial.socialbox.server.enums.InvitationPolicy;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ServerProperty;
@@ -14,12 +15,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
-/**
- * The server's limits. These are its advertised properties ({@link ServerProperty}, configured as
- * {@code limits.<name>}, except {@code registration} which follows {@code registration.enabled}) and its own policy
- * limits ({@link ServerLimit}, configured as {@code limits.<name>}, never advertised), each clamped into its bounds.
- * Spec constants ({@link ProtocolConstant}) are answered as they are.
- */
 public final class LimitsConfiguration
 {
     private static final Logger log = LoggerFactory.getLogger(LimitsConfiguration.class);
@@ -27,6 +22,11 @@ public final class LimitsConfiguration
     private final Map<LimitInterface, Long> values;
     private final Map<String, Object> properties;
 
+    /**
+     * Creates a limits configuration from the supplied limit values and derives the advertised server properties.
+     *
+     * @param values The configured limit values keyed by limit.
+     */
     private LimitsConfiguration(Map<LimitInterface, Long> values)
     {
         this.values = Collections.unmodifiableMap(values);
@@ -49,12 +49,28 @@ public final class LimitsConfiguration
         Map<LimitInterface, Long> values = new HashMap<>();
         for(ServerProperty property : ServerProperty.values())
         {
-            // Switches of their own sections, published as properties so clients know before they ask
             switch(property)
             {
                 case REGISTRATION ->
                 {
                     values.put(property, Configuration.getRegistrationConfiguration().enabled() ? 1L : 0L);
+                    continue;
+                }
+                case REGISTRATION_INVITATION ->
+                {
+                    values.put(property, Configuration.getRegistrationConfiguration().invited() ? 1L : 0L);
+                    continue;
+                }
+                case MEMBER_INVITATIONS ->
+                {
+                    RegistrationConfiguration registration = Configuration.getRegistrationConfiguration();
+                    values.put(property, registration.invited() && registration.invitations() == InvitationPolicy.EVERYONE ? 1L : 0L);
+                    continue;
+                }
+                case IMPORTS ->
+                {
+                    RegistrationConfiguration registration = Configuration.getRegistrationConfiguration();
+                    values.put(property, registration.enabled() || registration.invited() ? configured(property) : 0L);
                     continue;
                 }
                 case BOARDS_REMOTE_CREATE ->
@@ -69,7 +85,6 @@ public final class LimitsConfiguration
                 }
                 case P2P_THIRD_PARTY_RELAY ->
                 {
-                    // A credential API is always a third party's, and an operator declares hosted URLs themselves
                     values.put(property, Configuration.getP2pConfiguration().usesTurnApi() ? 1L : configured(property));
                     continue;
                 }
@@ -86,13 +101,19 @@ public final class LimitsConfiguration
             values.put(limit, configured(limit));
         }
 
-        // A sealed piece of content must fit an envelope several times over, so deliveries and pages batch
         long frame = values.get(ServerProperty.MAX_FRAME_SIZE);
         if(values.get(ServerProperty.MAX_CONTENT_SIZE) > frame / 4)
         {
             long value = ServerProperty.MAX_CONTENT_SIZE.clamp(frame / 4);
             log.warn("limits.max_content_size must be at most a quarter of max_frame_size; using {}", value);
             values.put(ServerProperty.MAX_CONTENT_SIZE, value);
+        }
+
+        if(values.get(ServerProperty.MAX_PICTURE_SIZE) > frame / 4)
+        {
+            long value = ServerProperty.MAX_PICTURE_SIZE.clamp(frame / 4);
+            log.warn("limits.max_picture_size must be at most a quarter of max_frame_size; using {}", value);
+            values.put(ServerProperty.MAX_PICTURE_SIZE, value);
         }
 
         if(values.get(ServerProperty.MAX_FILE_SIZE) > values.get(ServerLimit.FILES_MAX_BYTES))
@@ -212,9 +233,8 @@ public final class LimitsConfiguration
         Map<String, Object> defaults = new HashMap<>();
         for(ServerProperty property : ServerProperty.values())
         {
-            if(property == ServerProperty.REGISTRATION)
+            if(property == ServerProperty.REGISTRATION || property == ServerProperty.REGISTRATION_INVITATION)
             {
-                // Advertised from registration.enabled; there is no limits.registration to set
                 continue;
             }
 
