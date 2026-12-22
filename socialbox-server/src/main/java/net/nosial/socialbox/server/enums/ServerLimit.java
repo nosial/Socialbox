@@ -98,6 +98,22 @@ public enum ServerLimit implements LimitInterface
     NOTIFICATIONS_DELAY(1_000L, 3_600_000L, 60_000L),
 
     /**
+     * How long an alert is held for the account's devices, and how long a sender retries to deliver one, in
+     * milliseconds. Devices show none older than a day.
+     */
+    ALERTS_LIFETIME(60_000L, 86_400_000L, 86_400_000L),
+
+    /**
+     * The shortest time between two alerts of one chat to one account, in milliseconds.
+     */
+    ALERTS_WINDOW(1_000L, 3_600_000L, 10_000L),
+
+    /**
+     * The most alerts held for one account.
+     */
+    ALERTS_MAX(10, 10_000, 200),
+
+    /**
      * How long a request to join a public space stays open if nobody answers it, in milliseconds.
      */
     JOIN_REQUEST_LIFETIME(86_400_000L, 365L * 86_400_000, 30L * 86_400_000),
@@ -251,6 +267,12 @@ public enum ServerLimit implements LimitInterface
      * people who knew it.
      */
     ERASE_NAME_HOLD(0L, 3650L * 86400000, 90L * 86400000),
+
+    /**
+     * How long what a moved account left here is kept, in milliseconds. Always longer than the override window, within
+     * which the move can still be undone.
+     */
+    MOVED_RETENTION(4L * 86400000, 3650L * 86400000, 30L * 86400000),
 
     /**
      * How many invitations an account that is no administrator may have open
