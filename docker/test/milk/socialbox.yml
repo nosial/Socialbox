@@ -37,8 +37,8 @@ registration:
 management:
   administrators:
     - "keeper@milk.com"
-  # The tests sign in on a database that starts empty, where no one-time password secret can be known beforehand
   require_otp: false
+  host_management: false
 
 boards:
   remote_create: true

@@ -67,3 +67,5 @@ plugins:
     - "test_plugin"
   test_plugin:
     greeting: "Hello from the test plugin"
+    registration_challenges: true
+    public_url: "http://127.0.0.1:8086"
