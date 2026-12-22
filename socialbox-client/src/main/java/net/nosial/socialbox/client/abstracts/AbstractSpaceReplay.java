@@ -1,34 +1,46 @@
 package net.nosial.socialbox.client.abstracts;
 
+import net.nosial.socialbox.objects.contacts.ReachPass;
+import net.nosial.socialbox.client.classes.SpaceVouchers;
+import net.nosial.socialbox.interfaces.SpaceEntryInterface;
 import net.nosial.socialbox.interfaces.SpaceRecordInterface;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.SpaceTimeline;
+import net.nosial.socialbox.enums.AuthorStatus;
 import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.exceptions.TransportException;
+import net.nosial.socialbox.interfaces.SignedInterface;
+import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
-public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
+public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E extends SpaceEntryInterface, S>
 {
     private static final long FULL_INTERVAL = 10 * 60_000;
 
     /**
-     * A record whose signature and author checked out, with the account and signed time its place is judged by.
+     * A record whose signature checked out, with what is known of its author and the account and signed time its place is judged by.
      *
      * @param opened The record.
      * @param author The account.
      * @param time The signed time (ms).
+     * @param status What is known of the author.
      */
-    public record Mark<R>(PrivateSpaceSession.Opened<R> opened, PeerAddress author, long time)
+    public record Mark<R>(PrivateSpaceSession.Opened<R> opened, PeerAddress author, long time, AuthorStatus status)
     {
     }
 
@@ -47,8 +59,58 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
          * @return True if it was.
          */
         boolean isGenuine(PeerAddress account, TypedKey signer, long time);
+
+        /**
+         * Returns whether a signing key was a session of an account when it signed a log entry that carries its author's
+         * standing, which shows it once the account is gone.
+         *
+         * @param account The account.
+         * @param signer The signing key.
+         * @param time The signed time (ms).
+         * @param standing The standing, may be null.
+         * @return True if it was.
+         */
+        default boolean isGenuine(PeerAddress account, TypedKey signer, long time, Standing standing)
+        {
+            return this.isGenuine(account, signer, time);
+        }
+
+        /**
+         * Returns what tells which entries a compromised session signed before it was taken.
+         *
+         * @param log Reads the log's entries.
+         * @return The vouchers, null if this cannot tell.
+         */
+        default SpaceVouchers vouchers(Supplier<List<SpaceEntryInterface>> log)
+        {
+            return null;
+        }
+
+        /**
+         * Returns what is known of the author of a message, item or vote. Unlike a log entry, one whose author cannot be
+         * checked is kept and labelled.
+         *
+         * @param account The account.
+         * @param signer The signing key.
+         * @param time The signed time (ms).
+         * @param standings The standings the space holds of the key.
+         * @return The status, null if the account did not sign it, which drops the record.
+         */
+        default AuthorStatus statusOf(PeerAddress account, TypedKey signer, long time, List<Standing> standings)
+        {
+            return this.isGenuine(account, signer, time) ? AuthorStatus.VERIFIED : null;
+        }
     }
 
+    private final LongSupplier pinned;
+    private final Map<E, Standing> standings = new IdentityHashMap<>();
+    private final Map<TypedKey, List<Standing>> signerStandings = new HashMap<>();
+    private final Map<E, ReachPass> entryPasses = new IdentityHashMap<>();
+    private final Map<PeerAddress, Passed> passes = new HashMap<>();
+    private final Map<Long, byte[]> hashes = new HashMap<>();
+    private boolean pinnedFallback;
+    private SpaceVouchers vouchers;
+    private TransportException unreachable;
     private final long skew = ProtocolConstant.MAX_CLOCK_SKEW.getValue();
     private long generation = -1;
     private int consumed;
@@ -68,6 +130,58 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     private final List<Mark<R>> genuine = new ArrayList<>();
     private final Map<PeerAddress, Long> timelyMax = new HashMap<>();
     private long futureAt = Long.MAX_VALUE;
+
+    /**
+     * Creates a replay. Where no entry of a seq at or below the pinned one has a signer that can be shown genuine (its
+     * author's account is gone), the first one the rules allow is taken, so a gone author no longer stops the log. A
+     * genuine entry always wins. An author's server that does not answer counts the same way, and stops the log past the pin.
+     * The caller checks {@link #getHash} against the pin whenever
+     * {@link #usedPinnedFallback()} is true.
+     *
+     * @param pinned The seq of the head this account pinned, -1 for none.
+     */
+    protected AbstractSpaceReplay(LongSupplier pinned)
+    {
+        this.pinned = pinned;
+    }
+
+    /**
+     * Returns the hash of the applied entry at a seq.
+     *
+     * @param seq The seq.
+     * @return The hash, null if no entry at that seq was applied.
+     */
+    public final byte[] getHash(long seq)
+    {
+        return this.hashes.get(seq);
+    }
+
+    /**
+     * Returns why entries the pinned head covers could not be checked, and has the next read replay everything, so they are
+     * once the server answers.
+     *
+     * @return The failure, null if every author's server answered.
+     */
+    public final TransportException takeUnreachable()
+    {
+        if(this.unreachable != null)
+        {
+            this.generation = -1;
+        }
+
+        return this.unreachable;
+    }
+
+    /**
+     * Returns whether the replay took an entry it could not check against its signer, because a head this account
+     * pinned covers it.
+     *
+     * @return True if it did since the last full replay.
+     */
+    public final boolean usedPinnedFallback()
+    {
+        return this.pinnedFallback;
+    }
 
     /**
      * Brings the replay up to date with a space session. It fetches the session's new records and replays them, or
@@ -125,6 +239,13 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     {
         this.entries.clear();
         this.entryModseqs.clear();
+        this.standings.clear();
+        this.signerStandings.clear();
+        this.entryPasses.clear();
+        this.passes.clear();
+        this.hashes.clear();
+        this.pinnedFallback = false;
+        this.unreachable = null;
         this.written.clear();
         this.missing.clear();
         this.entryMarks.clear();
@@ -142,7 +263,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
         this.replayLog();
         for(PrivateSpaceSession.Opened<R> opened : records)
         {
-            Mark<R> mark = this.mark(opened);
+            Mark<R> mark = this.markAndPass(opened);
             if(mark != null)
             {
                 this.genuine.add(mark);
@@ -153,9 +274,16 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     }
 
     /**
-     * Replays the records that arrived since the last read.
+     * Extends the current state with the supplied opened records, indexing their written UUIDs,
+     * replaying pending log entries, deriving marks, and updating judgment state as needed.
+     * Returns false when a record depends on a missing written UUID that has not yet been
+     * indexed; otherwise applies or refolds the resulting marks according to mod-sequence,
+     * replay, timing, skew, and future-bound conditions.
      *
-     * @return False if everything must be replayed from the start instead.
+     * @param records the opened records to incorporate into the current state
+     * @param now the current timestamp used for timeliness checks and refolding decisions
+     * @return true if the records were accepted and processed; false if processing must stop
+     * because a required written UUID is missing
      */
     private boolean extend(List<PrivateSpaceSession.Opened<R>> records, long now)
     {
@@ -182,7 +310,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
         List<Mark<R>> marks = new ArrayList<>();
         for(PrivateSpaceSession.Opened<R> opened : records)
         {
-            Mark<R> mark = this.mark(opened);
+            Mark<R> mark = this.markAndPass(opened);
             if(mark != null)
             {
                 marks.add(mark);
@@ -199,9 +327,14 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
         for(int i = 0; i < marks.size(); i++)
         {
             Mark<R> mark = marks.get(i);
+            if(!mark.status().isProven())
+            {
+                this.genuine.add(mark);
+                this.judge(mark, this.fitsEntries(mark, now), now);
+                continue;
+            }
+
             Long bound = this.entryMax.get(mark.author());
-            // A mark that counts (not itself backdated past an entry) and is dated more than the skew before an own
-            // record judged timely makes that record no longer timely
             boolean counted = bound == null || bound <= mark.time() + this.skew;
             Long timely = this.timelyMax.get(mark.author());
             if(counted && timely != null && mark.time() < timely - this.skew)
@@ -219,7 +352,10 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     }
 
     /**
-     * Indexes a record by its log entry and by the message or item that entries may act on.
+     * Indexes an opened private space record into the replay state.
+     *
+     * @param opened the opened private space session record to inspect and index
+     * @param writtenUuid the UUID under which the opened record was written, or null if the record should not be tracked as written
      */
     private void index(PrivateSpaceSession.Opened<R> opened, UUID writtenUuid)
     {
@@ -229,12 +365,126 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
         {
             this.entries.computeIfAbsent(this.seq(entry), seq -> new ArrayList<>()).add(entry);
             this.entryModseqs.put(entry, opened.modseq());
+            if(opened.record().pass() != null)
+            {
+                this.entryPasses.put(entry, opened.record().pass());
+            }
+
+            if(opened.record().standing() != null)
+            {
+                this.standings.put(entry, opened.record().standing());
+            }
+        }
+
+        Standing standing = opened.record().standing();
+        SignedInterface signed = standing == null ? null : this.signed(opened.record());
+        if(signed != null && signed.signer() != null && signed.signer().equals(standing.sessionKey()) && signed.verifySignature())
+        {
+            this.signerStandings.merge(standing.sessionKey(), List.of(standing), AbstractSpaceReplay::span);
         }
 
         if(writtenUuid != null)
         {
             this.written.putIfAbsent(writtenUuid, opened.record());
         }
+    }
+
+    /**
+     * A member's scoped pass and when it was signed beside.
+     */
+    private record Passed(ReachPass pass, long time)
+    {
+    }
+
+    /**
+     * Creates a mark for the opened private-space session and, when the mark is proven, preserves the record pass if
+     * the opened record has no entry and is still the currently written record for its UUID.
+     *
+     * @param opened the opened private-space session to mark and inspect
+     * @return the created mark, or {@code null} if no mark could be created
+     */
+    private Mark<R> markAndPass(PrivateSpaceSession.Opened<R> opened)
+    {
+        Mark<R> mark = this.mark(opened);
+        if(mark != null && mark.status().isProven() && opened.record().entry() == null && opened.record().pass() != null)
+        {
+            UUID writtenUuid = this.writtenUuid(opened.record());
+            if(writtenUuid != null && this.written.get(writtenUuid) == opened.record())
+            {
+                this.keepPass(mark.author(), mark.time(), opened.record().pass());
+            }
+        }
+
+        return mark;
+    }
+
+    /**
+     * Records the supplied reachability pass for the specified account when the pass is not null. If a pass is already
+     * held for the account, the pass with the greater or equal timestamp is kept.
+     *
+     * @param account the peer address associated with the pass
+     * @param time the timestamp used to determine whether this pass should replace an existing one
+     * @param pass the reachability pass to store, or null to leave the stored pass unchanged
+     */
+    private void keepPass(PeerAddress account, long time, ReachPass pass)
+    {
+        if(pass != null)
+        {
+            this.passes.merge(account, new Passed(pass, time), (held, given) -> given.time() >= held.time() ? given : held);
+        }
+    }
+
+    /**
+     * Returns the newest pass a member put beside what it signed.
+     *
+     * @param account The member.
+     * @return The pass, null for none.
+     */
+    public final ReachPass passOf(PeerAddress account)
+    {
+        Passed passed = this.passes.get(account);
+        return passed == null ? null : passed.pass();
+    }
+
+    /**
+     * Combines the supplied standings, orders them by their issued timestamp, and returns the span of the combined list.
+     * If the combined list contains two or fewer standings, all standings are returned in issued order.
+     * If it contains more than two standings, only the earliest and latest standings are returned.
+     *
+     * @param held the standings already held
+     * @param more the additional standings to include
+     * @return the ordered combined standings when there are two or fewer, otherwise a list containing the earliest and latest standings
+     */
+    private static List<Standing> span(List<Standing> held, List<Standing> more)
+    {
+        List<Standing> all = new ArrayList<>(held);
+        all.addAll(more);
+        all.sort(Comparator.comparingLong(Standing::issued));
+        return all.size() <= 2 ? all : List.of(all.getFirst(), all.getLast());
+    }
+
+    /**
+     * Returns the standings the space holds of a signing key.
+     *
+     * @param signer The key.
+     * @return The standings, empty for none.
+     */
+    protected final List<Standing> standingsOf(TypedKey signer)
+    {
+        return this.signerStandings.getOrDefault(signer, List.of());
+    }
+
+    /**
+     * Returns the standings the space holds that name an account, newest first. Whether its server signed them is for the
+     * caller to check.
+     *
+     * @param account The account.
+     * @return The standings.
+     */
+    public final List<Standing> standingsAbout(PeerAddress account)
+    {
+        return this.signerStandings.values().stream().flatMap(List::stream).filter(standing -> account.equals(standing.address()))
+                .sorted(Comparator.comparingLong(Standing::issued).reversed()).toList();
     }
 
     /**
@@ -245,7 +495,9 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
      */
     private boolean replayLog()
     {
+        this.vouchers = null;
         boolean applied = false;
+        Set<String> silent = new HashSet<>();
         while(this.entries.containsKey(this.nextSeq))
         {
             S next = null;
@@ -258,10 +510,28 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
                     this.missing.add(acted);
                 }
 
-                next = this.apply(this.state, entry, target);
+                next = this.check(entry, target, silent);
+                if(next == null && entry == this.entries.get(this.nextSeq).getLast())
+                {
+                    // No entry of this seq passed the full check; one that a head this account pinned covers is still taken
+                    for(E fallback : this.entries.get(this.nextSeq))
+                    {
+                        UUID fallbackActed = this.actedOn(fallback);
+                        next = this.nextSeq > this.pinned.getAsLong() ? null : this.take(this.state, fallback, fallbackActed == null ? null : this.written.get(fallbackActed), false);
+                        if(next != null)
+                        {
+                            entry = fallback;
+                            this.pinnedFallback = true;
+                            break;
+                        }
+                    }
+                }
+
                 if(next != null)
                 {
+                    this.hashes.put(this.nextSeq, entry.hash());
                     this.applied(entry, this.entryModseqs.getOrDefault(entry, 0L), this.state);
+                    this.keepPass(entry.actor(), this.time(entry), this.entryPasses.get(entry));
                     PeerAddress account = this.target(entry);
                     if(account != null)
                     {
@@ -288,7 +558,82 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     }
 
     /**
-     * Folds every verified record again, judging each by its place among the entries and records of its account.
+     * Returns whether an entry was signed by a session of its actor, or by one that was compromised later and whose
+     * revocation vouches for the entry.
+     *
+     * @param signers Tells the genuine signers.
+     * @param entry The entry.
+     * @return True if it counts.
+     */
+    protected final boolean isSigned(Signers signers, E entry)
+    {
+        if(signers.isGenuine(entry.actor(), entry.signer(), entry.time(), this.standingOf(entry)))
+        {
+            return true;
+        }
+
+        if(this.vouchers == null)
+        {
+            this.vouchers = signers.vouchers(() -> this.entries.values().stream().flatMap(List::stream).map(SpaceEntryInterface.class::cast).toList());
+        }
+
+        return this.vouchers != null && this.vouchers.covers(entry);
+    }
+
+    /**
+     * Returns the applied entries.
+     *
+     * @return The log, oldest first.
+     */
+    public final List<E> getLog()
+    {
+        List<E> log = new ArrayList<>();
+        for(long seq = 0; seq < this.nextSeq; seq++)
+        {
+            byte[] hash = this.hashes.get(seq);
+            this.entries.getOrDefault(seq, List.of()).stream().filter(entry -> Arrays.equals(entry.hash(), hash)).findFirst().ifPresent(log::add);
+        }
+
+        return log;
+    }
+
+    /**
+     * Applies an entry whose signer is genuine. Where the signer's server does not answer, an entry the pinned head covers is
+     * left for that head to show, which each server is asked for only once.
+     *
+     * @return The state after it, null if it is not taken.
+     * @throws TransportException If the server does not answer and no pinned head covers the entry.
+     */
+    private S check(E entry, R target, Set<String> silent)
+    {
+        boolean covered = this.nextSeq <= this.pinned.getAsLong();
+        if(covered && silent.contains(entry.actor().domain()))
+        {
+            return null;
+        }
+
+        try
+        {
+            return this.take(this.state, entry, target, true);
+        }
+        catch(TransportException e)
+        {
+            if(!covered)
+            {
+                throw e;
+            }
+
+            silent.add(entry.actor().domain());
+            this.unreachable = e;
+            this.pinnedFallback = true;
+            return null;
+        }
+    }
+
+    /**
+     * Rebuilds the folded mark state from the current entry marks and genuine marks.
+     *
+     * @param now the current time used for timeliness checks and entry fitting
      */
     private void refold(long now)
     {
@@ -304,17 +649,43 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
 
         for(Mark<R> mark : this.genuine)
         {
-            timelines.computeIfAbsent(mark.author(), key -> new SpaceTimeline()).add(mark.opened().modseq(), mark.time(), false);
+            if(mark.status().isProven())
+            {
+                timelines.computeIfAbsent(mark.author(), key -> new SpaceTimeline()).add(mark.opened().modseq(), mark.time(), false);
+            }
         }
 
         for(Mark<R> mark : this.genuine)
         {
-            this.judge(mark, timelines.get(mark.author()).isTimely(mark.opened().modseq(), mark.time(), now, this.skew), now);
+            this.judge(mark, mark.status().isProven() ? timelines.get(mark.author()).isTimely(mark.opened().modseq(), mark.time(), now, this.skew) : this.fitsEntries(mark, now), now);
         }
     }
 
     /**
-     * Folds one verified record and remembers what later records must not undo.
+     * Determines whether the specified mark fits within the allowed time skew and does not conflict with
+     * existing entry marks recorded for the same author.
+     *
+     * @param mark the mark to evaluate
+     * @param now the current timestamp used as the upper bound for skew validation
+     * @return true if the mark time is within the allowed skew and no conflicting entry exists for the
+     * same author; false otherwise
+     */
+    private boolean fitsEntries(Mark<R> mark, long now)
+    {
+        return mark.time() <= now + this.skew && this.entryMarks.getOrDefault(mark.author(), List.of()).stream().noneMatch(entry ->
+                entry[0] < mark.opened().modseq() && entry[1] > mark.time() + this.skew);
+    }
+
+    /**
+     * Evaluates the supplied mark against the current time and timeliness flag.
+     *
+     * Records the earliest acceptable future time when the mark is beyond the
+     * configured clock skew, updates the maximum timely proven mark time for the
+     * mark author when applicable, and folds the mark into the current state.
+     *
+     * @param mark the mark to evaluate and fold into the current state
+     * @param timely whether the mark is considered timely
+     * @param now the current time used to compare against the mark time
      */
     private void judge(Mark<R> mark, boolean timely, long now)
     {
@@ -323,12 +694,12 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
             this.futureAt = Math.min(this.futureAt, mark.time() - this.skew);
         }
 
-        if(timely)
+        if(timely && mark.status().isProven())
         {
             this.timelyMax.merge(mark.author(), mark.time(), Math::max);
         }
 
-        this.fold(this.state, mark.opened(), timely);
+        this.fold(this.state, mark, timely);
     }
 
     /**
@@ -367,6 +738,14 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
      * Forgets the folded content, before it is folded again.
      */
     protected abstract void resetFold();
+
+    /**
+     * Returns the signed object a record's standing belongs to, which is its log entry if it has one.
+     *
+     * @param record The record.
+     * @return The object, or null.
+     */
+    protected abstract SignedInterface signed(R record);
 
     /**
      * Returns a record's log entry.
@@ -417,14 +796,28 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     protected abstract UUID writtenUuid(R record);
 
     /**
-     * Applies an entry if the rules allow it and its signer was a session of its actor.
+     * Applies an entry if the rules allow it and, when asked, its signer was a session of its actor
+     * ({@link #standingOf} may show that). A failure to reach the actor's server is no verdict and is thrown.
      *
      * @param state The state.
      * @param entry The entry.
      * @param target The record it acts on, if known.
+     * @param checkSigner Whether the signer must be shown genuine. False only where a pinned head covers the entry and no
+     *                    entry of its seq passed the full check.
      * @return The next state, or null if the entry is not valid.
      */
-    protected abstract S apply(S state, E entry, R target);
+    protected abstract S take(S state, E entry, R target, boolean checkSigner);
+
+    /**
+     * Returns the standing the author put beside a log entry.
+     *
+     * @param entry The entry.
+     * @return The standing, null if it carries none.
+     */
+    protected final Standing standingOf(E entry)
+    {
+        return this.standings.get(entry);
+    }
 
     /**
      * Called for each entry applied, with the state before it.
@@ -436,7 +829,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     protected abstract void applied(E entry, long modseq, S before);
 
     /**
-     * Verifies a content record (its signature, its author's session, what it belongs to).
+     * Verifies a content record (its signature, what it belongs to) and finds out what is known of its author.
      *
      * @param opened The record.
      * @return Its mark, or null if it is not genuine content.
@@ -444,11 +837,11 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E, S>
     protected abstract Mark<R> mark(PrivateSpaceSession.Opened<R> opened);
 
     /**
-     * Folds a verified content record, in stream order.
+     * Folds a content record, in stream order. Without proof of its author only a new message or item counts.
      *
      * @param state The replayed state.
-     * @param opened The record.
+     * @param mark The record.
      * @param timely Whether its signed time fits its place.
      */
-    protected abstract void fold(S state, PrivateSpaceSession.Opened<R> opened, boolean timely);
+    protected abstract void fold(S state, Mark<R> mark, boolean timely);
 }
