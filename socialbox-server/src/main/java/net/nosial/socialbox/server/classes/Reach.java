@@ -10,7 +10,10 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.server.classes.managers.AccountLogManager;
 import net.nosial.socialbox.server.classes.managers.RelationshipManager;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
+import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.server.objects.AccountRow;
+
+import java.util.Arrays;
 
 public final class Reach
 {
@@ -25,7 +28,7 @@ public final class Reach
         NONE,
 
         /**
-         * Its account log, standing and transparency proof, for a caller that already knew a head of the log or one of
+         * Its account log, standing and transparency proof, for a caller that already knew the account id, a head of the log or one of
          * its session keys, and so knew the account exists.
          */
         KEYS,
@@ -63,7 +66,7 @@ public final class Reach
      * @param context The caller.
      * @param account The account.
      * @param pass A reach pass the caller showed, may be null.
-     * @param known A head of the account's log the caller showed, may be null.
+     * @param known A head of the account's log or its account id (at seq 0) the caller showed, may be null.
      * @param sessionKey A session key of the account the caller showed, may be null.
      * @return The access.
      */
@@ -74,13 +77,15 @@ public final class Reach
             return Access.OWNER;
         }
 
-        Access access = account.discoverable() ? Access.PUBLIC : Access.NONE;
-        if(pass != null && pass.matches(account.reachKey()) && !RelationshipManager.isRevoked(account, pass.passUuid()))
+        boolean disabled = account.status() == AccountStatus.DISABLED;
+        Access access = account.discoverable() && !disabled ? Access.PUBLIC : Access.NONE;
+        if(!disabled && pass != null && pass.matches(account.reachKey()) && !RelationshipManager.isRevoked(account, pass.passUuid()))
         {
             access = max(access, Access.PUBLIC);
             PeerAddress caller = context.isHost() || !context.getSession().isAuthenticated() ? null : context.getAddress();
             if(pass.grant() != null && caller != null && caller.equals(pass.grant().grantee()) && account.getAddress().equals(pass.grant().grantor())
-                    && RelationshipManager.check(pass.grant()).status() == GrantStatus.VALID)
+                    && RelationshipManager.check(pass.grant()).status() == GrantStatus.VALID
+                    && PeerResolver.givenToCurrent(caller, context.getSession().getIdentityKey(), pass.grant().issued()))
             {
                 access = Access.CONTACTS;
             }
@@ -89,7 +94,7 @@ public final class Reach
         if(access == Access.NONE && (known != null || sessionKey != null))
         {
             AccountState state = AccountLogManager.getState(account);
-            if((known != null && known.hash() != null && state.extendsHead(known.seq(), known.hash())) || (sessionKey != null && state.getSession(sessionKey) != null))
+            if((known != null && knows(state, known)) || (sessionKey != null && state.getSession(sessionKey) != null))
             {
                 access = Access.KEYS;
             }
@@ -105,14 +110,14 @@ public final class Reach
      * @param address The account's address.
      * @param needed The least access needed.
      * @param pass A reach pass the caller showed, may be null.
-     * @param known A head of the account's log the caller showed, may be null.
+     * @param known A head of the account's log or its account id (at seq 0) the caller showed, may be null.
      * @param sessionKey A session key of the account the caller showed, may be null.
      * @return The account and the access the caller has.
      * @throws SocialboxException With PEER_NOT_FOUND, the same answer as for an address nobody holds, otherwise.
      */
     public static Resolved require(RequestContext context, PeerAddress address, Access needed, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
     {
-        AccountRow account = PeerResolver.requireLocalPeer(address);
+        AccountRow account = PeerResolver.requireLocalAccount(address);
         Access access = of(context, account, pass, known, sessionKey);
         if(!access.includes(needed))
         {
@@ -120,6 +125,19 @@ public final class Reach
         }
 
         return new Resolved(account, access);
+    }
+
+    /**
+     * Returns whether the account state is known by the supplied log head or account identifier.
+     *
+     * @param state The account state to check.
+     * @param known The known account log head, or the account id at sequence 0.
+     * @return True if the known value identifies a non-empty state by an extending log head or by the account id at sequence 0, otherwise false.
+     */
+    private static boolean knows(AccountState state, AccountLogHead known)
+    {
+        return known.hash() != null && !state.isEmpty() && (state.extendsHead(known.seq(), known.hash()) ||
+                (known.seq() == 0 && Arrays.equals(state.getAccountId(), known.hash())));
     }
 
     /**
