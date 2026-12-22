@@ -8,7 +8,8 @@ create table if not exists accounts
     status           enum ('PENDING', 'ACTIVE', 'SUSPENDED', 'DISABLED', 'MOVED') default 'PENDING' not null comment 'The account status',
     flags            text                                                                           null comment 'Comma separated peer flags',
     discoverable     tinyint(1)                                                   default 0         not null comment 'Whether anyone may resolve the account and write to it without a reach pass',
-    reach_key        binary(32)                                                                     null comment 'The key reach passes of the account are checked with',
+    reach_key        varbinary(128)                                                                 null comment 'The key reach passes of the account are checked with, sealed with the server''s internal key',
+    block_salt       varbinary(128)                                                                 null comment 'The key the tags of the account''s block list are made under, sealed with the server''s internal key',
     created          bigint                                                                         not null comment 'When the account was created (ms)',
     updated          bigint                                                                         not null comment 'When the account was last updated (ms)',
     constraint peers_username_uindex
