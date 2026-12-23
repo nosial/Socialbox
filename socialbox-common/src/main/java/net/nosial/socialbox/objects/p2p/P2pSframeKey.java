@@ -1,14 +1,14 @@
 package net.nosial.socialbox.objects.p2p;
 
 /**
- * A sender's SFrame key for its media in a group call.
+ * A sender's SFrame key for its media in a call.
  *
  * @param keyId The SFrame key id.
  * @param key The base key.
  */
 public record P2pSframeKey(long keyId, byte[] key)
 {
-    public static final int MIN_KEY = 16;
+    public static final int MIN_KEY = 32;
     public static final int MAX_KEY = 64;
 
     /**
