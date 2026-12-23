@@ -2,6 +2,9 @@ package net.nosial.socialbox.exceptions;
 
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.server.HostKeyFingerprint;
+
+import java.util.List;
 
 public class VerificationException extends RuntimeException
 {
@@ -64,15 +67,34 @@ public class VerificationException extends RuntimeException
         SESSION_EXCLUDED,
 
         /**
+         * This session published a key this device never made, so somebody else continues a copy of its session file. End the
+         * session from another device, or with the account key, and sign in again.
+         */
+        SESSION_COPIED,
+
+        /**
          * Mail another device of the account kept is missing here, and this device's server neither serves it nor shows its
          * deletion
          */
         INBOX_WITHHELD,
 
         /**
+         * Direct chat events another device of the account received are missing here, and this device's server did not serve
+         * them.
+         */
+        CHATS_WITHHELD,
+
+        /**
          * A domain's DNS record does not match the server reached.
          */
         DNS_MISMATCH,
+
+        /**
+         * A domain that this side knows publishes new host keys, in DNS and in its signed information, that no key it knew before
+         * endorses ({@link #getDomain()}, {@link #getPreviousKeys()}, {@link #getPresentedKeys()}). Its server started over, or
+         * someone took the domain over. Only the user can tell, and nothing is sent there until they accept the new keys.
+         */
+        HOST_KEY_CHANGED,
 
         /**
          * Content is not what its sender signed (a message, an invitation, a file reference).
@@ -83,6 +105,9 @@ public class VerificationException extends RuntimeException
     private final Reason reason;
     private final PeerAddress peer;
     private final TypedKey presentedKey;
+    private final String domain;
+    private final List<HostKeyFingerprint> previousKeys;
+    private final List<HostKeyFingerprint> presentedKeys;
 
     /**
      * Creates the exception.
@@ -92,7 +117,7 @@ public class VerificationException extends RuntimeException
      */
     public VerificationException(Reason reason, String message)
     {
-        this(reason, message, null, null, null);
+        this(reason, message, null, null, null, List.of(), List.of(), null);
     }
 
     /**
@@ -104,15 +129,19 @@ public class VerificationException extends RuntimeException
      */
     public VerificationException(Reason reason, String message, Throwable cause)
     {
-        this(reason, message, null, null, cause);
+        this(reason, message, null, null, null, List.of(), List.of(), cause);
     }
 
-    private VerificationException(Reason reason, String message, PeerAddress peer, TypedKey presentedKey, Throwable cause)
+    private VerificationException(Reason reason, String message, PeerAddress peer, TypedKey presentedKey, String domain, List<HostKeyFingerprint> previousKeys,
+                                  List<HostKeyFingerprint> presentedKeys, Throwable cause)
     {
         super(message, cause);
         this.reason = reason;
         this.peer = peer;
         this.presentedKey = presentedKey;
+        this.domain = domain;
+        this.previousKeys = List.copyOf(previousKeys);
+        this.presentedKeys = List.copyOf(presentedKeys);
     }
 
     /**
@@ -124,7 +153,7 @@ public class VerificationException extends RuntimeException
      */
     public static VerificationException keyChanged(PeerAddress peer, TypedKey presentedKey)
     {
-        return new VerificationException(Reason.KEY_CHANGED, "The account key of " + peer + " changed", peer, presentedKey, null);
+        return new VerificationException(Reason.KEY_CHANGED, "The account key of " + peer + " changed", peer, presentedKey, null, List.of(), List.of(), null);
     }
 
     /**
@@ -136,7 +165,21 @@ public class VerificationException extends RuntimeException
      */
     public static VerificationException accountReplaced(PeerAddress peer, TypedKey presentedKey)
     {
-        return new VerificationException(Reason.ACCOUNT_REPLACED, peer + " belongs to another account now", peer, presentedKey, null);
+        return new VerificationException(Reason.ACCOUNT_REPLACED, peer + " belongs to another account now", peer, presentedKey, null, List.of(), List.of(), null);
+    }
+
+    /**
+     * A known domain publishes host keys that none of its known keys endorses.
+     *
+     * @param domain The domain.
+     * @param previousKeys The keys pinned for it.
+     * @param presentedKeys The keys it publishes now, which are what the user accepts or refuses.
+     * @return The exception.
+     */
+    public static VerificationException hostKeyChanged(String domain, List<HostKeyFingerprint> previousKeys, List<HostKeyFingerprint> presentedKeys)
+    {
+        return new VerificationException(Reason.HOST_KEY_CHANGED, "The host keys of " + domain + " changed without an endorsement by a known key",
+                null, null, domain, previousKeys, presentedKeys, null);
     }
 
     /**
@@ -178,5 +221,35 @@ public class VerificationException extends RuntimeException
     public TypedKey getPresentedKey()
     {
         return this.presentedKey;
+    }
+
+    /**
+     * Returns the domain whose host keys changed.
+     *
+     * @return The domain, or null.
+     */
+    public String getDomain()
+    {
+        return this.domain;
+    }
+
+    /**
+     * Returns the host keys known for the domain before.
+     *
+     * @return Their fingerprints, empty unless the host keys changed.
+     */
+    public List<HostKeyFingerprint> getPreviousKeys()
+    {
+        return this.previousKeys;
+    }
+
+    /**
+     * Returns the host keys the domain publishes now.
+     *
+     * @return Their fingerprints, empty unless the host keys changed.
+     */
+    public List<HostKeyFingerprint> getPresentedKeys()
+    {
+        return this.presentedKeys;
     }
 }
