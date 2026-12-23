@@ -11,13 +11,27 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.GeneralSecurityException;
+import java.nio.ByteBuffer;
+import net.nosial.socialbox.enums.shareables.MediaType;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.UUID;
 
 public final class FileCryptography
 {
     public static final int KEY_LENGTH = Cryptography.KEY_LENGTH;
+    public static final int HASH_LENGTH = 32;
+    public static final int[] CHUNK_SIZES = {256 * 1024, 1024 * 1024, 4 * 1024 * 1024};
+
+    /**
+     * A file's last chunk as the uploader builds it, and the hash a reference names it by.
+     *
+     * @param last The last chunk's plaintext, the content's tail followed by the chunk index.
+     * @param hash The hash of {@code last}, which settles the whole file.
+     */
+    public record Digest(byte[] last, byte[] hash)
+    {
+    }
 
     /**
      * Generates a file key.
@@ -30,31 +44,199 @@ public final class FileCryptography
     }
 
     /**
-     * Hashes a file's contents, as a file reference names them.
+     * Reads a file once and builds its last chunk, the content's tail followed by the hash of every other chunk, as
+     * a file reference names it.
      *
      * @param source The file.
-     * @return The hash, the same as {@link Cryptography#hash(byte[])} of all its bytes.
+     * @param chunkSize The chunk size.
+     * @return The last chunk and its hash.
      */
-    public static byte[] hash(Path source)
+    public static Digest digest(Path source, int chunkSize)
     {
         try(InputStream input = Files.newInputStream(source))
         {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[256 * 1024];
-            for(int read = input.read(buffer); read >= 0; read = input.read(buffer))
+            long size = Files.size(source);
+            long chunkCount = chunkCount(size, chunkSize);
+            if(!indexFits(size, chunkSize))
             {
-                digest.update(buffer, 0, read);
+                throw new CryptographyException("The file is too large for its chunk size");
             }
 
-            return digest.digest();
+            ByteBuffer last = ByteBuffer.allocate(lastLength(size, chunkSize));
+            ByteBuffer index = last.duplicate().position((int) (size % chunkSize));
+            byte[] chunk = new byte[chunkSize];
+            for(long i = 0; i < chunkCount - 1; i++)
+            {
+                if(input.readNBytes(chunk, 0, chunkSize) != chunkSize)
+                {
+                    throw new IOException("The file changed while it was read");
+                }
+
+                index.put(Cryptography.hash(chunk));
+            }
+
+            int tail = (int) (size % chunkSize);
+            if(input.readNBytes(chunk, 0, tail) != tail || input.read() != -1)
+            {
+                throw new IOException("The file changed while it was read");
+            }
+
+            last.put(chunk, 0, tail);
+            return new Digest(last.array(), Cryptography.hash(last.array()));
         }
         catch(IOException e)
         {
             throw new UncheckedIOException(e);
         }
-        catch(GeneralSecurityException e)
+    }
+
+    /**
+     * Builds the last chunk of content held in memory, like {@link #digest(Path, int)}.
+     *
+     * @param content The content.
+     * @param chunkSize The chunk size.
+     * @return The last chunk and its hash.
+     */
+    public static Digest digest(byte[] content, int chunkSize)
+    {
+        if(!indexFits(content.length, chunkSize))
         {
-            throw new CryptographyException("SHA-256 is unavailable", e);
+            throw new CryptographyException("The file is too large for its chunk size");
+        }
+
+        long chunkCount = chunkCount(content.length, chunkSize);
+        int tail = content.length % chunkSize;
+        ByteBuffer last = ByteBuffer.allocate(lastLength(content.length, chunkSize));
+        last.put(content, content.length - tail, tail);
+        for(int i = 0; i < chunkCount - 1; i++)
+        {
+            last.put(Cryptography.hash(Arrays.copyOfRange(content, i * chunkSize, (i + 1) * chunkSize)));
+        }
+
+        return new Digest(last.array(), Cryptography.hash(last.array()));
+    }
+
+    /**
+     * Returns the plaintext length of a file's last chunk, its tail plus one hash for every other chunk.
+     *
+     * @param size The content size.
+     * @param chunkSize The chunk size.
+     * @return The length.
+     */
+    public static int lastLength(long size, int chunkSize)
+    {
+        return (int) (size % chunkSize + (chunkCount(size, chunkSize) - 1) * HASH_LENGTH);
+    }
+
+    /**
+     * Returns whether a file's chunk index fits in its last chunk, whose padded size is at most twice the chunk size.
+     *
+     * @param size The content size.
+     * @param chunkSize The chunk size.
+     * @return True if a file of this size may use this chunk size.
+     */
+    public static boolean indexFits(long size, int chunkSize)
+    {
+        return size >= 0 && size % chunkSize + (chunkCount(size, chunkSize) - 1) * HASH_LENGTH + 4 <= 2L * chunkSize;
+    }
+
+    /**
+     * Returns whether a chunk size is one a file may use.
+     *
+     * @param chunkSize The chunk size.
+     * @return True if allowed.
+     */
+    public static boolean isAllowedChunkSize(int chunkSize)
+    {
+        for(int allowed : CHUNK_SIZES)
+        {
+            if(allowed == chunkSize)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Picks a file's chunk size. Voice notes use the smallest so they start at once, other media a middle size so
+     * playback and seeks start soon, and anything else the largest. A size too small for the file's chunk index is
+     * raised to the next one that fits.
+     *
+     * @param size The content size.
+     * @param media The media type, null for a plain file.
+     * @return The chunk size.
+     * @throws CryptographyException If the file is too large for every chunk size.
+     */
+    public static int chooseChunkSize(long size, MediaType media)
+    {
+        int preferred = media == null || media == MediaType.UNKNOWN ? 2 : media == MediaType.VOICE ? 0 : 1;
+        for(int i = preferred; i < CHUNK_SIZES.length; i++)
+        {
+            if(indexFits(size, CHUNK_SIZES[i]))
+            {
+                return CHUNK_SIZES[i];
+            }
+        }
+
+        throw new CryptographyException("The file is too large");
+    }
+
+    /**
+     * Opens a file's last chunk and checks it against the hash its reference names. What it returns is trusted, so
+     * every other chunk can then be checked on its own with {@link #requireChunk}.
+     *
+     * @param key The file key.
+     * @param fileUuid The file.
+     * @param size The content size.
+     * @param chunkSize The chunk size.
+     * @param hash The hash the reference names.
+     * @param sealed The sealed last chunk.
+     * @return The last chunk's plaintext, the tail followed by the chunk index.
+     * @throws CryptographyException If it does not open or is not the chunk the reference names.
+     */
+    public static byte[] openLast(byte[] key, UUID fileUuid, long size, int chunkSize, byte[] hash, byte[] sealed)
+    {
+        byte[] last = openChunk(key, fileUuid, chunkCount(size, chunkSize) - 1, true, chunkSize, sealed);
+        if(last.length != lastLength(size, chunkSize) || !MessageDigest.isEqual(Cryptography.hash(last), hash))
+        {
+            throw new CryptographyException("The file is not the one its reference names");
+        }
+
+        return last;
+    }
+
+    /**
+     * Returns the content's tail held in a checked last chunk.
+     *
+     * @param last The last chunk's plaintext.
+     * @param size The content size.
+     * @param chunkSize The chunk size.
+     * @return The tail, possibly empty.
+     */
+    public static byte[] tail(byte[] last, long size, int chunkSize)
+    {
+        return Arrays.copyOf(last, (int) (size % chunkSize));
+    }
+
+    /**
+     * Checks one chunk that is not the last against the index of a checked last chunk.
+     *
+     * @param last The checked last chunk's plaintext.
+     * @param size The content size.
+     * @param chunkSize The chunk size.
+     * @param index The chunk index.
+     * @param plaintext The chunk's plaintext.
+     * @throws CryptographyException If the chunk is not the one the index names.
+     */
+    public static void requireChunk(byte[] last, long size, int chunkSize, long index, byte[] plaintext)
+    {
+        int offset = (int) (size % chunkSize + index * HASH_LENGTH);
+        if(index < 0 || index >= chunkCount(size, chunkSize) - 1 ||
+                !MessageDigest.isEqual(Arrays.copyOfRange(last, offset, offset + HASH_LENGTH), Cryptography.hash(plaintext)))
+        {
+            throw new CryptographyException("A chunk is not the one the file's index names");
         }
     }
 
@@ -71,7 +253,7 @@ public final class FileCryptography
     }
 
     /**
-     * Returns the sealed size of a file's last chunk.
+     * Returns the sealed size of a file's last chunk, which holds the tail and the chunk index.
      *
      * @param size The plaintext size.
      * @param chunkSize The chunk size.
@@ -79,7 +261,7 @@ public final class FileCryptography
      */
     public static int finalChunkSealedSize(long size, int chunkSize)
     {
-        return SyncCryptography.bucketSize((int) (size % chunkSize)) + Cryptography.SEAL_OVERHEAD;
+        return SyncCryptography.bucketSize(lastLength(size, chunkSize)) + Cryptography.SEAL_OVERHEAD;
     }
 
     /**
@@ -131,15 +313,15 @@ public final class FileCryptography
      * @param index The chunk index.
      * @param last Whether it is the last chunk.
      * @param chunkSize The chunk size.
-     * @param plaintext The chunk's plaintext: exactly {@code chunkSize} bytes, or fewer for the last chunk.
+     * @param plaintext The chunk's plaintext. It is exactly {@code chunkSize} bytes, and the last chunk pads into at most twice that.
      * @return The sealed chunk.
      * @throws SocialboxException If the plaintext has the wrong length for its position.
      */
     public static byte[] sealChunk(byte[] key, UUID fileUuid, long index, boolean last, int chunkSize, byte[] plaintext)
     {
-        if(last ? plaintext.length >= chunkSize : plaintext.length != chunkSize)
+        if(last ? SyncCryptography.bucketSize(plaintext.length) > 2 * chunkSize : plaintext.length != chunkSize)
         {
-            throw new CryptographyException("A chunk holds chunk_size bytes, the last one fewer");
+            throw new CryptographyException("A chunk holds chunk_size bytes, and the last one pads into at most twice that");
         }
 
         return Cryptography.seal(key, last ? SyncCryptography.pad(plaintext) : plaintext, aad(fileUuid, index, last));
@@ -171,7 +353,7 @@ public final class FileCryptography
         }
 
         byte[] unpadded = SyncCryptography.unpad(plaintext);
-        if(unpadded.length >= chunkSize)
+        if(plaintext.length > 2L * chunkSize)
         {
             throw new CryptographyException("Malformed last chunk");
         }
