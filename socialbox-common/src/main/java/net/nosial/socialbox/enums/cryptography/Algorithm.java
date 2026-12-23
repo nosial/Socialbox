@@ -40,9 +40,9 @@ public enum Algorithm implements NamedEnumInterface
     HMAC_SHA256("hmac-sha256"),
 
     /**
-     * PBKDF2 with HMAC-SHA256 (RFC 8018).
+     * Argon2id (RFC 9106) with 3 passes, 64 MiB and one lane.
      */
-    PBKDF2_SHA256("pbkdf2-sha256");
+    ARGON2ID("argon2id");
 
     private final String name;
     private final int publicKeyLength;
