@@ -1,6 +1,5 @@
 package net.nosial.socialbox.enums;
 
-import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.interfaces.LimitInterface;
 
 import java.util.Map;
@@ -9,14 +8,10 @@ import java.util.TreeMap;
 public enum ServerProperty implements LimitInterface
 {
     /**
-     * The largest frame the server accepts or sends.
+     * The largest file (plaintext bytes) the server stores, whatever it belongs to. No more than 512 GiB, since the chunk
+     * index of a larger file may not fit in its last chunk.
      */
-    MAX_FRAME_SIZE(64L * 1024, 64L * 1024 * 1024, 8L * 1024 * 1024),
-
-    /**
-     * The largest file (plaintext bytes) the server stores, whatever it belongs to.
-     */
-    MAX_FILE_SIZE(1024L * 1024, 4L * 1024 * 1024 * 1024 * 1024, 16L * 1024 * 1024 * 1024),
+    MAX_FILE_SIZE(1024L * 1024, 512L * 1024 * 1024 * 1024, 16L * 1024 * 1024 * 1024),
 
     /**
      * The most data plane requests one account may have running at once, over all its sessions. Clients keep at most
@@ -25,88 +20,14 @@ public enum ServerProperty implements LimitInterface
     MAX_TRANSFERS(1, 1_024, 16),
 
     /**
-     * The largest sealed piece of content (a mail body, a chat message, a board or private-space record, a sync value).
+     * How long an idle session lives. Never shorter than {@link ProtocolConstant#DEVICE_IDLE}.
      */
-    MAX_CONTENT_SIZE(1024 + Cryptography.SEAL_OVERHEAD, 16L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD, 2L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD),
-
-    /**
-     * Recipients of one mail.
-     */
-    MAX_RECIPIENTS(1, 10_000, 500),
-
-    /**
-     * Members of one private space.
-     */
-    MAX_PRIVATE_MEMBERS(2, 50_000, 5_000),
-
-    /**
-     * Items one page of a listing holds.
-     */
-    MAX_PAGE(10, 5_000, 500),
-
-    /**
-     * Update streams one {@code updatesPoll} or {@code updatesSubscribe} call may name; clients split
-     * larger sets into calls of at most this many.
-     */
-    UPDATES_MAX_STREAMS(1, 1_000, 128),
-
-    /**
-     * How long a typing signal holds: receivers drop a typist this long after its last signal, and
-     * clients send the signal again every two thirds of it while their user types.
-     */
-    CHATS_TYPING_TTL(2_000, 30_000, 6_000),
-
-    /**
-     * How long an idle session lives.
-     */
-    SESSION_LIFETIME(3_600_000L, 365L * 24 * 3_600_000, 14L * 24 * 3_600_000),
-
-    /**
-     * The largest display picture the server takes, in bytes of the image; at most a quarter of {@link #MAX_FRAME_SIZE}.
-     */
-    MAX_PICTURE_SIZE(64L * 1024, 1024L * 1024, 256L * 1024),
-
-    /**
-     * The largest width and height of a display picture, in pixels.
-     */
-    MAX_PICTURE_DIMENSION(256, 2048, 1024),
-
-    /**
-     * The most frames an animated display picture may have; a still picture is one frame.
-     */
-    MAX_PICTURE_FRAMES(2, 1_000, 120),
-
-    /**
-     * The longest one loop of an animated display picture may play, in milliseconds
-     */
-    MAX_PICTURE_DURATION(1_000, 60_000, 10_000),
-
-    /**
-     * The most pixels a display picture may decode to, over all its frames: frames times width times height. Never less
-     * than a still at the largest {@link #MAX_PICTURE_DIMENSION}.
-     */
-    MAX_PICTURE_PIXELS(2048L * 2048, 256L * 1024 * 1024, 16L * 1024 * 1024),
-
-    /**
-     * How long a call rings and a signal mailbox keeps a signal, in milliseconds
-     */
-    P2P_RING_TTL(10_000, 120_000, 45_000),
-
-    /**
-     * How often a device in a group call sends a heartbeat, in milliseconds. Twice it ends a silent device's place
-     *
-     */
-    P2P_HEARTBEAT(5_000, 60_000, 15_000),
+    SESSION_LIFETIME(7L * 24 * 3_600_000, 365L * 24 * 3_600_000, 14L * 24 * 3_600_000),
 
     /**
      * The most devices in one group call.
      */
     P2P_MAX_PARTICIPANTS(2, 10_000, 200),
-
-    /**
-     * The largest call envelope, sealed or signed, in bytes.
-     */
-    P2P_MAX_SIGNAL(4_096, 262_144, 65_536),
 
     /**
      * Whether a third party runs the STUN or TURN servers the server hands its accounts, so it sees the addresses and
@@ -135,18 +56,6 @@ public enum ServerProperty implements LimitInterface
      * spaces are created from anonymous sessions, so no server can tell whose they are.
      */
     CHATS_REMOTE_CREATE(0, 1, 0, true),
-
-    /**
-     * How old a session must be before it may erase its account, in milliseconds, so a session just added (perhaps
-     * with a stolen identity file) cannot.
-     */
-    ERASE_SESSION_AGE(86_400_000L, 30L * 86_400_000, 7L * 86_400_000),
-
-    /**
-     * How long after it is asked an erasure happens, in milliseconds; any session of the account may cancel it until
-     * then.
-     */
-    ERASE_GRACE(3L * 86_400_000, 30L * 86_400_000, 14L * 86_400_000),
 
     /**
      * Whether the server registers accounts that answer with an invitation code while registration is off
