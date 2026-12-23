@@ -1,5 +1,6 @@
 package net.nosial.socialbox.interfaces;
 
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.files.FileReference;
 
@@ -28,4 +29,11 @@ public interface SpaceRecordInterface
      * @return The standing, null if there was none.
      */
     Standing standing();
+
+    /**
+     * Returns the scoped pass the author put beside the record, with which the space's members reach it while it is hidden.
+     *
+     * @return The pass, null if there was none.
+     */
+    ReachPass pass();
 }
