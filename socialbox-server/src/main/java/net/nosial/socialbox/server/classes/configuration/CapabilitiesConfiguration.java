@@ -1,44 +1,49 @@
 package net.nosial.socialbox.server.classes.configuration;
 
+import net.nosial.socialbox.server.classes.Plugins;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.classes.Configuration;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
  * The {@code capabilities} section, which sets the function sets this server runs. The core is always on. A function
  * set that is off has its methods unknown to the dispatcher and is left out of the server information, so a server
- * can run only boards for users of other servers, or only files and the inbox for its own accounts.
+ * can run only boards for users of other servers, or only files and the inbox for its own accounts. A function set the server
+ * leaves to plugins ({@link #PLUGIN_SETS}) is on only while a plugin provides its methods.
  *
- * @param enabled The function sets this server runs, the core included.
+ * @param enabled The function sets the configuration turns on, the core included.
  */
 public record CapabilitiesConfiguration(Set<FunctionSet> enabled)
 {
     /**
-     * Loads the section. {@code capabilities.enabled} is a comma separated list of function set names
-     * ({@code files}, {@code inbox}, {@code board}, {@code chat}), or {@code all}.
+     * The function sets the server implements nothing of.
+     */
+    public static final Set<FunctionSet> PLUGIN_SETS = Set.of(FunctionSet.REPORTS);
+
+    /**
+     * Loads the section. {@code capabilities.enabled} lists function sets by name (such as
+     * {@code files}, {@code inbox}, {@code boards} or {@code chats}), or holds {@code all}.
      *
      * @return The section.
      */
     public static CapabilitiesConfiguration load()
     {
         Set<FunctionSet> enabled = EnumSet.of(FunctionSet.CORE);
-        String configured = Configuration.getString("capabilities.enabled").trim().toLowerCase(Locale.ROOT);
-        for(FunctionSet set : FunctionSet.values())
+        for(String name : Configuration.getList("capabilities.enabled"))
         {
-            if(set == FunctionSet.UNKNOWN)
+            if(name.equalsIgnoreCase("all"))
             {
+                enabled.addAll(EnumSet.complementOf(EnumSet.of(FunctionSet.UNKNOWN)));
                 continue;
             }
 
-            if(configured.equals("all") || List.of(configured.split("\\s*,\\s*")).contains(set.getName()))
-            {
-                enabled.add(set);
-            }
+            enabled.add(Arrays.stream(FunctionSet.values()).filter(set -> set != FunctionSet.UNKNOWN && set.getName().equalsIgnoreCase(name)).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("capabilities.enabled names '" + name + "', which is not a function set")));
         }
 
         if(enabled.contains(FunctionSet.INBOX) || enabled.contains(FunctionSet.BOARDS) || enabled.contains(FunctionSet.CHATS))
@@ -63,7 +68,7 @@ public record CapabilitiesConfiguration(Set<FunctionSet> enabled)
      */
     public boolean isEnabled(FunctionSet set)
     {
-        return this.enabled.contains(set);
+        return this.enabled.contains(set) && (!PLUGIN_SETS.contains(set) || Plugins.getMethods().stream().anyMatch(method -> method.getFunctionSet() == set));
     }
 
     /**
@@ -73,7 +78,7 @@ public record CapabilitiesConfiguration(Set<FunctionSet> enabled)
      */
     public List<FunctionSet> asList()
     {
-        return List.copyOf(this.enabled);
+        return this.enabled.stream().filter(this::isEnabled).toList();
     }
 
     /**
@@ -84,6 +89,6 @@ public record CapabilitiesConfiguration(Set<FunctionSet> enabled)
      */
     public List<FunctionSet> advertised()
     {
-        return this.enabled.stream().filter(set -> set != FunctionSet.MANAGEMENT).toList();
+        return this.asList().stream().filter(set -> set != FunctionSet.MANAGEMENT).toList();
     }
 }
