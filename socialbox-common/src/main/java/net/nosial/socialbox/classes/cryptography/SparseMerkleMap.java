@@ -37,6 +37,28 @@ public final class SparseMerkleMap
     }
 
     /**
+     * Removes a key, so its leaf is empty again.
+     *
+     * @param key The key, 32 bytes.
+     * @return True if it was present.
+     */
+    public boolean remove(byte[] key)
+    {
+        if(key.length != KEY_LENGTH || !this.entries.containsKey(key))
+        {
+            return false;
+        }
+
+        for(int depth = 0; this.count(key, depth) > 1; depth++)
+        {
+            this.cache.remove(cacheKey(key, depth));
+        }
+
+        this.entries.remove(key);
+        return true;
+    }
+
+    /**
      * Returns a key's value.
      *
      * @param key The key.
