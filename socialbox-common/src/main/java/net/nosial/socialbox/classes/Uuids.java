@@ -1,6 +1,8 @@
 package net.nosial.socialbox.classes;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -44,6 +46,76 @@ public final class Uuids
         bytes[6] = (byte) ((bytes[6] & 0x0F) | 0x80);
         bytes[8] = (byte) ((bytes[8] & 0x3F) | 0x80);
         return of(bytes);
+    }
+
+    /**
+     * Returns a new file identifier (UUIDv8). Its first 60 bits are its owner's and the rest are random, so nobody
+     * else can host a file again under it. MariaDB refuses to store a version 8 UUID whose ninth byte
+     * is 0x80, so no file identifier has that byte.
+     *
+     * @param owner The owner's prefix, from {@link #fileOwner(byte[])} or {@link #fileOwner(String)}.
+     * @return The identifier.
+     */
+    public static UUID file(byte[] owner)
+    {
+        byte[] bytes;
+        do
+        {
+            bytes = Cryptography.randomBytes(16);
+        }
+        while((bytes[8] & 0x3F) == 0);
+
+        System.arraycopy(owner, 0, bytes, 0, 8);
+        bytes[8] = (byte) ((bytes[8] & 0x3F) | 0x80);
+        return of(bytes);
+    }
+
+    /**
+     * Returns whether a file identifier belongs to an owner.
+     *
+     * @param uuid The identifier.
+     * @param owner The owner's prefix.
+     * @return True if it does.
+     */
+    public static boolean isFileOf(UUID uuid, byte[] owner)
+    {
+        byte[] bytes = uuid == null ? null : bytes(uuid);
+        return bytes != null && bytes[8] != (byte) 0x80 && Arrays.equals(Arrays.copyOf(bytes, 8), owner);
+    }
+
+    /**
+     * Returns the file prefix of an account, from its account id, which stays the same when it moves.
+     *
+     * @param accountId The account id.
+     * @return The 8 byte prefix.
+     */
+    public static byte[] fileOwner(byte[] accountId)
+    {
+        return filePrefix(LpWriter.label(DomainLabel.FILE_OWNER).str("account").lp(accountId).toByteArray());
+    }
+
+    /**
+     * Returns the file prefix of a container, from its name, which a space keeps when it moves.
+     *
+     * @param container The container.
+     * @return The 8 byte prefix.
+     */
+    public static byte[] fileOwner(String container)
+    {
+        return filePrefix(LpWriter.label(DomainLabel.FILE_OWNER).str("container").str(container).toByteArray());
+    }
+
+    /**
+     * Returns the file prefix derived from the given input by hashing it and setting the UUID version bits.
+     *
+     * @param input The input bytes.
+     * @return The 8 byte prefix.
+     */
+    private static byte[] filePrefix(byte[] input)
+    {
+        byte[] prefix = Arrays.copyOf(Cryptography.hash(input), 8);
+        prefix[6] = (byte) ((prefix[6] & 0x0F) | 0x80);
+        return prefix;
     }
 
     /**
