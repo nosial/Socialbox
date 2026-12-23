@@ -52,7 +52,7 @@ public final class ChatMentions
             return content;
         }
 
-        return new ChatContent(content.text(), List.copyOf(mentions), content.items(), content.forward(), content.reaction(), content.key(),
+        return new ChatContent(content.text(), List.copyOf(mentions), content.items(), content.forward(), content.reaction(), content.seals(),
                 content.epoch(), content.alias(), content.call());
     }
 }
