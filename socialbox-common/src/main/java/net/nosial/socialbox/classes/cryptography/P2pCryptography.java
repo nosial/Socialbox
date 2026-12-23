@@ -1,8 +1,13 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import java.util.List;
+import java.util.Arrays;
+import net.nosial.socialbox.objects.p2p.P2pMediaSeal;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.encoding.LpWriter;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
@@ -15,7 +20,7 @@ import java.util.UUID;
 
 public final class P2pCryptography
 {
-    private static final int MAX_PLAINTEXT = (int) ServerProperty.P2P_MAX_SIGNAL.getMaximum();
+    private static final int MAX_PLAINTEXT = 4 * ProtocolConstant.P2P_MAX_SIGNAL.getInt();
 
     /**
      * Wraps a public scope's broadcast signal in the clear.
@@ -110,6 +115,79 @@ public final class P2pCryptography
         }
 
         return signal;
+    }
+
+    /**
+     * Signs the list of frames a device sealed under an SFrame key since the last list. It is made beside the media path, so no
+     * frame waits for it.
+     *
+     * @param scope The call's scope.
+     * @param callUuid The call.
+     * @param keyId The SFrame key.
+     * @param first The counter of the first frame.
+     * @param frames The frames as sent, one for each counter from the first on, data frames included.
+     * @param session The device's session key pair.
+     * @return The signed list.
+     */
+    public static P2pMediaSeal sealMedia(String scope, UUID callUuid, long keyId, long first, List<byte[]> frames, SigningKeyPair session)
+    {
+        byte[] digests = new byte[frames.size() * P2pMediaSeal.DIGEST_LENGTH];
+        for(int i = 0; i < frames.size(); i++)
+        {
+            System.arraycopy(Cryptography.hash(frames.get(i)), 0, digests, i * P2pMediaSeal.DIGEST_LENGTH, P2pMediaSeal.DIGEST_LENGTH);
+        }
+
+        return new P2pMediaSeal(keyId, first, digests, session.sign(mediaTbs(scope, callUuid, keyId, first, digests, session.publicKey())));
+    }
+
+    /**
+     * Returns whether a sender signed a list for this call.
+     *
+     * @param scope The call's scope.
+     * @param callUuid The call.
+     * @param sender The sending device's session key, from its signed join, ring or accept.
+     * @param seal The list.
+     * @return True if it did.
+     */
+    public static boolean verifyMedia(String scope, UUID callUuid, TypedKey sender, P2pMediaSeal seal)
+    {
+        return seal != null && seal.isWellFormed() && sender != null && sender.isAlgorithm(Algorithm.ML_DSA_65) && Cryptography.verify(sender, mediaTbs(scope, callUuid,
+                seal.keyId(), seal.first(), seal.digests(), sender), seal.signature());
+    }
+
+    /**
+     * Returns whether a verified list holds a frame.
+     *
+     * @param seal The verified list, whose range holds the counter.
+     * @param counter The frame's SFrame counter.
+     * @param frame The frame as received.
+     * @return True if the sender sealed it, false if someone else did.
+     */
+    public static boolean isListed(P2pMediaSeal seal, long counter, byte[] frame)
+    {
+        if(counter < seal.first() || counter >= seal.next())
+        {
+            return false;
+        }
+
+        int offset = (int) (counter - seal.first()) * P2pMediaSeal.DIGEST_LENGTH;
+        return Arrays.equals(seal.digests(), offset, offset + P2pMediaSeal.DIGEST_LENGTH, Cryptography.hash(frame), 0, P2pMediaSeal.DIGEST_LENGTH);
+    }
+
+    /**
+     * Constructs the "to be signed" (TBS) byte array for a media message in a peer-to-peer communication.
+     *
+     * @param scope The scope associated with the media message.
+     * @param callUuid The unique identifier for the call session.
+     * @param keyId The identifier for the SFrame key.
+     * @param first The counter of the first frame in the sequence.
+     * @param digests The byte array containing the digest of the frames.
+     * @param sender The sender's device session key used to authenticate the message.
+     * @return The byte array representation of the TBS (to be signed) data for the media message.
+     */
+    private static byte[] mediaTbs(String scope, UUID callUuid, long keyId, long first, byte[] digests, TypedKey sender)
+    {
+        return LpWriter.label(DomainLabel.P2P_MEDIA).str(scope).uuid(callUuid).integer(keyId).integer(first).lp(digests).key(sender).toByteArray();
     }
 
     /**
