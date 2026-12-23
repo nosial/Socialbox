@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.transports;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.client.abstracts.AbstractStreamingTransport;
 import net.nosial.socialbox.enums.TransportType;
@@ -212,7 +213,7 @@ public final class TcpTransport extends AbstractStreamingTransport
             while(!this.socket.isClosed())
             {
                 int length = input.readInt();
-                if(length <= 0 || length > this.getMaxFrameSize() + 1)
+                if(length <= 0 || length > ProtocolConstant.MAX_FRAME_SIZE.getInt() + 1)
                 {
                     throw new IOException("Invalid frame length " + length);
                 }
@@ -222,11 +223,7 @@ public final class TcpTransport extends AbstractStreamingTransport
         }
         catch(IOException e)
         {
-            if(this.isConnected())
-            {
-                this.onFailure(e);
-                this.closeConnection();
-            }
+            this.onFailure(e);
         }
     }
 }
