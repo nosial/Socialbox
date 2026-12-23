@@ -1,18 +1,16 @@
 package net.nosial.socialbox.interfaces;
 
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.inbox.NotificationContent;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 
 import java.util.Locale;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
-/**
- * The address of a space, a board ({@code !name@domain}) or a group chat ({@code #name@domain}). Both types share one
- * shape: a prefix, a name (a username-like name, or 64 hexadecimal digits for a private space), {@code @}, a domain,
- * compared and stored in lower case.
- */
 public interface SpaceAddressInterface extends AddressInterface
 {
     /**
@@ -62,6 +60,28 @@ public interface SpaceAddressInterface extends AddressInterface
     default String topic()
     {
         return this.container();
+    }
+
+    /**
+     * Returns the topic of the space's device alerts.
+     *
+     * @return The address followed by {@code #alerts}.
+     */
+    default String alertTopic()
+    {
+        return this.topic() + "#alerts";
+    }
+
+    /**
+     * Returns the thread the space's device alerts share, whoever sends them, so one mute covers them all. It is apart
+     * from the space's notification thread, so muting mentions never hides a ban or a change of role. A private space's
+     * invitations and new keys are sent in it as well.
+     *
+     * @return The thread.
+     */
+    default UUID alertThread()
+    {
+        return NotificationContent.threadUuid(PeerAddress.host(this.domain()), this.alertTopic());
     }
 
     /**
