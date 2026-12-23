@@ -34,6 +34,12 @@ public enum InboxCategory implements NamedEnumInterface
     /**
      * Messages function sets need to keep working; always accepted.
      */
-    SYSTEM
+    SYSTEM,
+
+    /**
+     * A device alert about something happening now (a mention in a chat). It is never put in the mailbox, only held
+     * for the account's devices until one of them dismisses it.
+     */
+    ALERT
 
 }
