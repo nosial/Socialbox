@@ -163,7 +163,7 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
                 entry.until(), this.keepsMembers());
         if(entry.epochKeys().length > 0)
         {
-            membership = membership.withEpoch(entry.epochKeys());
+            membership = membership.withEpoch(entry.epochKeys(), entry.time());
         }
 
         Set<String> pinned = new HashSet<>(this.pinned);
@@ -219,6 +219,16 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
     public byte[] getEpochKeys(long epoch)
     {
         return this.membership.epochs().get(epoch);
+    }
+
+    /**
+     * Returns when a private space's newest epoch started, by the entry that started it.
+     *
+     * @return The time (ms), 0 for a public space.
+     */
+    public long getRekeyed()
+    {
+        return this.membership.rekeyed();
     }
 
     @Override
@@ -313,6 +323,18 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
     public SpaceInvitation getInvitation(PeerAddress account)
     {
         return account == null ? null : this.membership.invited().get(account);
+    }
+
+    /**
+     * Returns when an account's current standing (owner, administrator, member or invitation) was given. Whoever
+     * holds the address now but was created after that holds an earlier account's standing (core section 5.2).
+     *
+     * @param account The account.
+     * @return The time (ms), null if the log gave it nothing (a visitor, or a personal board's implicit owner).
+     */
+    public Long getSince(PeerAddress account)
+    {
+        return account == null ? null : this.membership.since().get(account);
     }
 
     /**
