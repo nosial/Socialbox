@@ -1,20 +1,25 @@
 package net.nosial.socialbox.server.enums;
 
-import net.nosial.socialbox.classes.rpc.RpcMethods;
-import net.nosial.socialbox.enums.FunctionSet;
-import net.nosial.socialbox.enums.SessionFlag;
+import net.nosial.socialbox.server.methods.management.ManagementAnnounce;
+import net.nosial.socialbox.server.methods.management.ManagementAcceptHostKeys;
+import net.nosial.socialbox.server.methods.management.ManagementGetHostKeys;
+import net.nosial.socialbox.server.methods.management.ManagementGetStatus;
+import net.nosial.socialbox.server.methods.management.ManagementDeleteFactors;
+import net.nosial.socialbox.server.methods.management.ManagementDeleteInvitation;
+import net.nosial.socialbox.server.methods.management.ManagementListInvitations;
+import net.nosial.socialbox.server.methods.management.ManagementSetRegistration;
+import net.nosial.socialbox.server.methods.management.ManagementListAdministrators;
+import net.nosial.socialbox.server.methods.management.ManagementDemote;
+import net.nosial.socialbox.server.methods.management.ManagementPromote;
+import net.nosial.socialbox.server.methods.invitations.InvitationsGetAllowance;
+import java.util.stream.Stream;
+import java.util.Map;
+import java.util.List;
+import java.util.EnumMap;
+import net.nosial.socialbox.server.classes.rpc.MethodDefinition;
+import net.nosial.socialbox.server.classes.Plugins;
+import net.nosial.socialbox.server.methods.transparency.TransparencyGetHead;
 import net.nosial.socialbox.enums.StandardMethod;
-import net.nosial.socialbox.enums.TransportType;
-import net.nosial.socialbox.exceptions.SocialboxException;
-import net.nosial.socialbox.interfaces.MethodParametersInterface;
-import net.nosial.socialbox.server.annotations.RateLimit;
-import net.nosial.socialbox.server.annotations.RpcMethod;
-import net.nosial.socialbox.server.classes.Administrators;
-import net.nosial.socialbox.server.classes.Configuration;
-import net.nosial.socialbox.server.classes.configuration.CapabilitiesConfiguration;
-import net.nosial.socialbox.server.classes.RateLimiter;
-import net.nosial.socialbox.server.classes.ServerIdentity;
-import net.nosial.socialbox.server.classes.rpc.RequestContext;
 import net.nosial.socialbox.server.interfaces.MethodInterface;
 import net.nosial.socialbox.server.methods.management.ManagementGetServer;
 import net.nosial.socialbox.server.methods.management.ManagementListAccounts;
@@ -30,9 +35,6 @@ import net.nosial.socialbox.server.methods.management.ManagementTransferBot;
 import net.nosial.socialbox.server.methods.management.ManagementListSpaces;
 import net.nosial.socialbox.server.methods.management.ManagementWithholdSpace;
 import net.nosial.socialbox.server.methods.management.ManagementWithholdItem;
-import net.nosial.socialbox.server.methods.management.ManagementListReports;
-import net.nosial.socialbox.server.methods.management.ManagementGetReports;
-import net.nosial.socialbox.server.methods.management.ManagementDeleteReports;
 import net.nosial.socialbox.server.methods.management.ManagementListLog;
 import net.nosial.socialbox.server.methods.bots.BotsCreate;
 import net.nosial.socialbox.server.methods.bots.BotsDelete;
@@ -78,6 +80,7 @@ import net.nosial.socialbox.server.methods.blocks.BlocksPut;
 import net.nosial.socialbox.server.methods.grants.GrantsList;
 import net.nosial.socialbox.server.methods.grants.GrantsRevoke;
 import net.nosial.socialbox.server.methods.relationships.RelationshipsCheck;
+import net.nosial.socialbox.server.methods.relationships.RelationshipsImport;
 import net.nosial.socialbox.server.methods.accounts.AccountsGetUsage;
 import net.nosial.socialbox.server.methods.accounts.AccountsRequestCleanup;
 import net.nosial.socialbox.server.methods.peers.PeersResolveMany;
@@ -119,7 +122,6 @@ import net.nosial.socialbox.server.methods.boards.BoardsVote;
 import net.nosial.socialbox.server.methods.sessions.SessionsClose;
 import net.nosial.socialbox.server.methods.sessions.SessionsRefill;
 import net.nosial.socialbox.server.methods.sessions.SessionsSetPush;
-import net.nosial.socialbox.server.methods.reports.ReportsCreate;
 import net.nosial.socialbox.server.methods.sessions.SessionsListMethods;
 import net.nosial.socialbox.server.methods.accounts.AccountsGetSelf;
 import net.nosial.socialbox.server.methods.server.ServerGetInfo;
@@ -191,15 +193,7 @@ import net.nosial.socialbox.server.methods.sync.SyncPut;
 import net.nosial.socialbox.server.methods.verification.VerificationAuthenticateOtp;
 import net.nosial.socialbox.server.methods.verification.VerificationAuthenticatePassword;
 import net.nosial.socialbox.server.methods.verification.VerificationSolveProofOfWork;
-import net.nosial.socialbox.server.objects.SessionRow;
 
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
-import java.util.Arrays;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
 
 public enum ServerMethod
 {
@@ -211,12 +205,12 @@ public enum ServerMethod
     SESSIONS_CLOSE(SessionsClose.class),
     SESSIONS_REFILL(SessionsRefill.class),
     SESSIONS_SET_PUSH(SessionsSetPush.class),
-    REPORTS_CREATE(ReportsCreate.class),
     PEERS_RESOLVE(PeersResolve.class),
     PEERS_RESOLVE_MANY(PeersResolveMany.class),
     ACCOUNTS_GET_LOG(AccountsGetLog.class),
     TRANSPARENCY_GET_PROOF(TransparencyGetProof.class),
     TRANSPARENCY_GET_CONSISTENCY(TransparencyGetConsistency.class),
+    TRANSPARENCY_GET_HEAD(TransparencyGetHead.class),
     SIGNATURES_VERIFY(SignaturesVerify.class),
     ACCOUNTS_GET_STANDING(AccountsGetStanding.class),
     DOCUMENTS_GET_TERMS_OF_SERVICE(DocumentsGetTermsOfService.class),
@@ -242,6 +236,7 @@ public enum ServerMethod
     INVITATIONS_CREATE(InvitationsCreate.class),
     INVITATIONS_LIST(InvitationsList.class),
     INVITATIONS_DELETE(InvitationsDelete.class),
+    INVITATIONS_GET_ALLOWANCE(InvitationsGetAllowance.class),
     VERIFICATION_ANSWER_CHALLENGE(VerificationAnswerChallenge.class),
     SETTINGS_SET_PASSWORD(SettingsSetPassword.class),
     SETTINGS_UPDATE_PASSWORD(SettingsUpdatePassword.class),
@@ -256,6 +251,7 @@ public enum ServerMethod
     BLOCKS_LIST(BlocksList.class),
     GRANTS_REVOKE(GrantsRevoke.class),
     GRANTS_LIST(GrantsList.class),
+    RELATIONSHIPS_IMPORT(RelationshipsImport.class),
     RELATIONSHIPS_CHECK(RelationshipsCheck.class),
     SETTINGS_LIST_SESSIONS(SettingsListSessions.class),
     VERIFICATION_AUTHENTICATE_PASSWORD(VerificationAuthenticatePassword.class),
@@ -367,292 +363,100 @@ public enum ServerMethod
     MANAGEMENT_LIST_SPACES(ManagementListSpaces.class),
     MANAGEMENT_WITHHOLD_SPACE(ManagementWithholdSpace.class),
     MANAGEMENT_WITHHOLD_ITEM(ManagementWithholdItem.class),
-    MANAGEMENT_LIST_REPORTS(ManagementListReports.class),
-    MANAGEMENT_GET_REPORTS(ManagementGetReports.class),
-    MANAGEMENT_DELETE_REPORTS(ManagementDeleteReports.class),
     MANAGEMENT_LIST_LOG(ManagementListLog.class),
     MANAGEMENT_BLOCK(ManagementBlock.class),
     MANAGEMENT_UNBLOCK(ManagementUnblock.class),
     MANAGEMENT_LIST_BLOCKS(ManagementListBlocks.class),
+    MANAGEMENT_PROMOTE(ManagementPromote.class),
+    MANAGEMENT_DEMOTE(ManagementDemote.class),
+    MANAGEMENT_LIST_ADMINISTRATORS(ManagementListAdministrators.class),
+    MANAGEMENT_SET_REGISTRATION(ManagementSetRegistration.class),
+    MANAGEMENT_LIST_INVITATIONS(ManagementListInvitations.class),
+    MANAGEMENT_DELETE_INVITATION(ManagementDeleteInvitation.class),
+    MANAGEMENT_DELETE_FACTORS(ManagementDeleteFactors.class),
+    MANAGEMENT_GET_STATUS(ManagementGetStatus.class),
+    MANAGEMENT_GET_HOST_KEYS(ManagementGetHostKeys.class),
+    MANAGEMENT_ACCEPT_HOST_KEYS(ManagementAcceptHostKeys.class),
+    MANAGEMENT_ANNOUNCE(ManagementAnnounce.class),
     P2P_SIGNAL(P2pSignal.class),
     P2P_DELIVER_SIGNALS(P2pDeliverSignals.class),
     P2P_GET_CALL(P2pGetCall.class),
     P2P_GET_ICE_SERVERS(P2pGetIceServers.class);
 
-    private static final Map<String, ServerMethod> BY_NAME = new HashMap<>();
+    private static final Map<StandardMethod, MethodDefinition> DEFINITIONS = new EnumMap<>(StandardMethod.class);
 
     static
     {
         for(ServerMethod method : values())
         {
-            BY_NAME.put(method.getName(), method);
+            DEFINITIONS.put(method.definition.getStandardMethod(), method.definition);
         }
     }
 
-    private final MethodInterface<?, ?> implementation;
-    private final Class<Record> parameterType;
-    private final RpcMethod declaration;
-    private final Set<TransportType> transports;
-    private final RateLimit[] rateLimits;
-    private final RateClass rateClass;
+    private final MethodDefinition definition;
 
     /**
      * Registers an implementation.
      *
      * @param implementationClass The implementation class.
      */
-    @SuppressWarnings("unchecked")
     ServerMethod(Class<? extends MethodInterface<?, ?>> implementationClass)
     {
-        this.declaration = implementationClass.getAnnotation(RpcMethod.class);
-        if(this.declaration == null)
-        {
-            throw new IllegalStateException(implementationClass.getName() + " is not annotated with @RpcMethod");
-        }
-
         try
         {
-            this.implementation = implementationClass.getDeclaredConstructor().newInstance();
+            this.definition = new MethodDefinition(implementationClass.getDeclaredConstructor().newInstance());
         }
         catch(ReflectiveOperationException e)
         {
             throw new IllegalStateException("Cannot instantiate " + implementationClass.getName(), e);
         }
-
-        this.parameterType = (Class<Record>) resolveParameterType(implementationClass);
-        Class<? extends Record> contract = RpcMethods.parameterClass(this.declaration.value());
-        if(this.parameterType != contract)
-        {
-            throw new IllegalStateException(implementationClass.getName() + " takes " + this.parameterType.getName() +
-                    ", but the parameter record of " + this.declaration.value() + " is " + contract.getName());
-        }
-
-        this.transports = toSet(TransportType.class, this.declaration.transports());
-        this.rateLimits = implementationClass.getAnnotationsByType(RateLimit.class);
-        this.rateClass = RateClass.of(this.getName(), false);
     }
 
     /**
-     * Takes one call from each of the method's rate limits.
+     * Returns the implementation and what it declares.
      *
-     * @param context The request context.
-     * @throws SocialboxException With RATE_LIMITED if a limit is exhausted.
+     * @return The definition.
      */
-    public void acquireRateLimits(RequestContext context)
+    public MethodDefinition getDefinition()
     {
-        if(this.declaration.value() != StandardMethod.SESSIONS_REFILL)
-        {
-            RateLimiter.acquireClass(this.getName(), this.rateClass, context);
-        }
-
-        if(this.rateLimits.length > 0)
-        {
-            RateLimiter.acquire(this.getName(), this.rateLimits, context);
-        }
+        return this.definition;
     }
 
     /**
-     * Returns the implementation of a standard method.
+     * Returns the implementation of a standard method, the server's own or one a plugin provides.
      *
      * @param method The method.
-     * @return The implementation, or null if its function set is disabled.
+     * @return The definition, or null if nothing implements the method or its function set is disabled.
      */
-    public static ServerMethod of(StandardMethod method)
+    public static MethodDefinition of(StandardMethod method)
     {
-        return fromMethodName(method.getName());
-    }
-
-    /**
-     * Returns the implementation of a method name.
-     *
-     * @param methodName The RPC method name.
-     * @return The method, or null if unknown.
-     */
-    public static ServerMethod fromMethodName(String methodName)
-    {
-        ServerMethod method = BY_NAME.get(methodName);
-        return method == null || !method.isEnabled() ? null : method;
-    }
-
-    /**
-     * Returns whether the function set the method belongs to is enabled on this server. Methods of function sets this server does not run
-     * are unknown to the dispatcher.
-     *
-     * @return True if enabled.
-     */
-    public boolean isEnabled()
-    {
-        CapabilitiesConfiguration capabilities = Configuration.getCapabilitiesConfiguration();
-        if(!capabilities.isEnabled(this.getFunctionSet()))
+        MethodDefinition definition = DEFINITIONS.get(method);
+        if(definition == null)
         {
-            return false;
+            definition = Plugins.getMethod(method);
         }
 
-        FunctionSet[] requires = this.declaration.requires();
-        return requires.length == 0 || Arrays.stream(requires).anyMatch(capabilities::isEnabled);
+        return definition == null || !definition.isEnabled() ? null : definition;
     }
 
     /**
-     * Returns the function set the method belongs to.
+     * Returns whether the server itself implements a standard method.
      *
-     * @return The function set.
+     * @param method The method.
+     * @return True if it does, whether enabled or not.
      */
-    public FunctionSet getFunctionSet()
+    public static boolean isImplemented(StandardMethod method)
     {
-        return this.declaration.value().getFunctionSet();
+        return DEFINITIONS.containsKey(method);
     }
 
     /**
-     * Returns the standard method implemented.
+     * Returns every implementation, the server's own and then those plugins provide.
      *
-     * @return The standard method.
+     * @return The definitions, of disabled function sets too.
      */
-    public StandardMethod getStandardMethod()
+    public static List<MethodDefinition> definitions()
     {
-        return this.declaration.value();
-    }
-
-    /**
-     * Returns the simple name of the implementing class.
-     *
-     * @return The class name.
-     */
-    public String getImplementationName()
-    {
-        return this.implementation.getClass().getSimpleName();
-    }
-
-    /**
-     * Returns the RPC method name.
-     *
-     * @return The method name.
-     */
-    public String getName()
-    {
-        return this.declaration.value().getName();
-    }
-
-    /**
-     * Returns the transports the method is available on.
-     *
-     * @return The transports.
-     */
-    public Set<TransportType> getTransports()
-    {
-        return this.transports;
-    }
-
-    /**
-     * Returns whether the session's identity may call the method. Every session may call methods without
-     * authentication, otherwise local accounts may, and sessions of other domains when the method is external.
-     * Management methods are open only to this server's administrators, and its operator has no account of its own.
-     *
-     * @param session The session.
-     * @return True if allowed.
-     */
-    public boolean allowsSession(SessionRow session)
-    {
-        if(this.getFunctionSet() == FunctionSet.MANAGEMENT)
-        {
-            // Only this server's own administrators, never another domain's session, whatever the declaration says
-            return Administrators.isAdministrator(session);
-        }
-
-        if(session.isHost() && ServerIdentity.isLocal(session.getAddress()))
-        {
-            return Administrators.isOperator(session) && (!this.declaration.requireAuthentication() || this.declaration.operator());
-        }
-
-        if(this.declaration.hostOnly())
-        {
-            return session.isHost();
-        }
-
-        if(!this.declaration.requireAuthentication())
-        {
-            return true;
-        }
-
-        return session.getAccountUuid() != null || (this.declaration.external() && session.isExternal());
-    }
-
-    /**
-     * Returns whether the method is available on a transport.
-     *
-     * @param transport The transport.
-     * @return True if available.
-     */
-    public boolean allowsTransport(TransportType transport)
-    {
-        return this.transports.contains(transport);
-    }
-
-    /**
-     * Returns whether the session's authentication state allows the method.
-     *
-     * @param session The session.
-     * @return True if allowed.
-     */
-    public boolean allowsState(SessionRow session)
-    {
-        if(session.hasFlag(SessionFlag.VER_INVITATION))
-        {
-            return !this.declaration.requireAuthentication() || this.getStandardMethod() == StandardMethod.VERIFICATION_ANSWER_INVITATION;
-        }
-
-        if(session.hasFlag(SessionFlag.LOG_IMPORT))
-        {
-            return !this.declaration.requireAuthentication() || this.getStandardMethod() == StandardMethod.ACCOUNTS_IMPORT_LOG;
-        }
-
-        return !this.declaration.requireAuthentication() || session.isAuthenticated() || session.hasAnyFlag(this.declaration.allowedFlags());
-    }
-
-    /**
-     * Executes the method.
-     *
-     * @param context The request context.
-     * @param parameters The parameters.
-     * @return The result.
-     */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public Object execute(RequestContext context, Record parameters)
-    {
-        return ((MethodInterface) this.implementation).execute(context, (Record & MethodParametersInterface) parameters);
-    }
-
-    /**
-     * Finds the parameter record type of an implementation.
-     *
-     * @param implementationClass The implementation class.
-     * @return The parameter record type.
-     */
-    private static Class<?> resolveParameterType(Class<?> implementationClass)
-    {
-        for(Type type : implementationClass.getGenericInterfaces())
-        {
-            if(type instanceof ParameterizedType parameterized && parameterized.getRawType() == MethodInterface.class &&
-                    parameterized.getActualTypeArguments()[0] instanceof Class<?> parameterClass)
-            {
-                return parameterClass;
-            }
-        }
-
-        throw new IllegalStateException(implementationClass.getName() + " must implement MethodInterface with a parameter record");
-    }
-
-    /**
-     * Copies an array into an enum set.
-     *
-     * @param type The enum type.
-     * @param values The values.
-     * @param <E> The enum type.
-     * @return The set.
-     */
-    private static <E extends Enum<E>> Set<E> toSet(Class<E> type, E[] values)
-    {
-        Set<E> set = EnumSet.noneOf(type);
-        set.addAll(Arrays.asList(values));
-        return Set.copyOf(set);
+        return Stream.concat(DEFINITIONS.values().stream(), Plugins.getMethods().stream()).toList();
     }
 }
