@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.transports;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.client.abstracts.AbstractStreamingTransport;
 import net.nosial.socialbox.enums.StandardError;
@@ -47,7 +48,7 @@ public final class WebSocketTransport extends AbstractStreamingTransport
         }
         catch(ExecutionException e)
         {
-            this.client.close();
+            this.client.shutdownNow();
             if(e.getCause() instanceof WebSocketHandshakeException handshake && handshake.getResponse().statusCode() == 404)
             {
                 throw new SocialboxException(StandardError.TRANSPORT_DISABLED, "The server does not offer the WebSocket transport");
@@ -57,7 +58,7 @@ public final class WebSocketTransport extends AbstractStreamingTransport
         }
         catch(Exception e)
         {
-            this.client.close();
+            this.client.shutdownNow();
             if(e instanceof InterruptedException)
             {
                 Thread.currentThread().interrupt();
@@ -106,7 +107,7 @@ public final class WebSocketTransport extends AbstractStreamingTransport
             socket.abort();
         }
 
-        this.client.close();
+        this.client.shutdownNow();
     }
 
     /**
@@ -126,7 +127,7 @@ public final class WebSocketTransport extends AbstractStreamingTransport
             byte[] chunk = new byte[data.remaining()];
             data.get(chunk);
             this.buffer.writeBytes(chunk);
-            if(this.buffer.size() > WebSocketTransport.this.getMaxFrameSize() + 1)
+            if(this.buffer.size() > ProtocolConstant.MAX_FRAME_SIZE.getInt() + 1)
             {
                 WebSocketTransport.this.close();
                 return CompletableFuture.completedFuture(null);
