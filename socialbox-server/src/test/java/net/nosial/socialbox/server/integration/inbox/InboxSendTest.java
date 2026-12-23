@@ -6,7 +6,7 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.SendResult;
 import net.nosial.socialbox.enums.FunctionSet;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.inbox.DeliveryStatus;
@@ -51,6 +51,21 @@ public class InboxSendTest extends SocialboxTestCase
     }
 
     @Test
+    public void testARepeatShowsNoBlock() throws InterruptedException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        bob.client().contacts().block(alice.address());
+        Delivery delivery = seal(alice, bob);
+        DeliveryResult first = alice.client().inbox().send(List.of(delivery)).getFirst();
+        Thread.sleep(20);
+        DeliveryResult again = alice.client().inbox().send(List.of(delivery)).getFirst();
+        assertEquals(DeliveryStatus.DELIVERED, again.status());
+        assertEquals(first.receipt().received(), again.receipt().received());
+        assertTrue(bob.client().inbox().list(0, null).items().isEmpty());
+    }
+
+    @Test
     public void testBatchesAreCheckedWhole()
     {
         TestUser alice = this.register("alice", this.remote);
@@ -58,7 +73,7 @@ public class InboxSendTest extends SocialboxTestCase
         Delivery delivery = seal(alice, bob);
         Delivery liar = new Delivery(Uuids.generate(), delivery.recipient(), delivery.generation(), delivery.key(), delivery.summary(), delivery.body(),
                 delivery.category(), true);
-        int max = ((Number) alice.client().getServerInfo().properties().get(ServerProperty.MAX_RECIPIENTS.getName())).intValue();
+        int max = ProtocolConstant.MAX_RECIPIENTS.getInt();
         List<Delivery> tooMany = IntStream.rangeClosed(0, max).mapToObj(i -> new Delivery(Uuids.generate(), delivery.recipient(), delivery.generation(),
                 delivery.key(), delivery.summary(), delivery.body(), delivery.category(), false)).toList();
 

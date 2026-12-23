@@ -135,9 +135,6 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
         return ChatMessageView.of(service, 1, 1);
     }
 
-    /**
-     * Returns the types of the service messages about an account.
-     */
     private static List<ChatServiceType> peerTypes(TestUser reader, ChatAddress chat, List<ChatMessageView> views, PeerAddress account)
     {
         return reader.client().chats().readServiceMessages(chat, views).values().stream().flatMap(List::stream).filter(service -> service.peers()
@@ -187,9 +184,12 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
         bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
         alice.client().chats().send(chat, ChatContent.text("Over to you @" + bob.address()), null);
 
-        NotificationEntry mention = this.awaitNotification(bob, "chats.mention");
+        NotificationEntry mention = this.awaitAlert(bob, "chats.mention");
         assertEquals(alice.address(), mention.sender());
         assertEquals(chat, mention.content().link().target());
+        alice.client().inbox().sync();
+        assertTrue(alice.client().inbox().listEntries().stream().noneMatch(entry -> entry.summary() != null && entry.summary().type() == InboxMessageType.ALERT),
+                "An alert leaves no copy with its sender");
     }
 
     @Test
@@ -265,15 +265,6 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
         assertFalse(alice.client().chats().getTypists(chat.toString()).contains(carol.address()));
     }
 
-    /**
-     * Creates a signed chat record for the given user, chat, text content, and timestamp.
-     *
-     * @param user The test user whose identity key signs the message.
-     * @param chat The chat address to which the message belongs.
-     * @param text The text content of the message.
-     * @param time The message timestamp.
-     * @return A chat record containing the signed message and its content.
-     */
     private static ChatRecord dated(TestUser user, ChatAddress chat, String text, long time)
     {
         ChatContent content = ChatContent.text(text);

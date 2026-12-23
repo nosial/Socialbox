@@ -95,17 +95,24 @@ public class MetadataBudgetTest extends SocialboxTestCase
         TestUser stranger = this.register("stranger", this.remote);
         SocialboxClient origin = stranger.client().originOf(this.home);
         TypedKey guessed = Cryptography.generateSigningKeyPair().publicKey();
-
-        Standing nobody = origin.getStanding(ghost, guessed, null, null);
-        assertEquals(StandingStatus.NOT_FOUND, nobody.status());
-        assertSameStanding(origin.getStanding(hidden.address(), guessed, null, null), nobody);
-        assertEquals(StandingStatus.NOT_FOUND, origin.getStanding(open.address(), guessed, null, null).status(),
-                "a key the log does not list says NOT_FOUND even for a discoverable account");
-
         TypedKey real = hidden.client().getIdentityKeyPair().publicKey();
-        Standing known = origin.getStanding(hidden.address(), real, null, null);
-        assertEquals(StandingStatus.ACTIVE, known.status());
-        assertTrue(known.logSeq() > 0);
+
+        for(SocialboxClient asker : List.of(origin, open.client(), this.anonymous(this.home, TransportType.TCP)))
+        {
+            for(PeerAddress account : List.of(ghost, hidden.address(), open.address()))
+            {
+                for(TypedKey key : List.of(guessed, real))
+                {
+                    if(!account.equals(asker.getAddress()))
+                    {
+                        assertError(StandardError.FORBIDDEN, () -> asker.getStanding(account, key, null, null));
+                    }
+                }
+            }
+        }
+
+        assertEquals(StandingStatus.ACTIVE, hidden.client().getStanding(hidden.address(), real).status());
+        assertEquals(StandingStatus.NOT_FOUND, hidden.client().getStanding(hidden.address(), guessed).status());
     }
 
     @Test

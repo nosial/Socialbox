@@ -70,11 +70,11 @@ public class SessionRestoreTest extends SocialboxTestCase
             assertTrue(user.client().ping());
         }
 
-        // Saved 150 requests before the two windows a restore skips
         SessionFile now = user.client().exportSession(true);
         SessionFile old = new SessionFile(now.address(), now.domain(), now.transport(), now.sessionUuid(), now.clientToServerKey(),
                 now.serverToClientKey(), now.seq() - 2L * WINDOW - 150, now.identityKey(), now.encryptionKey(), now.rootSecrets(), now.syncHeads(),
-                now.logHead(), now.clientName(), now.clientVersion(), now.archiveKeys());
+                now.logHead(), now.clientName(), now.clientVersion(), now.archiveKeys(),
+                now.origin(), now.clientKeyEpoch(), now.serverKeyEpoch(), now.boxKeys(), now.vaults());
         user.client().close();
 
         SocialboxClient restored = this.track(SocialboxClient.restore(old, null));

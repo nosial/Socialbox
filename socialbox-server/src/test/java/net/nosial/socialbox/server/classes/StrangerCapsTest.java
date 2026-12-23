@@ -23,7 +23,7 @@ public class StrangerCapsTest
         PeerAddress sender = PeerAddress.parse("mallory-" + UUID.randomUUID().toString().substring(0, 8) + "@example.org");
         PeerAddress dummy = PeerAddress.parse("dummy@example.org");
         PeerAddress victim = PeerAddress.parse("victim@example.org");
-        int limit = Configuration.getInt("inbox.invitations_per_pair_per_day");
+        int limit = Configuration.getInboxConfiguration().invitationsPerPairPerDay();
 
         for(int i = 0; i < limit; i++)
         {
@@ -48,7 +48,7 @@ public class StrangerCapsTest
     {
         PeerAddress sender = freshSender();
         PeerAddress victim = PeerAddress.parse("victim@example.org");
-        int limit = Configuration.getInt("inbox.invitations_per_pair_per_day");
+        int limit = Configuration.getInboxConfiguration().invitationsPerPairPerDay();
         UUID repeated = UUID.randomUUID();
         for(int i = 0; i < limit * 3; i++)
         {
@@ -71,7 +71,7 @@ public class StrangerCapsTest
     {
         PeerAddress sender = freshSender();
         PeerAddress victim = PeerAddress.parse("victim@example.org");
-        int limit = Configuration.getInt("inbox.invitations_per_pair_per_day");
+        int limit = Configuration.getInboxConfiguration().invitationsPerPairPerDay();
         for(int i = 0; i < limit; i++)
         {
             assertNull(StrangerCaps.check(sender, invitation(UUID.randomUUID(), victim)));

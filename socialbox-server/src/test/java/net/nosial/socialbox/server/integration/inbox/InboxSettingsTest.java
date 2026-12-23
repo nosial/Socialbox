@@ -11,6 +11,11 @@ import net.nosial.socialbox.objects.inbox.InboxSettings;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
+import net.nosial.socialbox.client.objects.inbox.SendResult;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.objects.inbox.ReadReceipt;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -38,6 +43,24 @@ public class InboxSettingsTest extends SocialboxTestCase
 
         assertEquals(7 * DAY, bob.client().inbox().getSettings().retention());
         assertEquals(0, bob.client().inbox().setSettings(new InboxSettings(true, true, true, true, 0)).retention());
+    }
+
+    @Test
+    public void testReceiptsArriveWithEveryCategoryOff()
+    {
+        TestUser alice = this.register("alice", this.remote);
+        TestUser bob = this.register("bob", this.remote);
+        bob.client().inbox().setSettings(new InboxSettings(false, false, false, false));
+
+        // A receipt is a system message, so turning every category off cannot stop a sender learning nothing new
+        assertEquals(StandardError.RECIPIENT_REJECTED.getCode(), send(alice, bob).error());
+        SendResult receipt = alice.client().inbox().send(new MailDraft(InboxMessageType.RECEIPT, List.of(bob.address()), null, null, null, null,
+                Codec.toMap(new ReadReceipt(UUID.randomUUID(), System.currentTimeMillis())), null, null, null, null, null));
+        assertEquals(DeliveryStatus.DELIVERED, receipt.results().getFirst().status());
+
+        // It names nothing bob asked about, so bob's devices delete it without showing it
+        assertTrue(bob.client().inbox().sync().isEmpty());
+        assertTrue(bob.client().inbox().listEntries().isEmpty());
     }
 
     @Test

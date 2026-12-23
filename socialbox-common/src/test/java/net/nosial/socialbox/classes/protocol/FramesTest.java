@@ -1,7 +1,7 @@
 package net.nosial.socialbox.classes.protocol;
 
 import net.nosial.socialbox.enums.FrameType;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class FramesTest
 {
-    private static final int MAX_PAYLOAD = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
+    private static final int MAX_PAYLOAD = ProtocolConstant.MAX_FRAME_SIZE.getInt();
 
     @Test
     public void testRoundTrip()

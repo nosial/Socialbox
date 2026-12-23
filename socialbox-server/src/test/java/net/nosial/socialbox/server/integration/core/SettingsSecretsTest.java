@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.core;
 
+import java.util.Map;
+import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.classes.cryptography.Totp;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
@@ -67,7 +69,7 @@ public class SettingsSecretsTest extends SocialboxTestCase
         TestUser carol = this.register("carol", this.fourth);
         for(byte[] key : List.of(new byte[0], new byte[5], new byte[31], new byte[33], new byte[4096]))
         {
-            assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().settings().setReachKey(key));
+            assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().call(StandardMethod.SETTINGS_SET_REACH, Map.of("key", key), Boolean.class));
         }
 
         assertFalse(bob.client().settings().getReach().discoverable());

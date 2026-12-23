@@ -109,4 +109,38 @@ public class TransparencyTreesTest
             assertTrue(SparseMerkleMap.verify(map.root(), key, map.get(key), map.prove(key)));
         }
     }
+
+    @Test
+    public void testMapRemoveMatchesRebuild()
+    {
+        Map<String, byte[]> keysAndValues = new HashMap<>();
+        SparseMerkleMap map = new SparseMerkleMap();
+        List<byte[]> keys = new ArrayList<>();
+        for(int i = 0; i < 60; i++)
+        {
+            byte[] key = Cryptography.hash(("key " + i / 2).getBytes(StandardCharsets.UTF_8));
+            key[31] = (byte) (i % 2);
+            byte[] value = Cryptography.hash(("value " + i).getBytes(StandardCharsets.UTF_8));
+            map.put(key, value);
+            keysAndValues.put(HexFormat.of().formatHex(key), value);
+            keys.add(key);
+        }
+
+        map.root();
+        for(int i = 0; i < keys.size(); i += 3)
+        {
+            byte[] key = keys.get(i);
+            assertTrue(map.remove(key));
+            assertFalse(map.remove(key));
+            keysAndValues.remove(HexFormat.of().formatHex(key));
+
+            SparseMerkleMap fresh = new SparseMerkleMap();
+            keysAndValues.forEach((name, value) -> fresh.put(HexFormat.of().parseHex(name), value));
+            assertArrayEquals(fresh.root(), map.root(), "removal " + i);
+            assertEquals(fresh.size(), map.size());
+        }
+
+        keys.forEach(map::remove);
+        assertArrayEquals(new byte[32], map.root());
+    }
 }

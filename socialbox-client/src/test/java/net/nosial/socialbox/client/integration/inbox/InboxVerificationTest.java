@@ -9,6 +9,7 @@ import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.Deliveries;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -129,7 +131,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Message message = new Message(InboxMessageType.MAIL, id, id, alice.address(), List.of(bob.address()), null, null, "x", System.currentTimeMillis(), null, null,
                 Codec.toMap(new MailContent("x")), Shareable.files(List.of(elsewhere)), null);
         alice.client().inbox().send(List.of(InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(),
-                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", System.currentTimeMillis(), "x", 1, id, id, null, null),
+                generation.encryptionKey(), generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "x", message.time(), "x", 1, id, id, null, null),
                 message, alice.client().transparency().witness(bob.address(), null))));
         MailboxEntry entry = bob.client().inbox().sync().getFirst();
         assertTrue(entry.verification().isVerified(), String.valueOf(entry.verification()));
@@ -155,7 +157,7 @@ public class InboxVerificationTest extends SocialboxTestCase
         Witness split = new Witness(honest.author(), new AccountLogHead(state.getSeq(), Cryptography.hash(new byte[]{7})), honest.authorSize(),
                 honest.authorRoot(), honest.peerSize(), honest.peerRoot());
         Delivery delivery = InboxCryptography.seal(alice.address(), alice.client().getIdentityKeyPair(), bob.address(), generation.encryptionKey(),
-                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", System.currentTimeMillis(), "Hello", 0, id, id, null, null), message, split);
+                generation.number(), new MessageSummary(InboxMessageType.MAIL, alice.address(), "Hello", message.time(), "Hello", 0, id, id, null, null), message, split);
         List<DeliveryResult> results = alice.client().inbox().send(List.of(delivery));
         assertTrue(results.stream().noneMatch(result -> result.status() == DeliveryStatus.FAILED), results.toString());
 
@@ -167,5 +169,40 @@ public class InboxVerificationTest extends SocialboxTestCase
         }, entry -> entry != null);
         assertTrue(forked.summary() != null, "The forked mail does not open: " + forked.verification());
         assertEquals(MessageVerification.Status.WITNESS_INVALID, forked.verification().status(), forked.verification().toString());
+    }
+
+    @Test
+    public void testMailDatedBeforeARevocation()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        TestUser mallory = this.register("mallory", this.home);
+        SocialboxClient retired = this.signIn(alice.identity());
+        SocialboxClient stolen = this.signIn(alice.identity());
+        Generation generation = alice.client().resolveAccountState(bob.address()).getCurrentGeneration();
+        Witness witness = alice.client().transparency().witness(bob.address(), null);
+        long signed = System.currentTimeMillis();
+
+        alice.client().revokeSession(alice.identity(), retired.getIdentityKeyPair().publicKey(), false);
+        alice.client().revokeSession(alice.identity(), stolen.getIdentityKeyPair().publicKey(), true);
+        Delivery fromRetired = signedAs(alice, retired.getIdentityKeyPair(), bob, generation, signed, witness);
+        Delivery fromStolen = signedAs(alice, stolen.getIdentityKeyPair(), bob, generation, signed, witness);
+        mallory.client().inbox().send(List.of(fromRetired, fromStolen));
+
+        List<MailboxEntry> entries = bob.client().inbox().sync();
+        MailboxEntry kept = entries.stream().filter(entry -> entry.item().deliveryUuid().equals(fromRetired.deliveryUuid())).findFirst().orElseThrow();
+        MailboxEntry forged = entries.stream().filter(entry -> entry.item().deliveryUuid().equals(fromStolen.deliveryUuid())).findFirst().orElseThrow();
+        assertTrue(kept.verification().isVerified(), "A retired session's mail counts up to its revocation: " + kept.verification());
+        assertFalse(forged.verification().isVerified(), "A thief chooses the time, so a compromised session's mail never counts for a device that " +
+                "learns of the revocation first: " + forged.verification());
+    }
+
+    private static Delivery signedAs(TestUser author, SigningKeyPair session, TestUser recipient, Generation generation, long time, Witness witness)
+    {
+        UUID id = Uuids.generate();
+        Message message = new Message(InboxMessageType.MAIL, id, id, author.address(), List.of(recipient.address()), null, null, "Dated", time, null, null,
+                Codec.toMap(new MailContent("Dated")), null, null);
+        return InboxCryptography.seal(author.address(), session, recipient.address(), generation.encryptionKey(), generation.number(),
+                new MessageSummary(InboxMessageType.MAIL, author.address(), "Dated", time, "Dated", 0, id, id, null, null), message, witness);
     }
 }

@@ -125,7 +125,6 @@ public final class TestServers
             }
             catch(SocialboxException e)
             {
-                // Another test run may be registering it with the same keys at the same moment
                 if(attempt >= 5)
                 {
                     throw e;
@@ -141,7 +140,6 @@ public final class TestServers
         SocialboxClient client = connectAdministrator(domain);
         if(!client.management().isAvailable())
         {
-            // Just registered: administering takes a password set before the session started
             client.settings().setPassword(ADMINISTRATOR_PASSWORD);
             client.close();
             client = connectAdministrator(domain);
@@ -158,6 +156,11 @@ public final class TestServers
                 Cryptography.keyExchangeKeyPairFromSeed(seed(domain, "encryption")));
         return SocialboxClient.builder().identity(identity).session(session)
                 .challengeHandler(SocialboxTestCase.challengeHandler(ADMINISTRATOR_PASSWORD, null)).connect();
+    }
+
+    public static SocialboxClient manager(String domain)
+    {
+        return domain.equals(COFFEE) ? operator(domain) : administrator(domain);
     }
 
     public static SocialboxClient operator(String domain)

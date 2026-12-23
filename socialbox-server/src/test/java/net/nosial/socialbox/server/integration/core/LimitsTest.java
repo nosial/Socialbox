@@ -5,6 +5,7 @@ import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestServers;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.objects.server.ServerInfo;
@@ -21,14 +22,16 @@ public class LimitsTest extends SocialboxTestCase
     {
         ServerInfo coffee = this.anonymous(TestServers.COFFEE, TransportType.HTTP).getServer().information();
         ServerInfo teapot = this.anonymous(TestServers.TEAPOT, TransportType.HTTP).getServer().information();
-        assertEquals(100, coffee.getProperty(ServerProperty.MAX_PAGE));
-        assertEquals(ServerProperty.MAX_PAGE.getDefault(), teapot.getProperty(ServerProperty.MAX_PAGE));
-        assertEquals(10, coffee.getProperty(ServerProperty.MAX_PRIVATE_MEMBERS));
         assertTrue(coffee.getFlag(ServerProperty.REGISTRATION));
         assertTrue(coffee.hasPropertiesWithinBounds() && teapot.hasPropertiesWithinBounds());
         for(ServerProperty property : ServerProperty.values())
         {
             assertTrue(coffee.properties().containsKey(property.getName()), property.getName());
+        }
+
+        for(ProtocolConstant constant : ProtocolConstant.values())
+        {
+            assertFalse(coffee.properties().containsKey(constant.getName()), constant.getName());
         }
 
         assertTrue(coffee.supports(FunctionSet.BOARDS) && coffee.capabilities().contains("boards"));

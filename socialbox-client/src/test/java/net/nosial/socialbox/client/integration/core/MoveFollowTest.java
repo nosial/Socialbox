@@ -11,6 +11,9 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.client.objects.contacts.ContactGroup;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -42,6 +45,25 @@ public class MoveFollowTest extends SocialboxTestCase
     }
 
     @Test
+    public void testGroupFollowsTheMove()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser carol = this.register("carol", this.third);
+        this.befriend(alice, carol);
+        ContactGroup family = new ContactGroup(UUID.randomUUID(), "Family", List.of(alice.address()));
+        carol.client().contacts().saveGroup(family);
+
+        PeerAddress next = randomAddress("alice", this.remote);
+        this.track(alice.client().moving().moveTo(alice.identity(), next, registrationHandler(next.domain())));
+        ContactGroup moved = eventually(() ->
+        {
+            carol.client().inbox().sync();
+            return carol.client().contacts().listGroups().getFirst();
+        }, group -> group.members().contains(next));
+        assertEquals(List.of(next), moved.members());
+    }
+
+    @Test
     public void testNobodyAnnouncesAnotherAccountsMove() throws InterruptedException
     {
         TestUser alice = this.register("alice", this.home);
@@ -50,7 +72,6 @@ public class MoveFollowTest extends SocialboxTestCase
         this.befriend(alice, carol);
         this.befriend(mallory, carol);
 
-        // Mallory sends alice's genuine log as if it were mallory's move
         List<AccountLogEntry> log = mallory.client().getAccountLog(alice.address(), -1);
         mallory.client().inbox().send(new MailDraft(InboxMessageType.ACCOUNT_MOVED, List.of(carol.address()), null, null, null, null,
                 Codec.toMap(new MovingMethods.Moved(log)), null, null, null, null, null));

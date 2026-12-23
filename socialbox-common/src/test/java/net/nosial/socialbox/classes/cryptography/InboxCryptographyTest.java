@@ -6,9 +6,14 @@ import net.nosial.socialbox.objects.shareables.Shareable;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.contacts.ReachPassType;
+import net.nosial.socialbox.enums.contacts.TrustScope;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.ReachPass;
+import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.files.FileReference;
@@ -63,6 +68,27 @@ public class InboxCryptographyTest
         assertArrayEquals(Cryptography.hash(body.encoded()), stamp.bodySha256());
         assertEquals("Hello", Codec.convert(body.message().content(), MailContent.class).text());
         assertEquals(1, body.message().attachments().size());
+    }
+
+    @Test
+    public void testLargestSummaryFits()
+    {
+        SigningKeyPair session = SigningKeyPair.generate();
+        String label = "a".repeat(63) + ".";
+        String domain = label + label + label + "a".repeat(61);
+        PeerAddress sender = PeerAddress.parse("a".repeat(32) + "@" + domain);
+        PeerAddress recipient = PeerAddress.parse("b".repeat(32) + "@" + domain);
+        TrustGrant grant = TrustGrant.create(sender, recipient, List.of(TrustScope.values()), Long.MAX_VALUE, session);
+        ReachPass pass = ReachPass.create(Cryptography.randomBytes(32), ReachPassType.CONTACT, grant.grantUuid(), grant);
+        AccountLogHead head = new AccountLogHead(4_095, Cryptography.randomBytes(32));
+        Witness witness = new Witness(head, head, Long.MAX_VALUE, Cryptography.randomBytes(32), Long.MAX_VALUE, Cryptography.randomBytes(32));
+        UUID id = Uuids.generate();
+        Message message = new Message(InboxMessageType.MAIL, id, id, sender, List.of(recipient), null, null, null, 1234, null, null,
+                Codec.toMap(new MailContent("Hello")), null, null);
+        // The longest subject and snippet a client puts in a summary, of characters that take the most bytes
+        MessageSummary summary = new MessageSummary(InboxMessageType.MAIL, sender, "\u6f22".repeat(500), 1234, "\u6f22".repeat(160), 50, id, id, null, pass);
+        Delivery delivery = InboxCryptography.seal(sender, session, recipient, KeyExchangeKeyPair.generate().publicKey(), 1, summary, message, witness);
+        assertTrue(delivery.summary().length <= ProtocolConstant.INBOX_MAX_SUMMARY_SIZE.getValue(), delivery.summary().length + " bytes");
     }
 
     @Test
@@ -153,9 +179,6 @@ public class InboxCryptographyTest
         assertFalse(moved(receipt, JOHN, deliveryUuid, 1001).verifySignature());
     }
 
-    /**
-     * Receipts accepted together share one signature over their tree, and each still proves only its own delivery.
-     */
     @Test
     public void testReceiptBatches()
     {
@@ -195,18 +218,12 @@ public class InboxCryptographyTest
         }
     }
 
-    /**
-     * The same receipt claiming another statement.
-     */
     private static InboxReceipt moved(InboxReceipt receipt, PeerAddress recipient, UUID deliveryUuid, long received)
     {
         return new InboxReceipt(recipient, deliveryUuid, received, receipt.index(), receipt.size(), receipt.root(), receipt.path(), receipt.hostKey(),
                 receipt.signature());
     }
 
-    /**
-     * Builds a message.
-     */
     private static Message message()
     {
         UUID id = Uuids.generate();
@@ -215,14 +232,6 @@ public class InboxCryptographyTest
                 Codec.toMap(new MailContent("Hello")), Shareable.files(List.of(attachment)), null);
     }
 
-    /**
-     * Creates a summary of the given message, containing key details for quick reference.
-     *
-     * @param message The message to summarize. It must include the message type, sender, subject, timestamp,
-     *                attachments, and unique identifiers for the thread and the message.
-     * @return A {@code MessageSummary} object containing the type, sender, subject, timestamp, a fixed snippet,
-     *         the number of attachments, the thread UUID, the message UUID, and a null shared category.
-     */
     private static MessageSummary summary(Message message)
     {
         return new MessageSummary(message.type(), message.from(), message.subject(), message.time(), "Hello", message.attachments().size(),

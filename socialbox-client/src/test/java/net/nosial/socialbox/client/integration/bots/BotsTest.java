@@ -1,6 +1,8 @@
 package net.nosial.socialbox.client.integration.bots;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.client.objects.BotUpdate;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -30,8 +32,14 @@ import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.DirectChat;
 import net.nosial.socialbox.objects.chats.DirectChatResult;
 import net.nosial.socialbox.objects.chats.DirectEvent;
+import net.nosial.socialbox.objects.inbox.MessageAlias;
+import net.nosial.socialbox.enums.inbox.AliasRole;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 
+import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,7 +48,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.client.classes.SocialboxBot;
-import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.notifications.NotificationActionType;
@@ -108,6 +115,71 @@ public class BotsTest extends ChatTestSupport
     }
 
     @Test
+    public void testUpdates(@TempDir Path directory)
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser alice = this.register("alice", this.home);
+        BotCreated created = owner.client().bots().create(uniqueName("Update") + "Bot", "Updates");
+        owner.client().bots().update(created.bot().address(), List.of(BotFeature.INBOX, BotFeature.GROUPS));
+        ChatAddress chat = alice.client().chats().create(uniqueName("updates"), ChatSettings.group("Updates", null)).chat();
+        alice.client().chats().invite(chat, created.bot().address());
+        List<BotUpdate> updates = new CopyOnWriteArrayList<>();
+        AtomicBoolean failed = new AtomicBoolean();
+        Consumer<BotUpdate> handler = update ->
+        {
+            if(update.command() != null && failed.compareAndSet(false, true))
+            {
+                throw new IllegalStateException("Asked again");
+            }
+
+            updates.add(update);
+        };
+
+        ChatMessage command;
+        try(SocialboxBot bot = SocialboxBot.builder(created.key()).history(directory).onUpdate(handler).build())
+        {
+            bot.start();
+            bot.getClient().chats().join(chat);
+            bot.refresh();
+            command = alice.client().chats().send(chat, ChatContent.text("/echo hi"), null);
+            BotUpdate update = eventually(() -> updates.stream().filter(item -> BotUpdate.CHAT_MESSAGE.equals(item.type())).findFirst().orElse(null), Objects::nonNull);
+            assertTrue(failed.get());
+            assertEquals(chat, update.chat());
+            assertEquals(new BotUpdate.Command("echo", "hi"), update.command());
+            alice.client().chats().edit(chat, command.messageUuid(), ChatContent.text("Changed"));
+            eventually(() -> updates, all -> all.stream().anyMatch(item -> BotUpdate.CHAT_EDITED.equals(item.type())));
+        }
+
+        alice.client().chats().send(chat, ChatContent.text("While it was gone"), null);
+        alice.client().inbox().send(MailDraft.mail(List.of(created.bot().address()), "Hi", "Mail"));
+        updates.clear();
+        try(SocialboxBot bot = SocialboxBot.builder(created.key()).history(directory).onUpdate(handler).build())
+        {
+            bot.start();
+            eventually(() -> updates, all -> all.stream().anyMatch(item -> BotUpdate.CHAT_MESSAGE.equals(item.type()) &&
+                    "While it was gone".equals(item.message().content().text())));
+            eventually(() -> updates, all -> all.stream().anyMatch(item -> item.mail() != null && "Hi".equals(item.mail().subject())));
+        }
+    }
+
+    @Test
+    public void testBridgeSeesWhereToRelay()
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser alice = this.register("alice", this.remote);
+        BotCreated created = owner.client().bots().create(uniqueName("Relay") + "Bot", "Relay");
+        List<List<MessageAlias>> received = new CopyOnWriteArrayList<>();
+        try(SocialboxBot bot = SocialboxBot.builder(created.key()).onMail(mail -> received.add(mail.message().message().aliases())).build())
+        {
+            bot.start();
+            alice.client().inbox().send(MailDraft.mail(List.of(created.bot().address()), "RE: Hi", "Hello John")
+                    .withAliases(List.of(new MessageAlias(AliasRole.TO, JOHN), new MessageAlias(AliasRole.FROM, JOHN))));
+            eventually(() -> received, list -> !list.isEmpty());
+            assertEquals(List.of(new MessageAlias(AliasRole.TO, JOHN)), received.getFirst());
+        }
+    }
+
+    @Test
     public void testEchoBot()
     {
         TestUser owner = this.register("owner", this.home);
@@ -129,20 +201,17 @@ public class BotsTest extends ChatTestSupport
         {
             bot.start();
 
-            // A command by mail is answered in the same thread
             alice.client().inbox().send(MailDraft.mail(List.of(created.bot().address()), "Hi", "/echo hello there"));
             MailboxEntry reply = eventually(() -> alice.client().inbox().sync().stream()
                     .filter(entry -> entry.summary() != null && created.bot().address().equals(entry.summary().from())).findFirst().orElse(null),
                     entry -> entry != null);
             assertEquals("hello there", alice.client().inbox().open(reply).mail().text());
 
-            // Other mail reaches the mail handler; a command for another bot is not this bot's
             alice.client().inbox().send(MailDraft.mail(List.of(created.bot().address()), "Other", "/echo:otherbot@coffee.com nope"));
             alice.client().inbox().send(MailDraft.mail(List.of(created.bot().address()), "Note", "Just saying"));
             eventually(() -> mail, received -> received.contains("Just saying"));
             assertTrue(mail.stream().noneMatch(text -> text.contains("nope")));
 
-            // The bot accepts a direct chat and answers commands in it
             DirectChat chat = alice.client().chats().startDirect(created.bot().address());
             eventually(() ->
             {
@@ -158,7 +227,6 @@ public class BotsTest extends ChatTestSupport
             }, message -> message != null);
             assertEquals("direct", answer.content().text());
 
-            // The bot asks through a notification; alice's answer reaches its response handler, which replies
             UUID thread = UUID.randomUUID();
             bot.notify(alice.address(), new NotificationContent("bot.question", "Subscribe?", "Daily news", 1, null, true,
                     List.of(new NotificationAction("yes", "Yes", NotificationActionStyle.PRIMARY, NotificationActionType.RESPOND, null))), thread);

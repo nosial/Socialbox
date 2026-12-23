@@ -1,6 +1,6 @@
 package net.nosial.socialbox.classes;
 
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
@@ -33,10 +33,6 @@ public class SpaceRolesTest
     private static final PeerAddress BANNED = PeerAddress.parse("grace@coffee.com");
     private static final PeerAddress BOT = PeerAddress.parse("helperbot@coffee.com");
 
-    /**
-     * A space with an owner, an administrator who may promote (with MEMBERS and BAN), a moderating administrator
-     * (MODERATE only), two members and a banned account. Everyone else is a visitor.
-     */
     private static final class Space implements SpaceStateInterface
     {
         private final boolean isPrivate;
@@ -311,10 +307,9 @@ public class SpaceRolesTest
     @Test
     public void testPrivateMemberCap()
     {
-        // Every member replays this, so a private space never grows past the protocol bound whoever invites
         Space full = new Space(true);
         Space open = new Space(false);
-        for(int i = full.size(); i < ServerProperty.MAX_PRIVATE_MEMBERS.getMaximum(); i++)
+        for(int i = full.size(); i < ProtocolConstant.MAX_PRIVATE_MEMBERS.getValue(); i++)
         {
             full.roles.put(PeerAddress.parse("member" + i + "@coffee.com"), SpaceRole.MEMBER);
             open.roles.put(PeerAddress.parse("member" + i + "@coffee.com"), SpaceRole.MEMBER);

@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.integration.hosts;
 
+import net.nosial.socialbox.objects.accounts.InvitationAllowance;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.enums.InformationFieldName;
@@ -21,6 +22,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -151,6 +153,37 @@ public class InvitationTest extends SocialboxTestCase
         SocialboxClient keeper = this.track(TestServers.administrator(TestServers.SUGAR));
         assertTrue(keeper.management().setAccountStatus(member.address(), StandingStatus.DISABLED));
         assertFalse(this.pending(randomAddress("friend", TestServers.SUGAR)).verification().answerInvitation(created.code()));
+    }
+
+    @Test
+    public void testUsedInvitationsKeepCounting()
+    {
+        TestUser member = this.register("member", TestServers.SUGAR);
+        InvitationAllowance fresh = member.client().invitations().getAllowance();
+        assertTrue(fresh.allowed());
+        assertEquals(20, fresh.remaining());
+        InvitationCreated created = member.client().invitations().create(2L, null);
+        assertEquals(18, member.client().invitations().getAllowance().remaining());
+        SocialboxClient friend = this.pending(randomAddress("friend", TestServers.SUGAR));
+        assertTrue(friend.verification().answerInvitation(created.code()));
+        assertTrue(friend.completeChallenges(challengeHandler(null, null)).authenticated());
+
+        SocialboxClient keeper = this.track(TestServers.administrator(TestServers.SUGAR));
+        assertEquals(member.address(), keeper.management().listInvitations(1).items().stream()
+                .filter(entry -> entry.invitation().invitationUuid().equals(created.invitation().invitationUuid())).findFirst().orElseThrow().creator());
+        assertTrue(keeper.management().deleteInvitation(created.invitation().invitationUuid()));
+        assertFalse(keeper.management().deleteInvitation(created.invitation().invitationUuid()));
+        InvitationAllowance after = member.client().invitations().getAllowance();
+        assertEquals(19, after.remaining(), "the unused place comes back and the used one does not");
+        assertTrue(after.resets() > System.currentTimeMillis());
+        assertEquals(1, keeper.management().getAccount(member.address()).admitted());
+
+        member.client().invitations().create(10L, null);
+        member.client().invitations().create(9L, null);
+        assertError(StandardError.LIMIT_EXCEEDED, () -> member.client().invitations().create());
+        assertFalse(member.client().invitations().getAllowance().allowed());
+        assertNull(keeper.invitations().getAllowance().remaining());
+        assertFalse(this.register("member", TestServers.TEAPOT).client().invitations().getAllowance().allowed());
     }
 
     @Test

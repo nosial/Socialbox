@@ -224,6 +224,18 @@ public class BoardRulesTest
     }
 
     @Test
+    public void testRemovedPostsTakeNoReplies()
+    {
+        BoardState state = created(BoardSettings.community("Technology", null));
+        UUID post = Uuids.generate();
+        BoardItem reply = BoardItem.create(BOARD, BoardItemType.COMMENT, Uuids.generate(), post, VISITOR, BoardContent.of(null, "Hi", null), KEY);
+        BoardRules.Target comment = new BoardRules.Target(REMOTE, BoardItemType.COMMENT, false);
+        assertNull(BoardRules.checkItem(state, reply, comment, 0));
+        state = state.apply(BoardEntry.create(BOARD, state, BoardEntryType.REMOVE_ITEM, OWNER, REMOTE, null, null, null, post, KEY));
+        assertNotNull(BoardRules.checkItem(state, reply, comment, 0));
+    }
+
+    @Test
     public void testPrivateMembers()
     {
         BoardAddress board = BoardAddress.parse("!" + "ab".repeat(32) + "@coffee.com");
@@ -288,49 +300,18 @@ public class BoardRulesTest
         assertNull(BoardRules.checkEntry(state, BoardEntry.create(BOARD, state, BoardEntryType.PIN, OWNER, VISITOR, null, null, null, Uuids.generate(), KEY)));
     }
 
-    /**
-     * Adds an administrator to the board state by applying an owner invitation and the account's join entry.
-     *
-     * @param state The board state to update.
-     * @param account The account to add as an administrator.
-     * @param permissions The permissions assigned with the administrator role.
-     * @return The updated board state.
-     */
     private static BoardState admin(BoardState state, PeerAddress account, List<SpacePermission> permissions)
     {
         state = append(state, OWNER, BoardEntryType.INVITE, account, SpaceRole.ADMIN, permissions, null);
         return append(state, account, BoardEntryType.JOIN, null, null, null, null);
     }
 
-    /**
-     * Creates a signed board entry for the test board using the supplied state, actor, entry type, target, role,
-     * permissions, and settings.
-     *
-     * @param state The current board state used as the log head.
-     * @param actor The account creating the entry.
-     * @param type The type of board entry to create.
-     * @param target The account acted on, may be null.
-     * @param role The role assigned or offered, may be null.
-     * @param permissions The permissions assigned or offered, may be null.
-     * @param settings The board settings for create or settings entries, may be null.
-     * @return The signed board entry.
-     */
     private static BoardEntry entry(BoardState state, PeerAddress actor, BoardEntryType type, PeerAddress target, SpaceRole role,
                                     List<SpacePermission> permissions, BoardSettings settings)
     {
         return BoardEntry.create(BOARD, state, type, actor, target, role, permissions, settings, null, KEY);
     }
 
-    /**
-     * Creates an initial community board state by applying a CREATE entry with the supplied settings.
-     *
-     * @param settings The board settings to apply to the created state.
-     * @return The created board state.
-     */
-    /**
-     * An author's items carry no URLs or shared items until the newcomer wait after its first item passed; the owner
-     * never waits.
-     */
     @Test
     public void testNewcomerWait()
     {
@@ -351,20 +332,7 @@ public class BoardRulesTest
         return BoardState.empty(BOARD, BoardType.COMMUNITY).apply(BoardEntry.create(BOARD, null, BoardEntryType.CREATE, OWNER, null, null, null, settings, null, KEY));
     }
 
-    /**
-     * Creates a board entry for the test board and applies it to the supplied state.
-     *
-     * @param state The current board state to update.
-     * @param actor The account creating the entry.
-     * @param type The type of board entry to append.
-     * @param target The account acted on, may be null.
-     * @param role The role assigned or offered, may be null.
-     * @param permissions The permissions assigned or offered, may be null.
-     * @param settings The board settings for create or settings entries, may be null.
-     * @return The updated board state after applying the created entry.
-     */
-    private static BoardState append(BoardState state, PeerAddress actor, BoardEntryType type, PeerAddress target, SpaceRole role,
-                                     List<SpacePermission> permissions, BoardSettings settings)
+    private static BoardState append(BoardState state, PeerAddress actor, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, BoardSettings settings)
     {
         return state.apply(BoardEntry.create(BOARD, state, type, actor, target, role, permissions, settings, null, KEY));
     }

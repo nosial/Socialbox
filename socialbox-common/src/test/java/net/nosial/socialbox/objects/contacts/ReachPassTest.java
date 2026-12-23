@@ -14,10 +14,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Reach passes. A pass is bound to its key, type and id, and a contact link carries one
- * exactly.
- */
 public class ReachPassTest
 {
     @Test
@@ -31,6 +27,29 @@ public class ReachPassTest
         assertFalse(pass.matches(Cryptography.randomBytes(ReachPass.LENGTH)));
         assertFalse(new ReachPass(uuid, ReachPassType.CONTACT, pass.token(), null).matches(key));
         assertFalse(new ReachPass(Uuids.generate(), ReachPassType.LINK, pass.token(), null).matches(key));
+    }
+
+    @Test
+    public void testScopedPassWorksForOneThread()
+    {
+        byte[] key = Cryptography.randomBytes(ReachPass.LENGTH);
+        UUID thread = Uuids.generate();
+        ReachPass whole = ReachPass.create(key, ReachPassType.LINK, Uuids.generate(), null);
+        ReachPass scoped = whole.scoped(thread);
+        assertTrue(scoped.matches(key));
+        assertTrue(scoped.isFor(thread));
+        assertFalse(scoped.isFor(Uuids.generate()));
+        assertFalse(whole.isFor(thread));
+        assertFalse(scoped.matches(Cryptography.randomBytes(ReachPass.LENGTH)));
+
+        assertTrue(whole.forSpace().isForSpace());
+        assertTrue(whole.forSpace().matches(key));
+        assertEquals(ReachPass.scopeOf(whole.passUuid()), whole.forSpace().scope());
+        assertFalse(scoped.isForSpace());
+
+        assertFalse(new ReachPass(scoped.passUuid(), scoped.type(), scoped.token(), null).matches(key));
+        assertFalse(new ReachPass(scoped.passUuid(), scoped.type(), scoped.token(), null, ReachPass.scopeOf(Uuids.generate())).matches(key));
+        assertThrows(IllegalStateException.class, () -> scoped.scoped(thread));
     }
 
     @Test

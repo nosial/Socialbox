@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.core;
 
+import java.util.UUID;
+import net.nosial.socialbox.enums.management.ManagementPermission;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.methods.ManagementMethods;
 import net.nosial.socialbox.enums.InformationFieldName;
@@ -149,6 +151,17 @@ public class PrivilegedMethodsTest extends SocialboxTestCase
                 () -> management.block(new PeerAddress("host", this.remote), null),
                 () -> management.unblock(new PeerAddress("host", this.remote)),
                 () -> management.listBlocks(0),
+                () -> management.promote(lookalike.address(), ManagementPermission.ALL),
+                () -> management.demote(victim.address()),
+                management::listAdministrators,
+                () -> management.setRegistration(false, "operator"),
+                () -> management.listInvitations(0),
+                () -> management.deleteInvitation(UUID.randomUUID()),
+                () -> management.deleteFactors(victim.address(), true, true),
+                management::getStatus,
+                () -> management.getHostKeys(this.remote),
+                () -> management.acceptHostKeys(this.remote, List.of()),
+                () -> management.announce("Title", "Text"),
                 () -> management.deleteAccount(victim.address()));
         for(Executable attempt : attempts)
         {

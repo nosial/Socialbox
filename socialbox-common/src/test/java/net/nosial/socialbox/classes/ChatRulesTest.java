@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
@@ -11,6 +12,8 @@ import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatRekeySeal;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
@@ -148,6 +151,45 @@ public class ChatRulesTest
     }
 
     @Test
+    public void testRemovedMessagesTakeNoReactions()
+    {
+        ChatState state = created(CHAT, ChatSettings.group("Lounge", null));
+        UUID target = Uuids.generate();
+        ChatRules.Target answered = new ChatRules.Target(MEMBER, ChatMessageType.MESSAGE, false);
+        ChatMessage reaction = ChatMessage.create(CHAT.toString(), MEMBER, ChatMessageType.REACTION, target, null, ChatContent.reaction("+1"), KEY);
+        assertNull(ChatRules.checkMessage(state, reaction, ChatContent.reaction("+1"), answered, true));
+        state = state.apply(ChatEntry.create(CHAT, state, ChatEntryType.REMOVE_MESSAGE, OWNER, MEMBER, null, null, null, target, KEY));
+        assertNotNull(ChatRules.checkMessage(state, reaction, ChatContent.reaction("+1"), answered, true));
+    }
+
+    @Test
+    public void testOnlyMessagesAreEditedAndReactedTo()
+    {
+        Set<PeerAddress> both = Set.of(OWNER, MEMBER);
+        ChatState state = created(CHAT, ChatSettings.group("Lounge", null));
+        ChatContent text = ChatContent.text("Hi");
+        ChatContent mixed = new ChatContent("Hi", null, null, null, "+1", null, 0, null);
+        ChatContent sealed = new ChatContent("Hi", null, null, null, null, List.of(seal(OWNER, new byte[32])), 0, null);
+        ChatRules.Target message = new ChatRules.Target(MEMBER, ChatMessageType.MESSAGE, false);
+        ChatMessage edit = ChatMessage.create("direct:00", MEMBER, ChatMessageType.EDIT, Uuids.generate(), null, text, KEY);
+        ChatMessage reaction = ChatMessage.create("direct:00", OWNER, ChatMessageType.REACTION, Uuids.generate(), null, ChatContent.reaction("+1"), KEY);
+        assertNull(ChatRules.checkDirect(both, edit, text, message));
+        assertNull(ChatRules.checkDirect(both, reaction, ChatContent.reaction("+1"), message));
+        for(ChatRules.Target other : List.of(new ChatRules.Target(MEMBER, ChatMessageType.CALL, false), new ChatRules.Target(MEMBER, ChatMessageType.MESSAGE, true)))
+        {
+            assertNotNull(ChatRules.checkDirect(both, edit, text, other));
+            assertNotNull(ChatRules.checkDirect(both, reaction, ChatContent.reaction("+1"), other));
+        }
+
+        for(ChatContent bad : List.of(mixed, sealed))
+        {
+            assertNotNull(ChatRules.checkDirect(both, edit, bad, message));
+            assertNotNull(ChatRules.checkMessage(state, edit, bad, message, true));
+            assertNotNull(ChatRules.checkDirect(both, ChatMessage.create("direct:00", MEMBER, ChatMessageType.MESSAGE, null, null, bad, KEY), bad, null));
+        }
+    }
+
+    @Test
     public void testDirectFilesAreTheAuthorsOwn()
     {
         ChatContent own = new ChatContent("Look", null, List.of(Shareable.file(file(MEMBER.toString()))), null, null, null, 0, null);
@@ -188,15 +230,30 @@ public class ChatRulesTest
     }
 
     @Test
-    public void testDirectRekeyCarriesAFullKeyForALaterEpoch()
+    public void testDirectRekeySealsOneSecretToBothAccounts()
     {
-        ChatContent good = new ChatContent(null, null, null, null, null, new byte[32], 2, null);
-        ChatContent shortKey = new ChatContent(null, null, null, null, null, new byte[5], 2, null);
-        ChatContent firstEpoch = new ChatContent(null, null, null, null, null, new byte[32], 1, null);
+        ChatContent good = rekey(2, seal(OWNER, new byte[32]), seal(MEMBER, new byte[32]));
+        ChatContent oneSeal = rekey(2, seal(OWNER, new byte[32]));
+        ChatContent sameAccount = rekey(2, seal(OWNER, new byte[32]), seal(OWNER, new byte[32]));
+        ChatContent stranger = rekey(2, seal(OWNER, new byte[32]), seal(PeerAddress.parse("mallory@evil.com"), new byte[32]));
+        ChatContent twoSecrets = rekey(2, seal(OWNER, new byte[32]), seal(MEMBER, Cryptography.randomBytes(32)));
+        ChatContent firstEpoch = rekey(1, seal(OWNER, new byte[32]), seal(MEMBER, new byte[32]));
         ChatMessage rekey = ChatMessage.create("direct:00", MEMBER, ChatMessageType.REKEY, null, null, good, KEY);
         assertNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, good, null));
-        assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, shortKey, null));
-        assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, firstEpoch, null));
+        for(ChatContent bad : List.of(oneSeal, sameAccount, stranger, twoSecrets, firstEpoch))
+        {
+            assertNotNull(ChatRules.checkDirect(Set.of(OWNER, MEMBER), rekey, bad, null));
+        }
+    }
+
+    private static ChatContent rekey(long epoch, ChatRekeySeal... seals)
+    {
+        return new ChatContent(null, null, null, null, null, List.of(seals), epoch, null);
+    }
+
+    private static ChatRekeySeal seal(PeerAddress account, byte[] check)
+    {
+        return new ChatRekeySeal(1, new SealedKey(account, new byte[1], new byte[1]), check);
     }
 
     @Test
@@ -218,31 +275,12 @@ public class ChatRulesTest
                 ChatSettings.DEFAULT_CLEANUP, null, ChatSettings.MAX_NEWCOMER_WAIT + 1).isValid());
     }
 
-    /**
-     * Creates an initialized chat state by applying a create entry with the specified settings to an empty chat state.
-     *
-     * @param chat The chat address for the state to create.
-     * @param settings The settings to apply when creating the chat.
-     * @return The chat state after the create entry has been applied.
-     */
     private static ChatState created(ChatAddress chat, ChatSettings settings)
     {
         return ChatState.empty(chat).apply(ChatEntry.create(chat, null, ChatEntryType.CREATE, OWNER, null, null, null, settings, null, 0,
                 chat.isPrivate() ? SpaceCryptography.epochKeys(1, KEY.publicKey(), KEY.publicKey()) : null, KEY));
     }
 
-    /**
-     * Creates a chat entry with the specified actor, type, target, role, and permissions, then applies it to the given
-     * chat state.
-     *
-     * @param state The current chat state.
-     * @param actor The peer performing the action.
-     * @param type The type of chat entry to append.
-     * @param target The peer targeted by the entry, if any.
-     * @param role The role associated with the entry, if any.
-     * @param permissions The permissions associated with the entry, if any.
-     * @return The updated chat state after applying the created entry.
-     */
     private static ChatState append(ChatState state, PeerAddress actor, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions)
     {
         return state.apply(ChatEntry.create(state.getChat(), state, type, actor, target, role, permissions, null, null, KEY));

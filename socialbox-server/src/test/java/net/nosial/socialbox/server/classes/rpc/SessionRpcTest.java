@@ -40,7 +40,7 @@ public class SessionRpcTest
 
     private static SessionRow session()
     {
-        return new SessionRow(UUID.randomUUID(), null, null, null, "test", "1", null, Set.of(), false, 0, 0, 0, 10_000, 10_000, false);
+        return new SessionRow(UUID.randomUUID(), null, null, null, "test", "1", null, null, Set.of(), false, 0, 0, 0, 10_000, 10_000, false);
     }
 
     private static final class OpenConnection implements ConnectionInterface

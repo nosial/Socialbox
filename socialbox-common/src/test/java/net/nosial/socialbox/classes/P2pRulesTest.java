@@ -40,6 +40,7 @@ public class P2pRulesTest
     {
         private final Map<PeerAddress, SpaceRole> roles = new HashMap<>();
         private final Map<PeerAddress, Set<SpacePermission>> admins = new HashMap<>();
+        private boolean deleted;
 
         private Space()
         {
@@ -98,7 +99,7 @@ public class P2pRulesTest
         @Override
         public boolean isDeleted()
         {
-            return false;
+            return this.deleted;
         }
 
         @Override
@@ -161,6 +162,8 @@ public class P2pRulesTest
         assertNotNull(P2pRules.checkJoin(space, BANNED, true, true, false, join(null, false)), "banned accounts never join");
         assertNotNull(P2pRules.checkJoin(space, MUTED, true, true, false, join(null, true)), "a muted account does not send");
         assertNull(P2pRules.checkJoin(space, MUTED, true, true, false, join(null, false)), "a muted account listens");
+        space.deleted = true;
+        assertNotNull(P2pRules.checkJoin(space, OWNER, true, true, false, join(null, false)), "nobody joins in a deleted scope");
     }
 
     @Test

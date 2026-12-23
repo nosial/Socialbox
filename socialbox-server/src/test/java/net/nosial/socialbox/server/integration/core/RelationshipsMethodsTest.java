@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.core;
 
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.client.methods.ContactsMethods;
 import net.nosial.socialbox.classes.RelationshipLog;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -154,6 +156,54 @@ public class RelationshipsMethodsTest extends SocialboxTestCase
         }
 
         assertFalse(alice.client().contacts().listGrants(-1, null).entries().isEmpty());
+    }
+
+    @Test
+    public void testImportedLists()
+    {
+        TestUser user = this.register("mover", this.home);
+        List<RelationshipEntry> entries = new ArrayList<>();
+        RelationshipHead head = null;
+        for(int i = 0; i < 3; i++)
+        {
+            entries.add(entry(user, head, RelationshipEntryType.BLOCK, tag(), null));
+            head = user.client().contacts().putBlock(entries.getLast());
+        }
+
+        RelationshipEntry revocation = entry(user, null, RelationshipEntryType.REVOKE, null, UUID.randomUUID());
+        byte[] salt = user.client().contacts().listBlocks(-1, null).salt();
+        assertError(StandardError.FORBIDDEN, () -> user.client().contacts().importRelationships(entries, salt));
+
+        PeerAddress next = randomAddress("mover", this.remote);
+        ContactsMethods moved = this.track(user.client().moving().moveTo(user.identity(), next, registrationHandler(next.domain()))).contacts();
+        assertTrue(moved.listBlocks(-1, null).entries().isEmpty());
+        RelationshipEntry forged = RelationshipEntry.create(user.address(), null, RelationshipEntryType.BLOCK, tag(), null, Cryptography.generateSigningKeyPair());
+        RelationshipEntry second = entries.get(1);
+        long later = System.currentTimeMillis() + 3_600_000L;
+        SigningKeyPair session = user.client().getIdentityKeyPair();
+        RelationshipEntry unsigned = new RelationshipEntry(user.address(), 0, new byte[0], RelationshipEntryType.BLOCK, second.tag(), null, later,
+                session.publicKey(), new byte[0]);
+        RelationshipEntry newer = new RelationshipEntry(user.address(), 0, new byte[0], RelationshipEntryType.BLOCK, second.tag(), null, later,
+                session.publicKey(), session.sign(unsigned.tbs()));
+        for(List<RelationshipEntry> refused : List.of(List.of(forged), List.of(second), List.of(newer), List.of(second, entries.getFirst())))
+        {
+            assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> moved.importRelationships(refused, null));
+        }
+
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> moved.importRelationships(List.of(), new byte[5]));
+        assertTrue(moved.listBlocks(-1, null).entries().isEmpty());
+
+        moved.importRelationships(entries.subList(0, 2), salt);
+        // A batch sent again changes nothing
+        moved.importRelationships(entries, salt);
+        moved.importRelationships(List.of(revocation), null);
+        assertArrayEquals(salt, moved.listBlocks(-1, null).salt());
+        assertArrayEquals(head.hash(), moved.listBlocks(-1, null).entries().getLast().hash());
+        assertEquals(1, size(moved.listGrants(-1, null)));
+
+        assertError(StandardError.CONFLICT, () -> moved.importRelationships(List.of(), Cryptography.randomBytes(32)));
+        RelationshipEntry other = entry(user, null, RelationshipEntryType.BLOCK, tag(), null);
+        assertError(StandardError.CONFLICT, () -> moved.importRelationships(List.of(other), null));
     }
 
     private static GrantCheck check(SocialboxClient caller, TrustGrant grant)

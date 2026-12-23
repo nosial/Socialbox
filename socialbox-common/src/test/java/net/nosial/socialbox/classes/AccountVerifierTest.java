@@ -1,5 +1,7 @@
 package net.nosial.socialbox.classes;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.enums.StandingStatus;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
@@ -98,41 +100,18 @@ public class AccountVerifierTest
         assertStandingInvalid(() -> AccountVerifier.requireVouched(older, standing));
     }
 
-    /**
-     * Creates an active standing statement for the test account and signs it with the host key pair.
-     *
-     * @param host The host signing key pair used to set the host public key and produce the signature.
-     * @param session The session key associated with the standing.
-     * @param head The account log head whose sequence and hash are vouched for.
-     * @param issued The issue time of the standing in milliseconds.
-     * @param expires The expiration time of the standing in milliseconds.
-     * @return The signed standing statement.
-     */
     private static Standing signed(SigningKeyPair host, TypedKey session, AccountLogHead head, long issued, long expires)
     {
         Standing unsigned = new Standing(ADDRESS, session, StandingStatus.ACTIVE, head.seq(), head.hash(), issued, expires, host.publicKey(), new byte[0]);
         return new Standing(ADDRESS, session, StandingStatus.ACTIVE, head.seq(), head.hash(), issued, expires, host.publicKey(), host.sign(unsigned.tbs()));
     }
 
-    /**
-     * Asserts that running the action fails with a verification exception whose reason is an invalid standing.
-     *
-     * @param action The action expected to throw a standing-invalid verification exception.
-     */
     private static void assertStandingInvalid(Runnable action)
     {
         VerificationException e = assertThrows(VerificationException.class, action::run);
         assertEquals(VerificationException.Reason.STANDING_INVALID, e.getReason());
     }
 
-    /**
-     * Creates an account log containing a genesis entry followed by additional signed entries until the requested
-     * number of entries is reached.
-     *
-     * @param account the account signing key pair used to create and sign log entries
-     * @param entries the total number of log entries to include
-     * @return the generated account log entries
-     */
     private static List<AccountLogEntry> log(SigningKeyPair account, int entries)
     {
         List<AccountLogEntry> log = new ArrayList<>();
@@ -148,29 +127,40 @@ public class AccountVerifierTest
         return log;
     }
 
-    /**
-     * Creates a session-add account log entry for the supplied account state.
-     *
-     * @param state the account state used to create the log entry
-     * @param account the account signing key pair used to authorize the log entry
-     * @return the created session-add account log entry
-     */
     private static AccountLogEntry add(AccountState state, SigningKeyPair account)
     {
         return AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
                 KeyExchangeKeyPair.generate().publicKey(), null, account);
     }
 
-    /**
-     * Returns a page of account log entries with sequence numbers greater than the supplied sequence.
-     *
-     * @param log the account log entries to page
-     * @param after the sequence number after which entries should be included
-     * @param size the maximum number of entries to return
-     * @return the filtered page of account log entries
-     */
     private static List<AccountLogEntry> page(List<AccountLogEntry> log, long after, int size)
     {
         return log.stream().filter(entry -> entry.seq() > after).limit(size).toList();
+    }
+
+    @Test
+    public void testSessionsOfGoneAccounts()
+    {
+        SigningKeyPair host = SigningKeyPair.generate();
+        TypedKey session = SigningKeyPair.generate().publicKey();
+        AccountLogHead head = new AccountLogHead(1, new byte[32]);
+        long now = System.currentTimeMillis();
+        long day = 86_400_000L;
+        Standing first = signed(host, session, head, now - 10 * day, now - 10 * day + 60_000L);
+        Standing newest = signed(host, session, head, now - 5 * day, now - 5 * day + 60_000L);
+        List<Standing> both = List.of(newest, first);
+
+        assertTrue(AccountVerifier.wasSession(both, ADDRESS, session, now - 7 * day, host.publicKey()::equals), "active before and after is active in between");
+        assertTrue(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 10 * day - 5_000L, host.publicKey()::equals), "signed just before it was asked for");
+        assertFalse(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 7 * day, host.publicKey()::equals));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now - 12 * day, host.publicKey()::equals));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now, host.publicKey()::equals));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, SigningKeyPair.generate().publicKey(), now - 7 * day, host.publicKey()::equals));
+        assertFalse(AccountVerifier.wasSession(both, PeerAddress.parse("jane@example.com"), session, now - 7 * day, host.publicKey()::equals));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now - 7 * day, key -> false), "a host key the reader does not trust");
+        assertFalse(AccountVerifier.wasSession(List.of(), ADDRESS, session, now, key -> true));
+
+        Standing moved = new Standing(ADDRESS, session, StandingStatus.ACTIVE, first.logSeq(), first.logHash(), now, now + 60_000L, first.hostKey(), first.signature());
+        assertFalse(AccountVerifier.wasSession(List.of(first, moved), ADDRESS, session, now - 7 * day, key -> true));
     }
 }

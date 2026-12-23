@@ -143,6 +143,45 @@ public class FileCryptographyTest
         assertFalse(FileCryptography.isWellFormedFinalChunk(128 + 28, CHUNK_SIZE));
     }
 
+    @Test
+    public void testIndexBoundaries()
+    {
+        byte[] plaintext = Cryptography.randomBytes(3 * CHUNK_SIZE + 10);
+        byte[] key = FileCryptography.generateKey();
+        UUID fileUuid = UUID.randomUUID();
+        List<byte[]> chunks = seal(key, fileUuid, plaintext);
+        byte[] last = FileCryptography.openLast(key, fileUuid, plaintext.length, CHUNK_SIZE, FileCryptography.digest(plaintext, CHUNK_SIZE).hash(),
+                chunks.getLast());
+        byte[] first = Arrays.copyOfRange(plaintext, 0, CHUNK_SIZE);
+
+        for(long index : new long[]{-1, 3, 4, Integer.MAX_VALUE, Long.MAX_VALUE, Long.MIN_VALUE})
+        {
+            assertCryptography(() -> FileCryptography.requireChunk(last, plaintext.length, CHUNK_SIZE, index, first));
+            assertCryptography(() -> FileCryptography.openChunk(key, fileUuid, index, false, CHUNK_SIZE, chunks.getFirst()));
+        }
+
+        for(byte[] shape : new byte[][]{new byte[0], new byte[1], new byte[27], Arrays.copyOf(chunks.getLast(), chunks.getLast().length - 1)})
+        {
+            assertCryptography(() -> FileCryptography.openLast(key, fileUuid, plaintext.length, CHUNK_SIZE, Cryptography.hash(last), shape));
+        }
+    }
+
+    @Test
+    public void testEveryBitOfAFinalChunk()
+    {
+        byte[] plaintext = Cryptography.randomBytes(10);
+        byte[] key = FileCryptography.generateKey();
+        UUID fileUuid = UUID.randomUUID();
+        byte[] hash = FileCryptography.digest(plaintext, CHUNK_SIZE).hash();
+        byte[] sealed = seal(key, fileUuid, plaintext).getLast();
+        for(int bit = 0; bit < sealed.length * 8; bit++)
+        {
+            byte[] flipped = sealed.clone();
+            flipped[bit / 8] ^= (byte) (1 << (bit % 8));
+            assertCryptography(() -> FileCryptography.openLast(key, fileUuid, plaintext.length, CHUNK_SIZE, hash, flipped));
+        }
+    }
+
     private static List<byte[]> seal(byte[] key, UUID fileUuid, byte[] plaintext)
     {
         long count = FileCryptography.chunkCount(plaintext.length, CHUNK_SIZE);

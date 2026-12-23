@@ -25,7 +25,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ServerResolverTest
 {
@@ -59,12 +61,80 @@ public class ServerResolverTest
         resolver.verify(DOMAIN, first, information(DOMAIN, first, oldHost, List.of()));
 
         DnsRecord rotated = record(newHost);
-        assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> resolver.verify(DOMAIN, rotated, information(DOMAIN, rotated, newHost, List.of())));
+        assertVerification(VerificationException.Reason.HOST_KEY_CHANGED, () -> resolver.verify(DOMAIN, rotated, information(DOMAIN, rotated, newHost, List.of())));
 
         HostKeyEndorsement endorsement = HostKeyEndorsement.create(DOMAIN, newHost.publicKey(), oldHost);
         resolver.verify(DOMAIN, rotated, information(DOMAIN, rotated, newHost, List.of(endorsement)));
-        // The endorsed key is pinned now and needs no endorsement any more
         resolver.verify(DOMAIN, rotated, information(DOMAIN, rotated, newHost, List.of()));
+    }
+
+    @Test
+    public void testDomainThatStartsOver()
+    {
+        SigningKeyPair oldHost = SigningKeyPair.generate();
+        SigningKeyPair newHost = SigningKeyPair.generate();
+        ServerResolver resolver = new ServerResolver(name -> List.of());
+        DnsRecord first = record(oldHost);
+        resolver.verify(DOMAIN, first, information(DOMAIN, first, oldHost, List.of()));
+
+        DnsRecord renewed = record(newHost);
+        resolver.addMock(DOMAIN, renewed.toString());
+        VerificationException changed = assertThrows(VerificationException.class, () -> resolver.verify(DOMAIN, renewed, information(DOMAIN, renewed, newHost, List.of())));
+        assertTrue(changed.is(VerificationException.Reason.HOST_KEY_CHANGED));
+        assertEquals(DOMAIN, changed.getDomain());
+        assertEquals(first.keys(), changed.getPreviousKeys());
+        assertEquals(renewed.keys(), changed.getPresentedKeys());
+        // Asking changed nothing, and neither does accepting keys the domain does not publish
+        assertEquals(first.keys(), resolver.getHostKeyStore().getPinnedKeys(DOMAIN));
+        assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> resolver.acceptHostKeys(DOMAIN, List.of()));
+        assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> resolver.acceptHostKeys(DOMAIN, record(SigningKeyPair.generate()).keys()));
+        assertFalse(resolver.isTrustedKey(DOMAIN, newHost.publicKey()));
+
+        resolver.acceptHostKeys(DOMAIN, changed.getPresentedKeys());
+        resolver.verify(DOMAIN, renewed, information(DOMAIN, renewed, newHost, List.of()));
+        assertFalse(resolver.wasTrustedKey(DOMAIN, oldHost.publicKey()), "the old server vouches for nothing any more");
+    }
+
+    @Test
+    public void testDecisionOfAnotherDevice()
+    {
+        SigningKeyPair oldHost = SigningKeyPair.generate();
+        SigningKeyPair newHost = SigningKeyPair.generate();
+        ServerResolver resolver = new ServerResolver(name -> List.of());
+        DnsRecord first = record(oldHost);
+        resolver.verify(DOMAIN, first, information(DOMAIN, first, oldHost, List.of()));
+
+        DnsRecord renewed = record(newHost);
+        resolver.addAccepted(DOMAIN, record(SigningKeyPair.generate()).keys());
+        assertVerification(VerificationException.Reason.HOST_KEY_CHANGED, () -> resolver.verify(DOMAIN, renewed, information(DOMAIN, renewed, newHost, List.of())));
+
+        resolver.addAccepted(DOMAIN, renewed.keys());
+        assertEquals(first.keys(), resolver.getHostKeyStore().getPinnedKeys(DOMAIN), "nothing changes until the domain presents them");
+        resolver.verify(DOMAIN, first, information(DOMAIN, first, oldHost, List.of()));
+        resolver.verify(DOMAIN, renewed, information(DOMAIN, renewed, newHost, List.of()));
+        assertEquals(renewed.keys(), resolver.getHostKeyStore().getPinnedKeys(DOMAIN));
+    }
+
+    @Test
+    public void testFormerKeysVouchForOldStatementsOnly()
+    {
+        SigningKeyPair oldHost = SigningKeyPair.generate();
+        SigningKeyPair newHost = SigningKeyPair.generate();
+        SigningKeyPair stranger = SigningKeyPair.generate();
+        ServerResolver resolver = new ServerResolver(name -> List.of());
+        DnsRecord record = record(newHost);
+        resolver.addMock(DOMAIN, record.toString());
+        resolver.verify(DOMAIN, record, information(DOMAIN, record, newHost, List.of(HostKeyEndorsement.create(DOMAIN, oldHost.publicKey(), newHost),
+                HostKeyEndorsement.create(DOMAIN, stranger.publicKey(), stranger), HostKeyEndorsement.create("example.org", stranger.publicKey(), newHost))));
+
+        assertTrue(resolver.wasTrustedKey(DOMAIN, newHost.publicKey()));
+        assertTrue(resolver.wasTrustedKey(DOMAIN, oldHost.publicKey()));
+        assertFalse(resolver.wasTrustedKey(DOMAIN, stranger.publicKey()));
+        assertFalse(resolver.isTrustedKey(DOMAIN, oldHost.publicKey()), "a former key signs nothing new");
+        assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> resolver.verify(DOMAIN, record, information(DOMAIN, record, oldHost, List.of())));
+
+        resolver.verify(DOMAIN, record, information(DOMAIN, record, newHost, List.of()));
+        assertFalse(resolver.wasTrustedKey(DOMAIN, oldHost.publicKey()));
     }
 
     @Test
@@ -86,16 +156,16 @@ public class ServerResolverTest
         ServerResolver resolver = new ServerResolver(name -> List.of());
 
         Map<String, Object> custom = new HashMap<>(ServerProperty.defaults());
-        custom.put("max_page", 50L);
+        custom.put("p2p_max_participants", 50L);
         custom.remove("session_lifetime");
         custom.put("some_future_property", 123L);
         ServerInfo information = ServerInfo.create(DOMAIN, record.crypto(), List.of(new HostKey(host.publicKey(), 0)), List.of(TransportType.TCP), List.of(), custom, null, host, List.of());
         resolver.verify(DOMAIN, record, information);
-        assertEquals(50, information.getProperty(ServerProperty.MAX_PAGE));
+        assertEquals(50, information.getProperty(ServerProperty.P2P_MAX_PARTICIPANTS));
         assertEquals(ServerProperty.SESSION_LIFETIME.getDefault(), information.getProperty(ServerProperty.SESSION_LIFETIME));
 
         Map<String, Object> outside = new HashMap<>(ServerProperty.defaults());
-        outside.put("max_page", ServerProperty.MAX_PAGE.getMaximum() + 1);
+        outside.put("p2p_max_participants", ServerProperty.P2P_MAX_PARTICIPANTS.getMaximum() + 1);
         ServerInfo tooLarge = ServerInfo.create(DOMAIN, record.crypto(), List.of(new HostKey(host.publicKey(), 0)), List.of(TransportType.TCP), List.of(), outside, null, host, List.of());
         assertThrows(IllegalArgumentException.class, () -> resolver.verify(DOMAIN, record, tooLarge));
 
@@ -104,9 +174,8 @@ public class ServerResolverTest
         ServerInfo mistyped = ServerInfo.create(DOMAIN, record.crypto(), List.of(new HostKey(host.publicKey(), 0)), List.of(TransportType.TCP), List.of(), wrongType, null, host, List.of());
         Assertions.assertThrows(IllegalArgumentException.class, () -> resolver.verify(DOMAIN, record, mistyped));
 
-        // The properties are signed, so changing one breaks the signature
         ServerInfo changed = new ServerInfo(information.domain(), information.protocol(), information.crypto(), information.keys(),
-                information.transports(), information.capabilities(), Map.of("max_page", 64L), information.picture(), information.issued(),
+                information.transports(), information.capabilities(), Map.of("p2p_max_participants", 64L), information.picture(), information.issued(),
                 information.hostKey(), information.signature(), information.endorsements());
         assertVerification(VerificationException.Reason.DNS_MISMATCH, () -> resolver.verify(DOMAIN, record, changed));
     }
@@ -121,26 +190,11 @@ public class ServerResolverTest
         assertEquals(7700, resolver.resolveRecord(DOMAIN).port());
     }
 
-    /**
-     * Returns a record publishing one host key.
-     *
-     * @param host The host key pair.
-     * @return The record.
-     */
     private static DnsRecord record(SigningKeyPair host)
     {
         return new DnsRecord("127.0.0.1", 7700, false, CryptographyParameters.DEFAULT, List.of(HostKeyFingerprint.of(new HostKey(host.publicKey(), 0))));
     }
 
-    /**
-     * Returns server information signed by a host key.
-     *
-     * @param domain The domain it claims.
-     * @param record The record whose algorithms it lists.
-     * @param host The signing host key pair.
-     * @param endorsements The endorsements.
-     * @return The information.
-     */
     private static ServerInfo information(String domain, DnsRecord record, SigningKeyPair host, List<HostKeyEndorsement> endorsements)
     {
         return ServerInfo.create(domain, record.crypto(), List.of(new HostKey(host.publicKey(), 0)), List.of(TransportType.TCP, TransportType.HTTP), List.of(), ServerProperty.defaults(), null, host, endorsements);

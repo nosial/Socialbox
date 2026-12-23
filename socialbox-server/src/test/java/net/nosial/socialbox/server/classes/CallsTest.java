@@ -88,7 +88,7 @@ public class CallsTest
 
     private SessionRow join(String network)
     {
-        SessionRow session = new SessionRow(UUID.randomUUID(), null, null, null, "test", "1", null, Set.of(), false, 0, 0, 0, 10_000, 10_000, false);
+        SessionRow session = new SessionRow(UUID.randomUUID(), null, null, null, "test", "1", null, null, Set.of(), false, 0, 0, 0, 10_000, 10_000, false);
         Calls.signal(session, this.scope, true, null, network, List.of(this.broadcast(P2pEnvelopeType.JOIN)));
         return session;
     }

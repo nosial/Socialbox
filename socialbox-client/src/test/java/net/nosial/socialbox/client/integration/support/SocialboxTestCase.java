@@ -50,9 +50,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Tag("integration")
 public abstract class SocialboxTestCase
 {
-    /**
-     * The display name test users register with.
-     */
     protected static final String DISPLAY_NAME = "Test User";
 
     static
@@ -115,61 +112,26 @@ public abstract class SocialboxTestCase
         this.clients.clear();
     }
 
-    /**
-     * Returns a random unused username.
-     *
-     * @param prefix A readable prefix.
-     * @return The username.
-     */
     private static String randomUsername(String prefix)
     {
         return uniqueName(prefix + "_");
     }
 
-    /**
-     * Returns a name no earlier run used, for an account, board, chat or bot, which share one namespace and outlive a run.
-     *
-     * @param prefix A readable prefix.
-     * @return The prefix and 12 random hex digits.
-     */
     protected static String uniqueName(String prefix)
     {
         return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
-    /**
-     * Returns a new address on a domain.
-     *
-     * @param prefix A readable prefix.
-     * @param domain The domain.
-     * @return The address.
-     */
     protected static PeerAddress randomAddress(String prefix, String domain)
     {
         return new PeerAddress(randomUsername(prefix), domain);
     }
 
-    /**
-     * Registers a new user over TCP.
-     *
-     * @param prefix A readable username prefix.
-     * @param domain The home domain.
-     * @return The registered user.
-     */
     protected TestUser register(String prefix, String domain)
     {
         return this.register(prefix, domain, TransportType.TCP);
     }
 
-    /**
-     * Registers a new user that anyone may find, with a public display name, which most tests rely on. Tests of
-     * privacy use {@link #registerHidden(String, String)}.
-     *
-     * @param prefix A readable username prefix.
-     * @param domain The home domain.
-     * @param transport The transport.
-     * @return The registered user.
-     */
     protected TestUser register(String prefix, String domain, TransportType transport)
     {
         TestUser user = this.registerHidden(prefix, domain, transport);
@@ -178,27 +140,11 @@ public abstract class SocialboxTestCase
         return user;
     }
 
-    /**
-     * Registers a new user over TCP with the defaults every account starts with: nobody finds it without a reach pass,
-     * and its display name is for its contacts.
-     *
-     * @param prefix A readable username prefix.
-     * @param domain The home domain.
-     * @return The registered user.
-     */
     protected TestUser registerHidden(String prefix, String domain)
     {
         return this.registerHidden(prefix, domain, TransportType.TCP);
     }
 
-    /**
-     * Registers a new user with the defaults every account starts with.
-     *
-     * @param prefix A readable username prefix.
-     * @param domain The home domain.
-     * @param transport The transport.
-     * @return The registered user.
-     */
     protected TestUser registerHidden(String prefix, String domain, TransportType transport)
     {
         IdentityFile identity = IdentityFile.generate(randomAddress(prefix, domain));
@@ -210,35 +156,21 @@ public abstract class SocialboxTestCase
         return new TestUser(identity, client);
     }
 
-    /**
-     * Signs in with an identity on a new device without completing challenges.
-     *
-     * @param identity The identity.
-     * @return The connected client.
-     */
     protected SocialboxClient signIn(IdentityFile identity)
     {
         return this.track(SocialboxClient.builder().identity(identity).connect());
     }
 
-    /**
-     * Connects anonymously.
-     *
-     * @param domain The server domain.
-     * @param transport The transport.
-     * @return The connected client.
-     */
+    protected SocialboxClient malicious(IdentityFile identity, String... behaviours)
+    {
+        return this.track(SocialboxClient.builder().identity(identity).client("malicious:" + String.join(",", behaviours), "1.0.0").connect());
+    }
+
     protected SocialboxClient anonymous(String domain, TransportType transport)
     {
         return this.track(SocialboxClient.builder().server(domain).transport(transport).connect());
     }
 
-    /**
-     * Tracks a client so it is closed after the test.
-     *
-     * @param client The client.
-     * @return The same client.
-     */
     protected synchronized SocialboxClient track(SocialboxClient client)
     {
         this.clients.add(client);
@@ -251,28 +183,11 @@ public abstract class SocialboxTestCase
         return challenge -> challenge.flag() == SessionFlag.VER_INVITATION ? TestServers.invitationCode(domain) : handler.answer(challenge);
     }
 
-    /**
-     * Returns a challenge handler that answers like a cooperative user.
-     *
-     * @param password The password to answer password challenges with, may be null.
-     * @param otpSecret The one-time password secret, may be null.
-     * @return The handler.
-     */
     protected static ChallengeHandlerInterface challengeHandler(String password, byte[] otpSecret)
     {
         return challengeHandler(password, otpSecret, 0);
     }
 
-    /**
-     * Returns a challenge handler answering one-time password challenges with the code of a later time step. Codes
-     * are single-use, so a second sign-in within one step needs the next step's code (servers accept one step of
-     * drift).
-     *
-     * @param password The password, may be null.
-     * @param otpSecret The one-time password secret, may be null.
-     * @param stepOffset How many time steps ahead the code is.
-     * @return The handler.
-     */
     protected static ChallengeHandlerInterface challengeHandler(String password, byte[] otpSecret, int stepOffset)
     {
         return (Challenge challenge) -> switch(challenge.input().type())
@@ -285,50 +200,22 @@ public abstract class SocialboxTestCase
         };
     }
 
-    /**
-     * Asserts that a call fails with a standard error.
-     *
-     * @param expected The expected error.
-     * @param executable The call.
-     */
     protected static void assertError(StandardError expected, Executable executable)
     {
         SocialboxException exception = assertThrows(SocialboxException.class, executable);
         assertEquals(expected, exception.getError(), exception.getMessage());
     }
 
-    /**
-     * Asserts that a local check refuses something, for the given reason.
-     *
-     * @param reason The expected reason.
-     * @param executable The call.
-     */
     protected static void assertVerification(VerificationException.Reason reason, Executable executable)
     {
         ErrorAssert.assertVerification(reason, executable);
     }
 
-    /**
-     * Asserts that something fails to decrypt or decode locally.
-     *
-     * @param executable The call.
-     */
     protected static void assertCryptography(Executable executable)
     {
         ErrorAssert.assertCryptography(executable);
     }
 
-    /**
-     * Runs tasks at the same moment on virtual threads, so their requests overlap on the servers, and waits for all of
-     * them. Tasks may share a client, which pipelines concurrent calls over its one session. The first failure fails the
-     * test as itself, so a failed assertion in a task reads the same as one in the test.
-     *
-     * @param tasks How many tasks.
-     * @param task The task, given its index from 0.
-     * @param <T> The result type.
-     * @return The results, in index order.
-     * @throws AssertionError If the tasks do not all finish within a minute.
-     */
     protected static <T> List<T> parallel(int tasks, IntFunction<T> task)
     {
         CountDownLatch start = new CountDownLatch(1);
@@ -386,29 +273,11 @@ public abstract class SocialboxTestCase
         }
     }
 
-    /**
-     * Waits until a value fulfils a condition, for effects that reach another server through the outbound queue.
-     *
-     * @param supplier Produces the value; errors count as not fulfilled yet.
-     * @param condition The condition.
-     * @param <T> The value type.
-     * @return The first value that fulfils the condition.
-     * @throws AssertionError If the condition is not fulfilled within ten seconds.
-     */
     protected static <T> T eventually(Supplier<T> supplier, Predicate<T> condition)
     {
         return eventually(supplier, condition, 10_000L);
     }
 
-    /**
-     * Waits until a value fulfils a condition, for at most a given time.
-     *
-     * @param supplier Produces the value; errors count as not fulfilled yet.
-     * @param condition The condition.
-     * @param timeoutMillis How long to wait.
-     * @param <T> The value type.
-     * @return The first value that fulfils the condition.
-     */
     protected static <T> T eventually(Supplier<T> supplier, Predicate<T> condition, long timeoutMillis)
     {
         long deadline = System.currentTimeMillis() + timeoutMillis;
@@ -442,25 +311,11 @@ public abstract class SocialboxTestCase
         throw new AssertionError("The condition was not fulfilled in time", last);
     }
 
-    /**
-     * Returns the notification thread of a post.
-     *
-     * @param board The board.
-     * @param post The post.
-     * @return The thread.
-     */
     protected static UUID threadOf(BoardAddress board, BoardItemView post)
     {
         return NotificationsMethods.threadUuid(board.domain(), board.thread(post.item().itemUuid()));
     }
 
-    /**
-     * Waits for a notification of a thread.
-     *
-     * @param user The user.
-     * @param thread The thread.
-     * @return The first notification of the thread.
-     */
     protected NotificationEntry awaitNotification(TestUser user, UUID thread)
     {
         return eventually(() ->
@@ -470,37 +325,17 @@ public abstract class SocialboxTestCase
         }, notifications -> !notifications.isEmpty()).getFirst();
     }
 
-    /**
-     * Returns the notifications of a thread in the local view.
-     *
-     * @param user The user.
-     * @param thread The thread.
-     * @return The notifications.
-     */
     protected List<NotificationEntry> notifications(TestUser user, UUID thread)
     {
         return user.client().notifications().listEntries().stream().filter(entry -> entry.content() != null && thread.equals(entry.threadUuid()))
                 .toList();
     }
 
-    /**
-     * Returns the addresses a notification names as participants.
-     *
-     * @param entry The notification.
-     * @return The addresses.
-     */
     protected static List<String> names(NotificationEntry entry)
     {
         return entry.participants().stream().map(Alias::address).toList();
     }
 
-    /**
-     * Waits for a notification of a category.
-     *
-     * @param user The user.
-     * @param category The category.
-     * @return The first notification of the category.
-     */
     protected NotificationEntry awaitNotification(TestUser user, String category)
     {
         return eventually(() ->
@@ -511,12 +346,16 @@ public abstract class SocialboxTestCase
                 .filter(entry -> entry.content() != null && category.equals(entry.content().category())).findFirst().orElseThrow();
     }
 
-    /**
-     * Returns a UUID v7 of a time some minutes ago.
-     *
-     * @param minutes How many minutes ago.
-     * @return The UUID.
-     */
+    protected NotificationEntry awaitAlert(TestUser user, String category)
+    {
+        return eventually(() ->
+        {
+            user.client().notifications().syncAlerts();
+            return user.client().notifications().listAlerts();
+        }, alerts -> alerts.stream().anyMatch(alert -> category.equals(alert.content().category())), 20_000).stream()
+                .filter(alert -> category.equals(alert.content().category())).findFirst().orElseThrow();
+    }
+
     protected static UUID minutesAgo(int minutes)
     {
         UUID now = Uuids.generate();
@@ -525,12 +364,6 @@ public abstract class SocialboxTestCase
         return new UUID(msb, now.getLeastSignificantBits());
     }
 
-    /**
-     * Waits until a time has passed, with a margin for clocks.
-     *
-     * @param time The time, in milliseconds.
-     * @throws InterruptedException If interrupted.
-     */
     protected static void waitUntil(long time) throws InterruptedException
     {
         long wait = time - System.currentTimeMillis() + 250;

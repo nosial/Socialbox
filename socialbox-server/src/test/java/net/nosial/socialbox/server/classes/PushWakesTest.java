@@ -23,6 +23,7 @@ public class PushWakesTest
     {
         assertTrue(PushWakes.follows(List.of(), "inbox"));
         assertTrue(PushWakes.follows(List.of(), "direct"));
+        assertTrue(PushWakes.follows(List.of(), "alerts"));
         assertTrue(PushWakes.follows(List.of(), "account"));
         assertFalse(PushWakes.follows(List.of(), "sync"));
         assertTrue(PushWakes.follows(List.of("inbox"), "inbox"));

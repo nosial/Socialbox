@@ -79,6 +79,22 @@ public class TransientStoreTest
     }
 
     @Test
+    public void testRemoveKeysOfEveryOwner()
+    {
+        this.open(64L * 1024 * 1024, StoreConfiguration.Durability.GROUP);
+        StoreQueue<Item> queue = TransientStore.queue("outbound", Item.class);
+        for(String domain : List.of("coffee.com", "teapot.com"))
+        {
+            queue.put(domain, "alice/1", new Item("a", 1), 0);
+            queue.put(domain, "bob/1", new Item("b", 1), 0);
+        }
+
+        queue.removeKeys(key -> key.startsWith("alice/"));
+        assertEquals(List.of("bob/1"), queue.list("coffee.com").stream().map(StoreQueue.Item::key).toList());
+        assertEquals(List.of("bob/1"), queue.list("teapot.com").stream().map(StoreQueue.Item::key).toList());
+    }
+
+    @Test
     public void testScanStopsEarly()
     {
         this.open(64L * 1024 * 1024, StoreConfiguration.Durability.GROUP);

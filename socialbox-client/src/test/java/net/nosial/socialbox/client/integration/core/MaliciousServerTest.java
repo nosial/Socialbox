@@ -1,5 +1,8 @@
 package net.nosial.socialbox.client.integration.core;
 
+import java.io.IOException;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +30,6 @@ import net.nosial.socialbox.objects.sync.SyncEntry;
 import net.nosial.socialbox.objects.sync.SyncWrite;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,13 +46,9 @@ public class MaliciousServerTest extends SocialboxTestCase
         SocialboxClient client = user.client();
         AccountState state = client.resolveOwnState();
         SessionIdentity session = client.getSessionIdentity();
-        List<byte[]> planted = new ArrayList<>();
-        for(int i = 0; i < state.getCurrentGeneration().number(); i++)
-        {
-            planted.add(SyncCryptography.generateRootSecret());
-        }
+        SyncCryptography.Secrets planted = SyncCryptography.Secrets.generate();
 
-        KeyBox box = SyncCryptography.sealKeyBox(user.address(), session.signingKeyPair().publicKey(), session.kexKeyPair().publicKey(), planted.size(), planted.getLast());
+        KeyBox box = SyncCryptography.sealKeyBox(user.address(), session.signingKeyPair().publicKey(), session.kexKeyPair().publicKey(), state.getCurrentGeneration().number(), planted);
         assertCryptography(() -> SyncCryptography.openKeyBox(state, box, session.kexKeyPair()));
     }
 
@@ -73,10 +71,12 @@ public class MaliciousServerTest extends SocialboxTestCase
     }
 
     @Test
-    public void testRolledBackCollection()
+    public void testRolledBackCollection(@TempDir Path directory) throws IOException
     {
         TestUser user = this.register("rollback", this.home);
+        user.client().openHistory(directory);
         user.client().sync().put(NOTES, "a", new byte[]{1});
+        user.client().sync().pull();
         SessionFile session = user.client().exportSession(true);
         Map<String, Long> newer = new HashMap<>(session.syncHeads());
         newer.put(NOTES, newer.get(NOTES) + 5);
@@ -86,7 +86,41 @@ public class MaliciousServerTest extends SocialboxTestCase
         user.client().close();
 
         SocialboxClient restored = this.track(SocialboxClient.restore(sawMore, null));
+        restored.openHistory(directory);
+        assertNotNull(restored.sync().loadReplica());
+        assertVerification(VerificationException.Reason.INTEGRITY, () -> restored.sync().get(NOTES, "a"));
         assertVerification(VerificationException.Reason.INTEGRITY, () -> restored.sync().pull());
+    }
+
+    @Test
+    public void testNewSessionNoticesARollback()
+    {
+        TestUser user = this.register("newrollback", this.home);
+        SocialboxClient client = user.client();
+        client.sync().put(NOTES, "a", new byte[]{1});
+        client.rotateRootSecret(List.of());
+        SocialboxClient honest = this.signIn(user.identity());
+        honest.requireKeyRing();
+        honest.sync().pull();
+        assertTrue(honest.sync().head(NOTES) > 0);
+
+        long head = client.sync().head(NOTES);
+        honest.sync().expect(Map.of(NOTES, head + 1));
+        assertVerification(VerificationException.Reason.INTEGRITY, () -> honest.sync().pull());
+        honest.sync().expect(Map.of(NOTES, head));
+        honest.sync().pull();
+
+        SessionIdentity phone = SessionIdentity.generate(user.address());
+        client.settings().appendAccountLog(List.of(user.identity().addSession(client.resolveOwnState(), phone)));
+        Heartbeat saw = Heartbeat.create(user.address(), phone.signingKeyPair(), "Phone", client.resolveOwnState().getHead(),
+                List.of(new Heartbeat.CollectionHead(NOTES, head + 1, new byte[32])), null, false);
+        client.sync().put(SyncMethods.SESSIONS, phone.signingKeyPair().publicKey().toString(), Codec.encode(Encoding.MSGPACK, saw));
+        SocialboxClient late = this.signIn(user.identity());
+        assertVerification(VerificationException.Reason.LOG_FORKED, () -> late.sync().pull());
+
+        client.revokeSession(user.identity(), phone.signingKeyPair().publicKey(), true);
+        SocialboxClient after = this.signIn(user.identity());
+        after.sync().pull();
     }
 
     @Test
@@ -114,7 +148,7 @@ public class MaliciousServerTest extends SocialboxTestCase
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), b)));
         AccountState state = a.resolveOwnState();
 
-        Heartbeat other = Heartbeat.create(user.address(), b.signingKeyPair(), "Phone", new AccountLogHead(state.getSeq() + 2, new byte[32]), java.util.List.of());
+        Heartbeat other = Heartbeat.create(user.address(), b.signingKeyPair(), "Phone", new AccountLogHead(state.getSeq() + 2, new byte[32]), java.util.List.of(), null, false);
         a.sync().put(SyncMethods.SESSIONS, b.signingKeyPair().publicKey().toString(), Codec.encode(Encoding.MSGPACK, other));
         assertVerification(VerificationException.Reason.LOG_FORKED, a::maintainSessions);
     }
@@ -130,7 +164,7 @@ public class MaliciousServerTest extends SocialboxTestCase
         a.maintainSessions();
 
         Heartbeat other = Heartbeat.create(user.address(), b.signingKeyPair(), "Phone", state.getHead(),
-                List.of(new Heartbeat.CollectionHead(SyncMethods.SETTINGS, 9_999, new byte[32])));
+                List.of(new Heartbeat.CollectionHead(SyncMethods.SETTINGS, 9_999, new byte[32])), null, false);
         a.sync().put(SyncMethods.SESSIONS, b.signingKeyPair().publicKey().toString(), Codec.encode(Encoding.MSGPACK, other));
         assertVerification(VerificationException.Reason.LOG_FORKED, a::maintainSessions);
     }

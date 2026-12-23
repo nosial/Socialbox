@@ -7,13 +7,26 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.FileStream;
 import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.client.interfaces.TransferListenerInterface;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.files.FileStatus;
+import net.nosial.socialbox.objects.Event;
 import net.nosial.socialbox.objects.Folder;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatMessage;
+import net.nosial.socialbox.objects.chats.ChatSettings;
+import net.nosial.socialbox.objects.files.FileChange;
+import net.nosial.socialbox.objects.shareables.Shareable;
+import net.nosial.socialbox.objects.updates.UpdateCursor;
+import net.nosial.socialbox.classes.UpdateStreams;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.enums.EventType;
 import net.nosial.socialbox.objects.files.FileDownload;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileInfo;
@@ -156,7 +169,7 @@ public class FilesTest extends SocialboxTestCase
 
         FileReference reference = new FileReference(alice.address().toString(), fileUuid, key, "resume.bin", "application/octet-stream",
                 content.length, chunkSize, FileCryptography.digest(content, chunkSize).hash());
-        FileEntry entry = new FileEntry(reference, null, null, null, false, System.currentTimeMillis(), System.currentTimeMillis());
+        FileEntry entry = new FileEntry(reference, null, null, null, false, System.currentTimeMillis(), System.currentTimeMillis(), List.of());
         alice.client().files().putEntry(entry);
         Recorder resumed = new Recorder();
         alice.client().files().resume(entry, source, resumed);
@@ -389,5 +402,45 @@ public class FilesTest extends SocialboxTestCase
         }
 
         return buffer.array();
+    }
+
+    @Test
+    @Servers(home = FunctionSet.CHATS)
+    public void testDeletionsReachTheOwner() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home, TransportType.HTTP);
+        TestUser bob = this.register("bob", this.home, TransportType.HTTP);
+        bob.client().updates().set(List.of(UpdateStreams.ACCOUNT), List.of(EventType.FILES_CHANGED.getName()));
+        long cursor = bob.client().updates().poll(null, null, null).streams().getFirst().cursor();
+
+        Path source = this.directory.resolve("deleted");
+        Files.write(source, Cryptography.randomBytes(800));
+        UUID own = bob.client().files().upload(source, "deleted", "application/octet-stream", null).reference().fileUuid();
+        bob.client().files().delete(List.of(own, own));
+
+        ChatAddress chat = alice.client().chats().create(uniqueName("letgo"), ChatSettings.group("Let go", null)).chat();
+        bob.client().chats().join(chat);
+        FileReference carried = bob.client().chats().uploadFile(chat, source, "carried", "application/octet-stream");
+        ChatMessage message = bob.client().chats().send(chat, new ChatContent("A file", null, Shareable.files(List.of(carried)), null, null, null, 0, null), null);
+        bob.client().chats().deleteMessage(chat, message.messageUuid());
+
+        List<FileChange> deleted = eventually(() -> deletions(bob, cursor), changes -> changes.size() >= 2);
+        assertEquals(1, deleted.stream().filter(change -> change.fileUuid().equals(own)).count());
+        assertEquals(1, deleted.stream().filter(change -> change.fileUuid().equals(carried.fileUuid())).count());
+    }
+
+    private static List<FileChange> deletions(TestUser user, long cursor)
+    {
+        List<FileChange> changes = new ArrayList<>();
+        for(Object item : user.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.ACCOUNT, cursor)), null, null).streams().getFirst().items())
+        {
+            Event event = Codec.convert(item, Event.class);
+            if(event.type() == EventType.FILES_CHANGED)
+            {
+                Arrays.stream(Codec.convert(event.data(), FileChange[].class)).filter(change -> change.status() == FileStatus.DELETED).forEach(changes::add);
+            }
+        }
+
+        return changes;
     }
 }

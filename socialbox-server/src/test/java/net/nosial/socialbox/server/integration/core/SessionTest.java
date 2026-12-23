@@ -5,10 +5,8 @@ import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.SessionIdentity;
-import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.client.methods.SyncMethods;
-import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.CursorPage;
 import net.nosial.socialbox.objects.sync.SyncRecord;
 import net.nosial.socialbox.enums.accounts.SessionStatus;
@@ -21,7 +19,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SessionTest extends SocialboxTestCase

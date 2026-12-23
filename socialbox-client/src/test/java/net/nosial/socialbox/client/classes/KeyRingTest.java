@@ -1,6 +1,7 @@
 package net.nosial.socialbox.client.classes;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.interfaces.FileKey;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -9,10 +10,12 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -33,15 +36,37 @@ public class KeyRingTest
         assertFalse(Arrays.equals(ring.syncKey(1), ring.syncKey(2)));
         assertThrows(CryptographyException.class, () -> ring.syncKey(0));
         assertThrows(CryptographyException.class, () -> ring.syncKey(3));
-        assertThrows(CryptographyException.class, () -> ring.encryptionKeyPair(-1));
+        assertNull(ring.deliverySecret(-1));
         assertThrows(CryptographyException.class, () -> new KeyRing(ADDRESS, List.of()).indexKey());
 
-        ring.update(secrets.subList(0, 1));
+        ring.update(secrets.subList(0, 1), null);
         assertEquals(2, ring.getGeneration());
         List<byte[]> more = new ArrayList<>(secrets);
         more.add(Cryptography.randomBytes(32));
-        ring.update(more);
+        ring.update(more, null);
         assertEquals(3, ring.getGeneration());
+    }
+
+    @Test
+    public void testVaultsAreForgotten()
+    {
+        byte[] first = Cryptography.randomBytes(32);
+        byte[] second = Cryptography.randomBytes(32);
+        List<byte[]> secrets = List.of(Cryptography.randomBytes(32), Cryptography.randomBytes(32));
+        KeyRing ring = new KeyRing(ADDRESS, secrets.subList(0, 1), null, Map.of(1L, first));
+        ring.update(secrets, second);
+        assertEquals(List.of(1L), ring.olderVaults());
+        assertArrayEquals(SyncCryptography.keepKey(ADDRESS, 1, first), ring.keepKey(1));
+        assertArrayEquals(SyncCryptography.deliverySecret(ADDRESS, 2, second), ring.deliverySecret(2));
+
+        ring.forgetOlderVaults();
+        assertTrue(ring.hasVault(2));
+        assertFalse(ring.hasVault(1));
+        // Only a bot's root secrets derive its vault secrets
+        assertFalse(Arrays.equals(SyncCryptography.keepKey(ADDRESS, 1, first), ring.keepKey(1)));
+        SyncCryptography.Secrets chained = SyncCryptography.Secrets.chained(ADDRESS, 1);
+        KeyRing bot = new KeyRing(ADDRESS, List.of(chained.root()));
+        assertArrayEquals(SyncCryptography.keepKey(ADDRESS, 1, chained.vault()), bot.keepKey(1));
     }
 
     @Test
@@ -75,7 +100,7 @@ public class KeyRingTest
         assertEquals(2, exported.size());
         assertArrayEquals(key(full.archiveKey(2)), key(full.newestArchiveKey()));
 
-        KeyRing restored = new KeyRing(ADDRESS, List.of(), Arrays.asList(null, exported.get(1)));
+        KeyRing restored = new KeyRing(ADDRESS, List.of(), Arrays.asList(null, exported.get(1)), null);
         assertEquals(2, restored.getArchiveGeneration());
         assertArrayEquals(key(full.archiveKey(2)), key(restored.archiveKey(2)));
         assertThrows(CryptographyException.class, () -> restored.archiveKey(1));

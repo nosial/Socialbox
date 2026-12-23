@@ -1,6 +1,14 @@
 package net.nosial.socialbox.client.integration.history;
 
+import net.nosial.socialbox.objects.updates.UpdateCursor;
+import net.nosial.socialbox.objects.chats.ChatContent;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.client.methods.ChatsMethods;
 import net.nosial.socialbox.classes.UpdateStreams;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
@@ -13,12 +21,14 @@ import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.chats.DirectChat;
+import net.nosial.socialbox.objects.chats.KeptDirectEvent;
 import net.nosial.socialbox.objects.inbox.InboxSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 
 @Servers({FunctionSet.INBOX, FunctionSet.CHATS})
 public class LocalHistoryTest extends ChatTestSupport
@@ -219,6 +228,49 @@ public class LocalHistoryTest extends ChatTestSupport
                 assertEquals("Kept by the phone", laptop.inbox().open(kept.getFirst()).mail().text());
                 assertTrue(kept.getFirst().verification().isVerified());
             }
+        }
+    }
+
+    @Test
+    public void testHiddenDirectEventsAreFound(@TempDir Path directory) throws Exception
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        UUID chat = alice.client().chats().startDirect(bob.address()).chatUuid();
+        bob.client().chats().acceptInvite(this.awaitMessage(bob, InboxMessageType.CHAT_INVITE));
+        SocialboxClient deceived = this.malicious(bob.identity(), "events-hide");
+        try(LocalHistory history = deceived.openHistory(directory))
+        {
+            // A first page starts the history's position, and the server hides every event of it and after it
+            alice.client().chats().sendDirect(chat, ChatContent.text("Hello"), null);
+            history.onUpdate(eventually(() -> deceived.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, 0L)), null, null).streams().getFirst(),
+                    page -> page.cursor() > 0));
+            history.checkDirectArrivals();
+            // What this device could open is kept opened, since the chat's older keys are deleted
+            List<KeptDirectEvent> kept = new ArrayList<>();
+            history.archive(UpdateStreams.DIRECT).latest().forEach(item -> kept.add(Codec.decode(Encoding.MSGPACK, item.object(), KeptDirectEvent.class)));
+            assertTrue(kept.stream().allMatch(event -> (event.event() == null) != (event.envelope().sealed() == null)));
+            assertTrue(kept.stream().anyMatch(event -> event.event() != null));
+            alice.client().chats().sendDirect(chat, ChatContent.text("Can you see this?"), null);
+            eventually(() ->
+            {
+                bob.client().chats().syncDirect();
+                return bob.client().chats().direct(chat).messages();
+            }, messages -> messageTexts(messages).contains("Can you see this?"));
+
+            // Only days after a device started keeping chats count, so today's record stands for tomorrow's
+            String today = InboxMethods.arrivalDay(System.currentTimeMillis());
+            byte[] arrived = bob.client().sync().get(ChatsMethods.ARRIVALS, today);
+            assertNotNull(arrived);
+            bob.client().sync().put(ChatsMethods.ARRIVALS, Long.toString(Long.parseLong(today) + 1), arrived);
+            deceived.sync().pull();
+            assertVerification(VerificationException.Reason.CHATS_WITHHELD, history::checkDirectArrivals);
+
+            bob.client().sync().pull();
+            assertEquals(1, bob.client().chats().answerHandoffs());
+            deceived.sync().pull();
+            assertTrue(deceived.chats().completeHandoffs().stream().anyMatch(message -> message.author().equals(alice.address())));
+            assertDoesNotThrow(history::checkDirectArrivals);
         }
     }
 }

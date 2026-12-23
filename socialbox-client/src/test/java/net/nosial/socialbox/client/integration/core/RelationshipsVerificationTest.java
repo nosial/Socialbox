@@ -34,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.enums.boards.BoardSort;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.boards.BoardSettings;
@@ -50,7 +49,6 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         bob.client().contacts().block(dave.address());
         dave.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Spam", "Buy now"));
 
-        // Wait for the delivery to reach Bob's server, then for his device to drop it
         eventually(() -> bob.client().inbox().list(0, null).items(), items -> !items.isEmpty());
         bob.client().inbox().sync();
         assertTrue(bob.client().inbox().listEntries().stream().noneMatch(entry -> entry.summary() != null && dave.address().equals(entry.summary().from())));
@@ -80,17 +78,14 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         assertTampered(state, List.of(served.get(0), new RelationshipEntry(altered.address(), altered.seq(), altered.prev(), altered.type(), tag, null,
                 altered.time(), altered.signer(), altered.signature()), served.get(2)), null);
 
-        // An entry the server signed itself, and a list cut short of the head the devices pinned
         SigningKeyPair server = Cryptography.generateSigningKeyPair();
         assertTampered(state, List.of(served.get(0), served.get(1), served.get(2), RelationshipEntry.create(bob.address(), served.get(2).head(),
                 RelationshipEntryType.UNBLOCK, served.get(0).tag(), null, server)), null);
         assertTampered(state, served.subList(0, 2), pin(bob));
 
-        // The server refuses entries its account's calling session did not sign
         assertError(StandardError.FORBIDDEN, () -> contacts.putBlock(RelationshipEntry.create(bob.address(), served.get(2).head(),
                 RelationshipEntryType.UNBLOCK, served.get(0).tag(), null, server)));
 
-        // A block the sealed records hold but the served list lacks
         var ghost = randomAddress("ghost", this.home);
         bob.client().sync().put(ContactsMethods.BLOCKS, ghost.toString(), Codec.encode(Encoding.MSGPACK, new BlockedPeer(ghost,
                 RelationshipLog.tag(contacts.listBlocks(-1, null).salt(), ghost), System.currentTimeMillis())));
@@ -179,51 +174,21 @@ public class RelationshipsVerificationTest extends ChatTestSupport
         assertTrue(bob.client().contacts().known().stream().anyMatch(contact -> contact.address().equals(carol.address())));
     }
 
-    /**
-     * Asserts that the supplied relationship entries are detected as tampered when
-     * applied to the account state and required to extend the pinned relationship
-     * head.
-     *
-     * @param state the account state used to resolve the relationship log
-     * @param entries the relationship entries expected to fail integrity verification
-     * @param pin the pinned relationship head that the entries are required to extend
-     */
     private static void assertTampered(AccountState state, List<RelationshipEntry> entries, RelationshipHead pin)
     {
         assertVerification(VerificationException.Reason.INTEGRITY, () -> RelationshipLog.blocks(state.getAddress()).apply(state, entries).requireExtends(pin));
     }
 
-    /**
-     * Asserts that the supplied revocation relationship entries are detected as tampered when
-     * applied to the account state and required to extend the pinned relationship head.
-     *
-     * @param state the account state used to resolve the revocation relationship log
-     * @param entries the revocation relationship entries expected to fail integrity verification
-     * @param pin the pinned relationship head that the entries are required to extend
-     */
     private static void assertRevocationsTampered(AccountState state, List<RelationshipEntry> entries, RelationshipHead pin)
     {
         assertVerification(VerificationException.Reason.INTEGRITY, () -> RelationshipLog.revocations(state.getAddress()).apply(state, entries).requireExtends(pin));
     }
 
-    /**
-     * Returns the pinned head of the user's blocks relationship list.
-     *
-     * @param user the test user whose blocks relationship head is read
-     * @return the pinned blocks relationship head
-     */
     private static RelationshipHead pin(TestUser user)
     {
         return pinOf(user, "blocks");
     }
 
-    /**
-     * Returns the pinned head of the specified relationship list for the user.
-     *
-     * @param user the test user whose pinned relationship head is read
-     * @param name the relationship list name to read from the relationships collection
-     * @return the pinned relationship head for the specified list
-     */
     private static RelationshipHead pinOf(TestUser user, String name)
     {
         byte[] value = user.client().sync().get(ContactsMethods.RELATIONSHIPS, name);

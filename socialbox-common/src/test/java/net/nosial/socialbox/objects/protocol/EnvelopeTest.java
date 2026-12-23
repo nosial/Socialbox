@@ -74,27 +74,38 @@ public class EnvelopeTest
     @Test
     public void testEpochs()
     {
-        byte[] key = Cryptography.randomBytes(32);
-        UUID session = UUID.randomUUID();
-        for(long seq : new long[]{(1L << 32) - 1, 1L << 32, (1L << 32) + 1, 5L << 32, EnvelopeHeader.MAX_SEQ})
-        {
-            EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, session, seq);
-            SealedEnvelope sealed = Envelope.seal(header, key, "body".getBytes(StandardCharsets.UTF_8), null);
-            assertEquals(seq, Envelope.open(SealedEnvelope.fromBytes(sealed.toBytes()), key).header().seq());
-        }
-
-        assertArrayEquals(key, SessionKeys.epochKey(key, (1L << 32) - 1));
-        byte[] first = SessionKeys.epochKey(key, 1L << 32);
-        byte[] second = SessionKeys.epochKey(key, 2L << 32);
-        assertFalse(Arrays.equals(key, first));
+        byte[] start = Cryptography.randomBytes(32);
+        TransportKey key = new TransportKey(0, start);
+        long length = TransportKey.EPOCH_LENGTH;
+        assertArrayEquals(start, key.at(length - 1));
+        byte[] first = key.at(length);
+        byte[] second = key.at(2 * length);
+        assertFalse(Arrays.equals(start, first));
         assertFalse(Arrays.equals(first, second));
-        assertArrayEquals(first, SessionKeys.epochKey(key, (2L << 32) - 1));
+        assertArrayEquals(first, key.at(2 * length - 1));
+        assertEquals(0, key.getEpoch(), "looking ahead deletes nothing");
+
+        key.advance(2 * length);
+        assertArrayEquals(second, key.at(2 * length));
+        assertArrayEquals(first, key.at(length));
+        assertTrue(key.isDeleted(length - 1));
+        assertCryptography(() -> key.at(length - 1));
+        key.advance(1);
+        assertEquals(2, key.getEpoch());
+
+        TransportKey restored = key.oldest();
+        assertEquals(1, restored.getEpoch());
+        assertArrayEquals(second, restored.at(2 * length));
+        assertTrue(restored.isDeleted(0));
+
+        assertCryptography(() -> key.at((3L + TransportKey.MAX_SKIPPED) * length));
+        assertCryptography(() -> key.at(EnvelopeHeader.MAX_SEQ));
 
         // Moving an envelope into another epoch selects another key
-        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, session, 1L << 32);
-        SealedEnvelope sealed = Envelope.seal(header, key, new byte[0], null);
-        EnvelopeHeader moved = new EnvelopeHeader(header.version(), header.type(), session, (1L << 32) - 1, header.time());
-        assertCryptography(() -> Envelope.open(new SealedEnvelope(moved, sealed.payload()), key));
+        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 2 * length);
+        SealedEnvelope sealed = Envelope.seal(header, second, new byte[0], null);
+        EnvelopeHeader moved = new EnvelopeHeader(header.version(), header.type(), header.sessionUuid(), 2 * length - 1, header.time());
+        assertCryptography(() -> Envelope.open(new SealedEnvelope(moved, sealed.payload()), key.at(moved.seq())));
     }
 
     @Test

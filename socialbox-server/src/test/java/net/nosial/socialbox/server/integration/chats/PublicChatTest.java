@@ -14,8 +14,8 @@ import net.nosial.socialbox.enums.spaces.SpacePosting;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
-import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatChanges;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatLive;
@@ -131,16 +131,13 @@ public class PublicChatTest extends ChatTestSupport
         bob.client().chats().send(chat, new ChatContent("Hey alice and carol", List.of(alice.address(), carol.address()),
                 null, null, null, null, 0, null), null);
 
-        NotificationEntry entry = eventually(() ->
-        {
-            alice.client().notifications().sync();
-            return alice.client().notifications().listEntries();
-        }, entries -> entries.stream().anyMatch(candidate -> candidate.content() != null && "chats.mention".equals(candidate.content().category())))
-                .stream().filter(candidate -> "chats.mention".equals(candidate.content().category())).findFirst().orElseThrow();
-        assertEquals(List.of(bob.address().toString()), entry.participants().stream().map(Alias::address).toList());
-        carol.client().notifications().sync();
-        assertTrue(carol.client().notifications().listEntries().stream().noneMatch(candidate -> candidate.content() != null &&
-                "chats.mention".equals(candidate.content().category())));
+        NotificationEntry entry = this.awaitAlert(alice, "chats.mention");
+        assertEquals(List.of(bob.address().toString()), names(entry));
+        assertEquals(PeerAddress.host(this.home), entry.sender());
+        alice.client().inbox().sync();
+        assertTrue(alice.client().inbox().listEntries().isEmpty(), "A mention is no mail");
+        carol.client().notifications().syncAlerts();
+        assertTrue(carol.client().notifications().listAlerts().isEmpty());
     }
 
     @Test

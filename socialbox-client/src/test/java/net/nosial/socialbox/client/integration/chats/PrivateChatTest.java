@@ -8,7 +8,6 @@ import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
 import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
@@ -101,26 +100,6 @@ public class PrivateChatTest extends ChatTestSupport
 
             return null;
         });
-    }
-
-    @Test
-    public void testMemberLimit()
-    {
-        TestUser alice = this.register("alice", this.home);
-        ChatAddress chat = alice.client().chats().createPrivate(this.home, ChatSettings.privateGroup("Small", null));
-        long max = alice.client().getServer().information().getProperty(ServerProperty.MAX_PRIVATE_MEMBERS);
-        List<TestUser> invited = new ArrayList<>();
-        for(int i = 1; i < max; i++)
-        {
-            TestUser user = this.register("member", this.home);
-            alice.client().chats().invite(chat, user.address());
-            invited.add(user);
-        }
-
-        TestUser late = this.register("late", this.home);
-        assertError(StandardError.LIMIT_EXCEEDED, () -> alice.client().chats().invite(chat, late.address()));
-        alice.client().chats().withdrawInvite(chat, invited.getFirst().address());
-        alice.client().chats().invite(chat, late.address());
     }
 
     @Test

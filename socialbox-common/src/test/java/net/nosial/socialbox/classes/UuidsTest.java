@@ -37,6 +37,12 @@ public class UuidsTest
         assertFalse(Uuids.isFileOf(file, Uuids.fileOwner("#lounge@coffee.com")));
         assertFalse(Uuids.isFileOf(Uuids.generate(), alice));
         assertNotEquals(file, Uuids.file(alice));
+
+        assertFalse(Uuids.isFileOf(new UUID(file.getMostSignificantBits(), 0x80L << 56 | 1), alice));
+        for(int i = 0; i < 1000; i++)
+        {
+            assertTrue(Uuids.isFileOf(Uuids.file(alice), alice));
+        }
     }
 
     @Test

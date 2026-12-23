@@ -20,9 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class JxlHeaderTest
 {
-    /**
-     * Writes bits least significant first, as JPEG XL reads them.
-     */
     static final class Bits
     {
         private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -89,13 +86,6 @@ public class JxlHeaderTest
         }
     }
 
-    /**
-     * Creates a byte array containing a minimal JPEG XL bare codestream with the specified image dimensions.
-     *
-     * @param width the image width to encode in the codestream header
-     * @param height the image height to encode in the codestream header
-     * @return the encoded image bytes containing the JPEG XL signature, size header, and placeholder image data
-     */
     static byte[] image(long width, long height)
     {
         return new Bits().size(width, height).put(1, 1).bytes();
@@ -182,22 +172,21 @@ public class JxlHeaderTest
     @Test
     public void readsRealCodestreams() throws Exception
     {
-        assertNull(Pictures.checkImage(fixture("valid-64.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("valid-1024.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("valid-alpha-128.jxl"), 1024));
-        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(fixture("valid-1024.jxl"), 512));
-        assertEquals(PictureProblem.INCORRECT_SIZE, Pictures.checkImage(fixture("not-square.jxl"), 1024));
-        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(fixture("too-small.jxl"), 1024));
+        assertNull(Pictures.checkImage(fixture("valid-64.jxl")));
+        assertNull(Pictures.checkImage(fixture("valid-1024.jxl")));
+        assertNull(Pictures.checkImage(fixture("valid-alpha-128.jxl")));
+        assertEquals(PictureProblem.INCORRECT_SIZE, Pictures.checkImage(fixture("not-square.jxl")));
+        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(fixture("too-small.jxl")));
         // An animation's header passes; its frames, duration and pixels are checked as it decodes
-        assertNull(Pictures.checkImage(fixture("animated.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("animated-too-many-frames.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("animated-too-long.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("animated-too-many-pixels.jxl"), 1024));
+        assertNull(Pictures.checkImage(fixture("animated.jxl")));
+        assertNull(Pictures.checkImage(fixture("animated-too-many-frames.jxl")));
+        assertNull(Pictures.checkImage(fixture("animated-too-long.jxl")));
+        assertNull(Pictures.checkImage(fixture("animated-too-many-pixels.jxl")));
         assertTrue(JxlHeader.parse(fixture("animated.jxl")).animated());
-        assertEquals(PictureProblem.FORMAT, Pictures.checkImage(fixture("container.jxl"), 1024));
+        assertEquals(PictureProblem.FORMAT, Pictures.checkImage(fixture("container.jxl")));
         // The header of a damaged body still reads, and only a decode finds these
-        assertNull(Pictures.checkImage(fixture("truncated.jxl"), 1024));
-        assertNull(Pictures.checkImage(fixture("garbled.jxl"), 1024));
+        assertNull(Pictures.checkImage(fixture("truncated.jxl")));
+        assertNull(Pictures.checkImage(fixture("garbled.jxl")));
     }
 
     private static byte[] fixture(String name) throws Exception
@@ -211,38 +200,35 @@ public class JxlHeaderTest
     @Test
     public void checksPictureImages()
     {
-        assertNull(Pictures.checkImage(image(64, 64), 1024));
-        assertNull(Pictures.checkImage(image(1024, 1024), 1024));
-        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(image(56, 56), 1024));
-        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(image(2048, 2048), 1024));
-        assertEquals(PictureProblem.INCORRECT_SIZE, Pictures.checkImage(image(512, 256), 1024));
-        assertEquals(PictureProblem.FORMAT, Pictures.checkImage("not an image".getBytes(), 1024));
+        assertNull(Pictures.checkImage(image(64, 64)));
+        assertNull(Pictures.checkImage(image(1024, 1024)));
+        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(image(56, 56)));
+        assertEquals(PictureProblem.DIMENSIONS, Pictures.checkImage(image(2048, 2048)));
+        assertEquals(PictureProblem.INCORRECT_SIZE, Pictures.checkImage(image(512, 256)));
+        assertEquals(PictureProblem.FORMAT, Pictures.checkImage("not an image".getBytes()));
         byte[] animated = new Bits().size(128, 128).put(0, 1).put(1, 1).put(0, 3).put(0, 1).put(0, 1).put(1, 1).bytes();
-        assertNull(Pictures.checkImage(animated, 1024));
+        assertNull(Pictures.checkImage(animated));
         byte[] preview = new Bits().size(128, 128).put(0, 1).put(1, 1).put(0, 3).put(0, 1).put(1, 1).bytes();
-        assertEquals(PictureProblem.PREVIEW, Pictures.checkImage(preview, 1024));
+        assertEquals(PictureProblem.PREVIEW, Pictures.checkImage(preview));
     }
 
     @Test
     public void checksAnimations()
     {
-        long frames = 120;
-        long duration = 10_000;
-        long pixels = 16L * 1024 * 1024;
         // A still, and animations at each limit
-        assertNull(Pictures.checkAnimation(1, 0, 2048, 2048, frames, duration, 2048L * 2048));
-        assertNull(Pictures.checkAnimation(120, 10_000, 256, 256, frames, duration, pixels));
-        assertNull(Pictures.checkAnimation(16, 1_000, 1024, 1024, frames, duration, pixels));
+        assertNull(Pictures.checkAnimation(1, 0, 2048, 2048));
+        assertNull(Pictures.checkAnimation(120, 10_000, 256, 256));
+        assertNull(Pictures.checkAnimation(16, 1_000, 1024, 1024));
         // Past each limit
-        assertEquals(PictureProblem.FRAMES, Pictures.checkAnimation(121, 1_000, 64, 64, frames, duration, pixels));
-        assertEquals(PictureProblem.DURATION, Pictures.checkAnimation(3, 10_001, 64, 64, frames, duration, pixels));
-        assertEquals(PictureProblem.PIXELS, Pictures.checkAnimation(17, 1_000, 1024, 1024, frames, duration, pixels));
+        assertEquals(PictureProblem.FRAMES, Pictures.checkAnimation(121, 1_000, 64, 64));
+        assertEquals(PictureProblem.DURATION, Pictures.checkAnimation(3, 10_001, 64, 64));
+        assertEquals(PictureProblem.PIXELS, Pictures.checkAnimation(17, 1_000, 1024, 1024));
         // Huge values do not overflow into acceptance
-        assertEquals(PictureProblem.PIXELS, Pictures.checkAnimation(8, 0, 1L << 30, 1L << 30, Long.MAX_VALUE, duration, Long.MAX_VALUE));
-        assertEquals(PictureProblem.FRAMES, Pictures.checkAnimation(Long.MAX_VALUE, 0, 1L << 30, 1L << 30, frames, duration, pixels));
+        assertEquals(PictureProblem.PIXELS, Pictures.checkAnimation(8, 0, 1L << 30, 1L << 30));
+        assertEquals(PictureProblem.FRAMES, Pictures.checkAnimation(Long.MAX_VALUE, 0, 1L << 30, 1L << 30));
         // Nonsense from a decoder
-        assertEquals(PictureProblem.UNDECODABLE, Pictures.checkAnimation(0, 0, 64, 64, frames, duration, pixels));
-        assertEquals(PictureProblem.UNDECODABLE, Pictures.checkAnimation(1, -1, 64, 64, frames, duration, pixels));
+        assertEquals(PictureProblem.UNDECODABLE, Pictures.checkAnimation(0, 0, 64, 64));
+        assertEquals(PictureProblem.UNDECODABLE, Pictures.checkAnimation(1, -1, 64, 64));
     }
 
     @Test

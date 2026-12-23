@@ -1,5 +1,7 @@
 package net.nosial.socialbox.client.integration.history;
 
+import net.nosial.socialbox.client.enums.PortableStatus;
+import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
@@ -49,10 +51,23 @@ public class ArchiveTest extends SocialboxTestCase
         assertEquals("Keep this line", ChatFileInterface.contentOf(readChat.messages().getFirst()).text());
     }
 
-    /**
-     * A locked archive changed anywhere is refused, and a plain one whose signed bytes or author proofs were changed
-     * fails its check, so a file passed around cannot be altered unnoticed (core section 16.2).
-     */
+    @Test
+    public void testRevokedSessionIsFoundOnline()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser reader = this.register("reader", this.remote);
+        SocialboxClient phone = this.signIn(alice.identity());
+        BoardAddress board = phone.boards().create(uniqueName("revoked"), BoardSettings.community("Revoked", null)).board();
+        BoardItemView post = phone.boards().post(board, "From the phone", "Kept", List.of());
+        PostFileInterface file = phone.archive().post(board, post.item().itemUuid(), List.of(), false);
+        assertEquals(PortableStatus.CONFIRMED, reader.client().archive().check(file));
+
+        alice.client().revokeSession(alice.identity(), phone.getIdentityKeyPair().publicKey(), true);
+        PortableFileInterface read = PortableFileInterface.read(file.toBytes(null), null);
+        assertTrue(read.check(), "the file carries a log without the revocation");
+        assertEquals(PortableStatus.REVOKED, reader.client().archive().check(read));
+    }
+
     @Test
     public void testTamperedArchivesAreRefused()
     {

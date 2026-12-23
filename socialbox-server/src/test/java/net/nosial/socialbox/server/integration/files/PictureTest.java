@@ -3,7 +3,7 @@ package net.nosial.socialbox.server.integration.files;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.enums.StandardMethod;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.classes.Pictures;
 import java.util.Arrays;
@@ -102,7 +102,7 @@ public class PictureTest extends SocialboxTestCase
         assertProblem(PictureProblem.INCORRECT_SIZE, () -> alice.client().settings().setPicture(fixture("not-square.jxl")));
         assertProblem(PictureProblem.DIMENSIONS, () -> alice.client().settings().setPicture(fixture("too-small.jxl")));
         assertProblem(PictureProblem.FORMAT, () -> alice.client().settings().setPicture(fixture("container.jxl")));
-        long largest = alice.client().getServer().information().getProperty(ServerProperty.MAX_PICTURE_SIZE);
+        long largest = ProtocolConstant.MAX_PICTURE_SIZE.getValue();
         assertProblem(PictureProblem.SIZE, () -> alice.client().settings().setPicture(new byte[(int) largest + 1]));
         assertProblem(PictureProblem.SIZE, () -> alice.client().settings().setPicture(new byte[2]));
 

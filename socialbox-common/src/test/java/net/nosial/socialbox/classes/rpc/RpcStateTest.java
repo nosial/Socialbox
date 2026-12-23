@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.rpc;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpSchema;
 import net.nosial.socialbox.classes.encoding.capnp.StructSchema;
@@ -12,6 +13,7 @@ import org.capnproto.MessageBuilder;
 import org.capnproto.StructList;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -23,18 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class RpcStateTest
 {
     private static final long CORE = RpcMethods.interfaceOf(FunctionSet.CORE);
 
-    /**
-     * A server whose Session hands out a Core capability that answers ping (method 0) with true.
-     *
-     * @param limits The server's limits.
-     * @return The server's state.
-     */
     private static RpcState<Void> server(RpcState.Limits limits)
     {
         RpcState.Target<Void> core = (interfaceId, methodId, call) ->
@@ -50,12 +47,6 @@ public class RpcStateTest
         return new RpcState<>(session, limits, null);
     }
 
-    /**
-     * Moves what one side has queued to the other.
-     *
-     * @param from The sending side.
-     * @param to The receiving side.
-     */
     private static void pump(RpcState<Void> from, RpcState<Void> to)
     {
         byte[] body = from.flush();
@@ -70,12 +61,6 @@ public class RpcStateTest
         return RpcState.readMessages(body, 1 << 20);
     }
 
-    /**
-     * Starts a ping pipelined on the bootstrap and the core capability, all in one envelope.
-     *
-     * @param client The client.
-     * @return The ping.
-     */
     private static RpcState.Pending ping(RpcState<Void> client)
     {
         RpcState.Pending bootstrap = client.bootstrap();
@@ -106,6 +91,25 @@ public class RpcStateTest
     }
 
     @Test
+    public void testACallOnItselfFailsAtOnce() throws Exception
+    {
+        RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
+        RpcState<Void> server = server(RpcState.Limits.DEFAULT);
+
+        // The client's first call is question 0, so this one is pipelined on its own answer
+        RpcState.Pending own = client.call(new RpcState.Ref.Promise(0, new short[0]), CORE, 0, (content, caps) -> {});
+        assertEquals(0, own.questionId());
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> pump(client, server));
+        pump(server, client);
+        assertEquals(StandardError.RPC_BAD_REQUEST, failure(own.result()).getError());
+
+        RpcState.Pending ping = ping(client);
+        pump(client, server);
+        pump(server, client);
+        assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
+    }
+
+    @Test
     public void testCrossEnvelopePipeliningWaits() throws Exception
     {
         RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
@@ -126,10 +130,6 @@ public class RpcStateTest
         assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
     }
 
-    /**
-     * Answers whose sizes pass the envelope budget leave in more than one envelope, in order, so no envelope passes the
-     * frame limit.
-     */
     @Test
     public void testEnvelopesStayWithinTheByteBudget() throws Exception
     {
@@ -144,11 +144,10 @@ public class RpcStateTest
             @Override
             public long size()
             {
-                return 1000;
+                return ProtocolConstant.MAX_FRAME_SIZE.getValue() / 2;
             }
         };
         RpcState<Void> server = new RpcState<>((interfaceId, methodId, call) -> RpcState.Results.capability(core), RpcState.Limits.DEFAULT, null);
-        server.setMaxEnvelopeBytes(1500);
         RpcState<Void> client = new RpcState<>(null, RpcState.Limits.DEFAULT, null);
 
         RpcState.Pending bootstrap = client.bootstrap();
@@ -191,8 +190,6 @@ public class RpcStateTest
         assertInstanceOf(IllegalStateException.class, params.getCause());
 
         pump(server, client);
-        // An RPC exception of type failed, since this layer does not know the method's results (the server writes those
-        // failures as the method's error instead)
         assertEquals(StandardError.RPC_BAD_REQUEST, failure(unwritableResults.result()).getError());
         assertEquals(Boolean.TRUE, RpcMethods.readResults(StandardMethod.PING, ping.result().get(1, TimeUnit.SECONDS).content()));
         assertEquals(0, client.pendingCalls());
@@ -247,7 +244,6 @@ public class RpcStateTest
         assertEquals(StandardError.REPLAY_DETECTED, error.getError());
         assertEquals("stale", ((Map<?, ?>) error.getData()).get("reason"));
 
-        // Nothing to refuse without calls
         assertNull(RpcState.refuseAll(read(RpcState.emptyMessages()), refusal, RpcMethods.errorResults()));
         assertFalse(RpcState.startsAfresh(read(RpcState.emptyMessages())));
     }

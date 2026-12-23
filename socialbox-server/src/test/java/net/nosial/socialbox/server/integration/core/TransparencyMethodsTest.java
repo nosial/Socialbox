@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.integration.core;
 
+import net.nosial.socialbox.objects.transparency.TransparencyHead;
 import net.nosial.socialbox.classes.cryptography.MerkleLog;
 import net.nosial.socialbox.classes.cryptography.Transparency;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -81,6 +82,30 @@ public class TransparencyMethodsTest extends SocialboxTestCase
         assertRefused(Set.of(StandardError.NOT_FOUND), () -> proof(hidden.client(), randomAddress("elsewhere", this.fourth), 0));
         assertTrue(Transparency.verify(eventually(() -> proof(hidden.client(), hidden.address(), 0), found -> found.seq() >= 0), hidden.address(), 0,
                 null));
+    }
+
+    @Test
+    public void testHeadsOfOtherDomains()
+    {
+        TestUser local = this.register("asks", this.home);
+        SocialboxClient guest = this.register("guest", this.remote).client().forDomain(this.home);
+        for(SocialboxClient caller : List.of(local.client(), guest))
+        {
+            TransparencyHead head = head(caller, this.remote);
+            assertEquals(this.remote, head.domain());
+            assertTrue(head.verifySignature(), "a server passes on only what the domain signed");
+            assertEquals(this.home, head(caller, null).domain());
+        }
+
+        assertRefused(Set.of(StandardError.FORBIDDEN), () -> head(guest, this.third));
+        assertRefused(Set.of(StandardError.FORBIDDEN), () -> head(this.anonymous(this.home, TransportType.TCP), this.remote));
+        assertRefused(Set.of(StandardError.RPC_INVALID_ARGUMENTS), () -> head(local.client(), "not a domain"));
+        assertRefused(Set.of(StandardError.NOT_FOUND), () -> head(local.client(), "nobody.invalid"));
+    }
+
+    private static TransparencyHead head(SocialboxClient caller, String domain)
+    {
+        return caller.call(StandardMethod.TRANSPARENCY_GET_HEAD, AbstractMethods.parameters("domain", domain), TransparencyHead.class);
     }
 
     private static TransparencyProof proof(SocialboxClient caller, PeerAddress peer, long knownSize)

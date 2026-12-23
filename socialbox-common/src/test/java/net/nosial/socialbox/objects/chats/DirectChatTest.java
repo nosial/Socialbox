@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class DirectChatTest
 {
@@ -50,6 +52,25 @@ public class DirectChatTest
 
         assertEquals(DirectChat.MAX_EPOCH_KEYS, chat.candidates(2).size());
         assertEquals(chat, chat.withKey(2, key(10)));
+    }
+
+    @Test
+    public void testReplacedKeysAreDeletedForGood()
+    {
+        long now = 100 * DirectChat.KEEP_REPLACED_MILLIS;
+        long old = now - DirectChat.KEEP_REPLACED_MILLIS - 1;
+        DirectChat chat = new DirectChat(UUID.randomUUID(), PEER, List.of(new DirectChat.DirectKey(1, key(1), 1), new DirectChat.DirectKey(2, key(2), old),
+                new DirectChat.DirectKey(3, key(3), now)), DirectChat.ACTIVE, true, 0, null);
+        DirectChat kept = chat.withoutOldKeys(now);
+        assertEquals(List.of(2L, 3L), kept.keys().stream().map(DirectChat.DirectKey::epoch).toList(), "epoch 2 was replaced only now");
+        assertSame(kept, kept.withoutOldKeys(now));
+
+        assertTrue(chat.merge(kept).candidates(1).isEmpty());
+        assertTrue(kept.merge(chat).candidates(1).isEmpty());
+        assertEquals(old, kept.merge(chat).keys().getFirst().taken());
+
+        DirectChat idle = new DirectChat(UUID.randomUUID(), PEER, List.of(new DirectChat.DirectKey(1, key(1), 1)), DirectChat.ACTIVE, true, 0, null);
+        assertSame(idle, idle.withoutOldKeys(now));
     }
 
     @Test

@@ -1,9 +1,18 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import java.util.Map;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.enums.chats.ChatMessageType;
+import net.nosial.socialbox.enums.spaces.SpaceJoin;
+import net.nosial.socialbox.enums.spaces.SpacePosting;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.chats.ChatChanges;
@@ -27,6 +36,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Servers(home = FunctionSet.CHATS)
 public class ChatsMessagesTest extends ChatTestSupport
 {
+    @Test
+    public void testSlowModeAnswersARetry()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        ChatSettings slow = new ChatSettings("Slow", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 60, true, true, true);
+        ChatAddress chat = alice.client().chats().create(uniqueName("slow"), slow).chat();
+        bob.client().chats().join(chat);
+        ChatContent content = ChatContent.text("Once");
+        ChatMessage message = ChatMessage.create(chat.toString(), bob.address(), ChatMessageType.MESSAGE, null, null, content,
+                bob.client().getSessionIdentity().signingKeyPair());
+        for(int i = 0; i < 2; i++)
+        {
+            ChatMessageView view = bob.client().call(StandardMethod.CHATS_SEND, AbstractMethods.parameters("chat", chat, "message", message, "content",
+                    ChatMessage.encode(content)), ChatMessageView.class);
+            assertEquals(message.messageUuid(), view.message().messageUuid());
+        }
+
+        assertError(StandardError.CHAT_SLOW_MODE, () -> bob.client().chats().send(chat, ChatContent.text("Twice"), null));
+        assertEquals(1, written(bob.client().chats().listHistory(chat, null, 10)).size());
+    }
+
     @Test
     public void testHistoryPages()
     {
@@ -113,5 +144,28 @@ public class ChatsMessagesTest extends ChatTestSupport
         ChatAddress ghost = ChatAddress.parse(chat.toString().replace(chat.name(), uniqueName("ghost")));
         assertThrows(SocialboxException.class, () -> bob.client().chats().send(ghost, ChatContent.text("Nobody"), null));
         assertTrue(written(alice.client().chats().listHistory(chat, null, 10)).isEmpty());
+    }
+
+    @Test
+    public void testOlderEditDoesNotReplaceNewer()
+    {
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().create(uniqueName("edits"), ChatSettings.group("Edits", null)).chat();
+        UUID sent = alice.client().chats().send(chat, ChatContent.text("First"), null).messageUuid();
+        SigningKeyPair session = alice.client().getIdentityKeyPair();
+        ChatContent olderContent = ChatContent.text("Older");
+        ChatMessage older = ChatMessage.create(chat.toString(), alice.address(), ChatMessageType.EDIT, sent, null, olderContent, session);
+        ChatContent newerContent = ChatContent.text("Newer");
+        ChatMessage unsigned = new ChatMessage(chat.toString(), Uuids.generate(), alice.address(), ChatMessageType.EDIT, sent, null,
+                Cryptography.hash(ChatMessage.encode(newerContent)), older.time() + 1, session.publicKey(), new byte[0]);
+        ChatMessage newer = new ChatMessage(unsigned.chat(), unsigned.messageUuid(), unsigned.author(), unsigned.type(), sent, null, unsigned.contentSha256(),
+                unsigned.time(), session.publicKey(), session.sign(unsigned.tbs()));
+        for(var edit : List.of(Map.entry(newer, newerContent), Map.entry(older, olderContent)))
+        {
+            alice.client().call(StandardMethod.CHATS_SEND, AbstractMethods.parameters("chat", chat, "message", edit.getKey(), "content",
+                    ChatMessage.encode(edit.getValue())), ChatMessageView.class);
+        }
+
+        assertEquals("Newer", written(alice.client().chats().listHistory(chat, null, 10)).getFirst().content().text());
     }
 }

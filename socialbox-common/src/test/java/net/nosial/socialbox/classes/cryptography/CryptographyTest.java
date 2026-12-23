@@ -28,11 +28,20 @@ import java.util.HexFormat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CryptographyTest
 {
     private static final HexFormat HEX = HexFormat.of();
+
+    @Test
+    public void testMalformedMlKemKeyIsRefused()
+    {
+        byte[] raw = KeyExchangeKeyPair.generate().publicKey().raw().clone();
+        Arrays.fill(raw, 32, 35, (byte) 0xFF);
+        assertThrows(RuntimeException.class, () -> Cryptography.encapsulate(new TypedKey(Algorithm.X25519_MLKEM768, raw)));
+    }
 
     @Test
     public void testMlDsaVectorAndSignatures()

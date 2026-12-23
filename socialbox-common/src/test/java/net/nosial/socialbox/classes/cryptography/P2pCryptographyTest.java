@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.objects.p2p.P2pMediaSeal;
 import static net.nosial.socialbox.ErrorAssert.assertCryptography;
 
 import net.nosial.socialbox.enums.p2p.P2pEnvelopeType;
@@ -102,13 +103,38 @@ public class P2pCryptographyTest
     }
 
     @Test
+    public void forwardedFramesAreTheSendersOwn()
+    {
+        SigningKeyPair alice = Cryptography.generateSigningKeyPair();
+        SigningKeyPair forwarder = Cryptography.generateSigningKeyPair();
+        UUID call = UUID.randomUUID();
+        List<byte[]> frames = List.of(new byte[]{1}, new byte[]{2, 2}, new byte[]{3, 3, 3});
+        P2pMediaSeal seal = P2pCryptography.sealMedia(SCOPE, call, 7, 100, frames, alice);
+        assertTrue(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), seal));
+        assertTrue(P2pCryptography.isListed(seal, 102, frames.get(2)));
+        assertTrue(P2pCryptography.isListed(seal, 100, frames.get(0)));
+
+        assertFalse(P2pCryptography.isListed(seal, 101, new byte[]{9}));
+        assertFalse(P2pCryptography.isListed(seal, 101, frames.get(0)));
+        assertFalse(P2pCryptography.isListed(seal, 99, frames.get(0)));
+        assertFalse(P2pCryptography.isListed(seal, 103, frames.get(2)));
+
+        assertFalse(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), P2pCryptography.sealMedia(SCOPE, call, 7, 100, frames, forwarder)));
+        assertFalse(P2pCryptography.verifyMedia(SCOPE, UUID.randomUUID(), alice.publicKey(), seal));
+        assertFalse(P2pCryptography.verifyMedia("#lounge@coffee.com", call, alice.publicKey(), seal));
+        assertFalse(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), new P2pMediaSeal(8, 100, seal.digests(), seal.signature())));
+        assertFalse(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), new P2pMediaSeal(7, 101, seal.digests(), seal.signature())));
+        assertFalse(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), new P2pMediaSeal(7, 100, new byte[5], seal.signature())));
+
+        assertEquals(103, seal.next());
+    }
+
+    @Test
     public void shapesAreChecked()
     {
         SigningKeyPair alice = Cryptography.generateSigningKeyPair();
         UUID call = UUID.randomUUID();
-        // Session descriptions are protocol text whose lines end in CRLF, never a label
         assertTrue(P2pSignal.create(SCOPE, call, P2pSignalType.OFFER, ALICE, BOB, alice.publicKey(), 1, offer(SDP), alice).isWellFormed());
-        // A directed type names its device, a broadcast type names none, and a ring carries a call key
         assertFalse(P2pSignal.create(SCOPE, call, P2pSignalType.OFFER, ALICE, null, null, 1, offer(SDP), alice).isWellFormed());
         assertFalse(P2pSignal.create(SCOPE, call, P2pSignalType.HANGUP, ALICE, BOB, alice.publicKey(), 1, null, alice).isWellFormed());
         assertFalse(P2pSignal.create(SCOPE, call, P2pSignalType.RING, ALICE, null, null, 1, null, alice).isWellFormed());

@@ -7,8 +7,12 @@ import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.InformationField;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -85,6 +89,28 @@ public class SettingsTest extends SocialboxTestCase
         assertError(StandardError.INCORRECT_ANSWER, () -> client.settings().deletePassword("first password"));
         assertTrue(client.settings().deletePassword("second password"));
         assertTrue(this.signIn(user.identity()).getSessionInfo().authenticated());
+    }
+
+    @Test
+    public void testFirstPasswordIsSetOnce()
+    {
+        TestUser user = this.register("passwords", this.home);
+        List<SocialboxClient> sessions = List.of(user.client(), this.signIn(user.identity()));
+        List<Boolean> outcomes = parallel(sessions.size(), index ->
+        {
+            try
+            {
+                return sessions.get(index).settings().setPassword("password " + index);
+            }
+            catch(SocialboxException e)
+            {
+                assertEquals(StandardError.CONFLICT, e.getError(), e.getMessage());
+                return false;
+            }
+        });
+        assertEquals(1, outcomes.stream().filter(set -> set).count());
+
+        assertTrue(user.client().settings().deletePassword("password " + outcomes.indexOf(true)));
     }
 
     @Test

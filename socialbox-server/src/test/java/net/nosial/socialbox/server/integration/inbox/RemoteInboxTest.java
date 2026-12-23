@@ -14,6 +14,7 @@ import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -113,6 +114,26 @@ public class RemoteInboxTest extends SocialboxTestCase
 
             return null;
         });
+    }
+
+    @Test
+    public void testReadReceiptAcrossDomains()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        SendResult sent = alice.client().inbox().send(MailDraft.mail(List.of(bob.address()), "Read me", "Please").withReadReceipt(true));
+
+        MailboxEntry atBob = eventually(() -> bob.client().inbox().sync(), entries -> !entries.isEmpty()).getFirst();
+        assertTrue(bob.client().inbox().sendReadReceipt(bob.client().inbox().open(atBob)));
+        assertFalse(bob.client().inbox().sendReadReceipt(bob.client().inbox().open(atBob)));
+
+        MailboxEntry own = eventually(() -> alice.client().inbox().sync().stream().filter(entry -> sent.sentDeliveryUuid().equals(entry.item().deliveryUuid()))
+                .findFirst().orElse(null), entry -> entry != null);
+        eventually(() ->
+        {
+            alice.client().inbox().sync();
+            return alice.client().inbox().getReadReceipts(own).read();
+        }, read -> read.containsKey(bob.address().toString()));
     }
 
     @Test

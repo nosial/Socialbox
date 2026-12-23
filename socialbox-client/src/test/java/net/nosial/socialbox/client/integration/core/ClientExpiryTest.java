@@ -35,15 +35,13 @@ public class ClientExpiryTest extends SocialboxTestCase
         a.rotateRootSecret(List.of());
         b.requireKeyRing();
 
-        // With fresh heartbeats nobody is excluded
         b.maintainSessions();
         assertTrue(a.maintainSessions().isEmpty());
 
-        // B's heartbeat is two hours old (as if B had been offline), and the account's lifetime is one hour
-        a.sync().put(SyncMethods.SETTINGS, "session_lifetime", "3600000".getBytes(StandardCharsets.UTF_8));
+        a.sync().put(SyncMethods.SETTINGS, "session_lifetime", "259200000".getBytes(StandardCharsets.UTF_8));
         AccountState state = a.resolveOwnState();
         a.sync().put(SyncMethods.SESSIONS, bIdentity.signingKeyPair().publicKey().toString(),
-                Codec.encode(Encoding.MSGPACK, backdated(user, bIdentity.signingKeyPair(), state.getHead(), 2 * 3_600_000L)));
+                Codec.encode(Encoding.MSGPACK, backdated(user, bIdentity.signingKeyPair(), state.getHead(), 4 * 86_400_000L)));
 
         List<TypedKey> excluded = a.maintainSessions();
         assertEquals(List.of(bIdentity.signingKeyPair().publicKey()), excluded);
@@ -62,34 +60,22 @@ public class ClientExpiryTest extends SocialboxTestCase
         SessionIdentity bIdentity = SessionIdentity.generate(user.address());
         a.settings().appendAccountLog(List.of(user.identity().addSession(a.resolveOwnState(), bIdentity)));
         a.rotateRootSecret(List.of());
-        a.sync().put(SyncMethods.SETTINGS, "session_lifetime", "3600000".getBytes(StandardCharsets.UTF_8));
+        a.sync().put(SyncMethods.SETTINGS, "session_lifetime", "259200000".getBytes(StandardCharsets.UTF_8));
         AccountState state = a.resolveOwnState();
 
-        // B never wrote a heartbeat; a fresh one signed by someone else must not keep it alive (B was added just now,
-        // so it is not stale either way. This checks that the forged heartbeat is simply ignored)
         Heartbeat forged = backdated(user, SigningKeyPair.generate(), state.getHead(), 0);
         a.sync().put(SyncMethods.SESSIONS, bIdentity.signingKeyPair().publicKey().toString(), Codec.encode(Encoding.MSGPACK,
                 new Heartbeat(forged.address(), bIdentity.signingKeyPair().publicKey(), forged.label(), forged.lastActive(), forged.logSeq(),
-                        forged.logHash(), forged.sync(), bIdentity.signingKeyPair().publicKey(), forged.signature())));
+                        forged.logHash(), forged.sync(), null, false, bIdentity.signingKeyPair().publicKey(), forged.signature())));
         assertTrue(a.maintainSessions().isEmpty());
     }
 
-    /**
-     * Creates a valid session heartbeat for the specified user with its last-active timestamp moved into the past by the
-     * given age.
-     *
-     * @param user The test user whose account address is used for the heartbeat.
-     * @param session The session key pair used as the heartbeat signing key.
-     * @param head The account log head to include in the heartbeat.
-     * @param age The number of milliseconds to subtract from the freshly created heartbeat's last-active time.
-     * @return A signed heartbeat with a backdated last-active timestamp.
-     */
     private static Heartbeat backdated(TestUser user, SigningKeyPair session, AccountLogHead head, long age)
     {
-        Heartbeat fresh = Heartbeat.create(user.address(), session, "Phone", head, java.util.List.of());
+        Heartbeat fresh = Heartbeat.create(user.address(), session, "Phone", head, java.util.List.of(), null, false);
         Heartbeat unsigned = new Heartbeat(fresh.address(), fresh.signingKey(), fresh.label(), fresh.lastActive() - age, fresh.logSeq(),
-                fresh.logHash(), fresh.sync(), fresh.signer(), new byte[0]);
+                fresh.logHash(), fresh.sync(), null, false, fresh.signer(), new byte[0]);
         return new Heartbeat(unsigned.address(), unsigned.signingKey(), unsigned.label(), unsigned.lastActive(), unsigned.logSeq(),
-                unsigned.logHash(), unsigned.sync(), unsigned.signer(), session.sign(unsigned.tbs()));
+                unsigned.logHash(), unsigned.sync(), null, false, unsigned.signer(), session.sign(unsigned.tbs()));
     }
 }

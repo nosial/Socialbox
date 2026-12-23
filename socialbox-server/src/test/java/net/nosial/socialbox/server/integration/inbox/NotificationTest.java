@@ -51,6 +51,21 @@ public class NotificationTest extends SocialboxTestCase
     }
 
     @Test
+    public void testBlockedAccountsDoNotNotify()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser carol = this.register("carol", this.home);
+        BoardAddress board = alice.client().boards().create(uniqueName("blocked"), BoardSettings.community("Blocked", null)).board();
+        BoardItemView post = alice.client().boards().post(board, "Anyone?", null, List.of());
+        alice.client().contacts().block(john.address());
+        john.client().boards().comment(board, post, "Me");
+        carol.client().boards().comment(board, post, "Me too");
+        assertEquals(List.of(carol.address().toString()), names(this.awaitNotification(alice, threadOf(board, post))));
+        assertEquals(2, alice.client().boards().getItems(board, List.of(post.item().itemUuid())).getFirst().comments(), "the board keeps both");
+    }
+
+    @Test
     public void testRemoteParticipantIsNotified()
     {
         TestUser alice = this.register("alice", this.home);
@@ -105,5 +120,22 @@ public class NotificationTest extends SocialboxTestCase
         Thread.sleep(6_000);
         alice.client().notifications().sync();
         assertTrue(this.notifications(alice, threadOf(board, post)).isEmpty());
+    }
+
+    @Test
+    public void testMentionsReachOnlyThoseWhoTookPart() throws InterruptedException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        TestUser stranger = this.register("stranger", this.home);
+        BoardAddress board = alice.client().boards().create(uniqueName("named"), BoardSettings.community("Named", null)).board();
+        john.client().boards().post(board, "Hello", null, List.of());
+        BoardItemView post = alice.client().boards().post(board, "Plans", "What do you say, " + john.address() + " and " + stranger.address() + "?", List.of());
+
+        NotificationEntry entry = this.awaitNotification(john, threadOf(board, post));
+        assertEquals("boards.mention", entry.content().category());
+        assertEquals(List.of(alice.address().toString()), names(entry));
+        assertEquals(post.item().itemUuid(), entry.content().link().itemUuid());
+        assertTrue(this.notifications(stranger, threadOf(board, post)).isEmpty(), "A board does not reach people who never used it");
     }
 }

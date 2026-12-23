@@ -8,6 +8,7 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.server.DnsRecord;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -156,6 +157,15 @@ public final class TestServers
     private static byte[] seed(String domain, String purpose)
     {
         return Cryptography.hash(("socialbox test administrator " + domain + " " + purpose).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static ServerResolver withSilent(String domain)
+    {
+        ServerResolver resolver = new ServerResolver(name -> List.of());
+        resolver.loadMocks(Path.of(System.getProperty(MOCKS_PROPERTY, DEFAULT_MOCKS)));
+        DnsRecord record = resolver.resolveRecord(domain);
+        resolver.addMock(domain, new DnsRecord("127.0.0.1", 1, false, record.crypto(), record.keys()).toString());
+        return resolver;
     }
 
     public static synchronized void installDnsMocks()

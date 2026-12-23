@@ -15,16 +15,14 @@ import net.nosial.socialbox.objects.protocol.Envelope;
 import net.nosial.socialbox.objects.protocol.EnvelopeHeader;
 import net.nosial.socialbox.objects.protocol.SealedEnvelope;
 import net.nosial.socialbox.objects.protocol.SessionKeys;
+import net.nosial.socialbox.objects.protocol.TransportKey;
 import net.nosial.socialbox.objects.server.ServerHello;
 import org.junit.jupiter.api.Test;
 
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,8 +46,8 @@ public class SessionTest
         ServerHello serverHello = this.serverHello(this.host);
         Session.Established established = Session.establish(this.clientHello, serverHello, this.clientEphemeral, this.identity, WINDOW, SKEW);
         SessionKeys serverKeys = SessionKeys.derive(established.transcript(), this.serverEncapsulation.secret());
-        assertArrayEquals(serverKeys.clientToServer(), established.session().getKeys().clientToServer());
-        assertArrayEquals(serverKeys.serverToClient(), established.session().getKeys().serverToClient());
+        assertArrayEquals(serverKeys.clientToServer(), established.session().getClientKey().at(1));
+        assertArrayEquals(serverKeys.serverToClient(), established.session().getServerKey().at(1));
 
         Envelope finish = Envelope.open(established.session().sealFinish(established.transcript()), serverKeys.clientToServer());
         assertEquals(EnvelopeType.FINISH, finish.header().type());
@@ -64,7 +62,7 @@ public class SessionTest
     @Test
     public void testAdvancePast()
     {
-        Session session = new Session(this.sessionUuid, SessionKeys.derive(new byte[32], new byte[32]), this.identity, 10, WINDOW, SKEW);
+        Session session = new Session(this.sessionUuid, new TransportKey(0, new byte[32]), new TransportKey(0, new byte[32]), this.identity, 10, WINDOW, SKEW);
         assertTrue(session.advancePast(5000));
         assertTrue(session.advancePast(4000));
         assertTrue(session.advancePast(5000));
@@ -72,6 +70,7 @@ public class SessionTest
         assertEquals(5001, session.sealMessages(new byte[0]).header().seq());
         assertFalse(session.advancePast(-1));
         assertFalse(session.advancePast(Long.MAX_VALUE));
+        assertFalse(session.advancePast((TransportKey.MAX_SKIPPED + 2L) * TransportKey.EPOCH_LENGTH), "the server would make this client derive keys without end");
         assertEquals(5001, session.getSeq());
     }
 
@@ -80,7 +79,7 @@ public class SessionTest
     {
         Session.Established established = Session.establish(this.clientHello, this.serverHello(this.host), this.clientEphemeral, this.identity, WINDOW, SKEW);
         Session session = established.session();
-        SessionKeys keys = session.getKeys();
+        SessionKeys keys = new SessionKeys(session.getClientKey().at(1), session.getServerKey().at(1));
 
         byte[] body = new byte[]{1, 2, 3};
         SealedEnvelope request = session.sealMessages(body);
@@ -105,6 +104,41 @@ public class SessionTest
 
         SealedEnvelope otherKey = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, 5), keys.clientToServer(), new byte[0], null);
         assertCryptography(() -> session.open(otherKey));
+    }
+
+    @Test
+    public void testKeysMoveOnOnlyWithGenuineEnvelopes()
+    {
+        TransportKey server = new TransportKey(0, new byte[32]);
+        Session session = new Session(this.sessionUuid, new TransportKey(0, new byte[32]), server, null, 0, WINDOW, SKEW);
+        long far = 5L * TransportKey.EPOCH_LENGTH;
+        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, far);
+        assertCryptography(() -> session.open(Envelope.seal(header, Cryptography.randomBytes(32), new byte[0], null)));
+        assertEquals(0, server.getEpoch(), "a forged envelope never deletes a key");
+
+        session.open(Envelope.seal(header, new TransportKey(0, new byte[32]).at(far), new byte[0], null));
+        assertEquals(5, server.getEpoch());
+        long before = far - 1;
+        session.open(Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, before), new TransportKey(0, new byte[32]).at(before), new byte[0], null));
+        assertCryptography(() -> session.open(Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, 1), new byte[32], new byte[0], null)));
+    }
+
+    @Test
+    public void testWindowReachesAsFarAsTheKeys()
+    {
+        Session session = new Session(this.sessionUuid, new TransportKey(0, new byte[32]), new TransportKey(0, new byte[32]), null, 0, WINDOW, SKEW);
+        long highest = 3L * TransportKey.EPOCH_LENGTH;
+        session.open(this.fromServer(highest));
+        session.open(this.fromServer(highest - TransportKey.EPOCH_LENGTH + 1));
+        assertThrows(IllegalArgumentException.class, () -> session.open(this.fromServer(highest - TransportKey.EPOCH_LENGTH)));
+        long last = highest + TransportKey.EPOCH_LENGTH - 1;
+        session.open(this.fromServer(last));
+        session.open(this.fromServer(last - TransportKey.EPOCH_LENGTH + 2));
+    }
+
+    private SealedEnvelope fromServer(long seq)
+    {
+        return Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, seq), new TransportKey(0, new byte[32]).at(seq), new byte[0], null);
     }
 
     /**

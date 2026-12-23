@@ -168,11 +168,13 @@ public class BoardTest extends SocialboxTestCase
         assertEquals(BoardMode.BROADCAST, john.client().boards().resolve(personal).settings().mode());
         alice.client().boards().invite(personal, john.address(), List.of(SpacePermission.POST));
         john.client().boards().join(personal);
+        assertTrue(john.client().boards().listSubscriptions().stream().anyMatch(subscription -> subscription.board().equals(personal)), "a joined board is not followed");
         BoardItemView guest = john.client().boards().post(personal, "Guest post", null, List.of());
         assertEquals(john.address(), guest.item().author());
         assertEquals(SpaceRole.ADMIN, alice.client().boards().getState(personal).roleOf(john.address()));
 
         BoardAddress community = alice.client().boards().create(uniqueName("misc"), BoardSettings.community("Misc", null)).board();
+        assertTrue(alice.client().boards().listSubscriptions().stream().anyMatch(subscription -> subscription.board().equals(community)), "a created board is not followed");
         john.client().boards().post(community, "Second board", null, List.of());
         john.client().boards().subscribe(personal);
         john.client().boards().subscribe(community);

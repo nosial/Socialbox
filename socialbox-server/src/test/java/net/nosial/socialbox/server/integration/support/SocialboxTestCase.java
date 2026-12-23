@@ -397,6 +397,16 @@ public abstract class SocialboxTestCase
                 .filter(entry -> entry.content() != null && category.equals(entry.content().category())).findFirst().orElseThrow();
     }
 
+    protected NotificationEntry awaitAlert(TestUser user, String category)
+    {
+        return eventually(() ->
+        {
+            user.client().notifications().syncAlerts();
+            return user.client().notifications().listAlerts();
+        }, alerts -> alerts.stream().anyMatch(alert -> category.equals(alert.content().category())), 20_000).stream()
+                .filter(alert -> category.equals(alert.content().category())).findFirst().orElseThrow();
+    }
+
     protected static UUID minutesAgo(int minutes)
     {
         UUID now = Uuids.generate();

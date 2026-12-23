@@ -32,21 +32,26 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 public class HttpTransportTest
 {
     private final byte[] clientToServer = Cryptography.randomBytes(Cryptography.KEY_LENGTH);
     private final byte[] serverToClient = Cryptography.randomBytes(Cryptography.KEY_LENGTH);
     private final AtomicReference<String> mode = new AtomicReference<>("ok");
+    private final CountDownLatch hanging = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
     private HttpServer server;
     private HttpTransport transport;
 
@@ -125,27 +130,43 @@ public class HttpTransportTest
         assertEquals(StandardError.RPC_BAD_REQUEST, tampered.getError());
     }
 
-    /**
-     * Answers GET /info.
-     *
-     * @param exchange The exchange.
-     * @throws IOException If writing fails.
-     */
+    @Test
+    public void testClosingEndsARequestInFlight() throws InterruptedException
+    {
+        this.mode.set("hang");
+        try
+        {
+            Thread.ofVirtual().start(() -> assertThrows(RuntimeException.class, this.transport::getInformation));
+            this.hanging.await();
+            assertTimeoutPreemptively(Duration.ofSeconds(5), this.transport::close);
+        }
+        finally
+        {
+            this.release.countDown();
+        }
+    }
+
     private void info(HttpExchange exchange) throws IOException
     {
+        if(this.mode.get().equals("hang"))
+        {
+            this.hanging.countDown();
+            try
+            {
+                this.release.await();
+            }
+            catch(InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }
+
         SigningKeyPair host = SigningKeyPair.generate();
         ServerInfo information = ServerInfo.create("example.com", CryptographyParameters.DEFAULT,
                 List.of(new HostKey(host.publicKey(), 0)), List.of(TransportType.HTTP), List.of(), ServerProperty.defaults(), null, host, List.of());
         this.respond(exchange, 200, Map.of(HttpHeader.CONTENT_TYPE.getName(), Protocol.CONTENT_TYPE_JSON), Codec.encode(Encoding.JSON, information));
     }
 
-    /**
-     * Answers POST / in mode rpc like a server would. It rebuilds the header from the request headers, opens the payload against
-     * it and seals the answer.
-     *
-     * @param exchange The exchange.
-     * @throws IOException If reading or writing fails.
-     */
     private void rpc(HttpExchange exchange) throws IOException
     {
         byte[] payload = exchange.getRequestBody().readAllBytes();
@@ -190,14 +211,6 @@ public class HttpTransportTest
         }
     }
 
-    /**
-     * Answers with a transport error.
-     *
-     * @param exchange The exchange.
-     * @param error The error.
-     * @param headers Extra headers.
-     * @throws IOException If writing fails.
-     */
     private void error(HttpExchange exchange, StandardError error, Map<String, String> headers) throws IOException
     {
         Map<String, String> all = new LinkedHashMap<>(headers);
@@ -206,15 +219,6 @@ public class HttpTransportTest
         this.respond(exchange, error.getHttpStatus(), all, Codec.encode(Encoding.JSON, new TransportError(error.getCode(), error.name(), 0, null)));
     }
 
-    /**
-     * Writes a response.
-     *
-     * @param exchange The exchange.
-     * @param status The status.
-     * @param headers The headers.
-     * @param body The body, null for none.
-     * @throws IOException If writing fails.
-     */
     private void respond(HttpExchange exchange, int status, Map<String, String> headers, byte[] body) throws IOException
     {
         headers.forEach((name, value) -> exchange.getResponseHeaders().add(name, value));

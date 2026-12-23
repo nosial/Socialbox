@@ -19,11 +19,10 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.sync.SyncWrite;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.function.Executable;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.boards.BoardSort;
@@ -58,28 +57,23 @@ public class MaliciousClientTest extends SocialboxTestCase
         SocialboxClient client = user.client();
         AccountState state = client.resolveOwnState();
         List<byte[]> secrets = client.requireKeyRing().getSecrets();
-        byte[] secret = SyncCryptography.generateRootSecret();
+        SyncCryptography.Secrets secret = SyncCryptography.Secrets.generate();
         long number = state.getCurrentGeneration().number() + 1;
         TypedKey self = client.getIdentityKeyPair().publicKey();
-        TypedKey encryptionKey = SyncCryptography.encryptionKeyPair(user.address(), number, secret).publicKey();
-        List<byte[]> all = new ArrayList<>(secrets);
-        all.add(secret);
         KeyBox ownBox = SyncCryptography.sealKeyBox(user.address(), self, client.getSessionIdentity().kexKeyPair().publicKey(), number, secret);
         KeyBox accountBox = SyncCryptography.sealKeyBox(user.address(), state.getAccountKexKey(), state.getAccountKexKey(), number, secret);
 
-        AccountLogEntry stranger = AccountLogEntry.create(state, user.address(), AccountLogEntryType.GENERATION, encryptionKey, null,
-                List.of(self), IdentityFile.generate(user.address()).accountKeyPair());
+        AccountLogEntry stranger = SyncCryptography.generationEntry(state, user.address(), user.address(), secret, List.of(self), 0,
+                IdentityFile.generate(user.address()).accountKeyPair());
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(stranger), List.of(ownBox, accountBox)));
 
-        AccountLogEntry valid = AccountLogEntry.create(state, user.address(), AccountLogEntryType.GENERATION, encryptionKey, null, List.of(self),
-                client.getIdentityKeyPair());
+        AccountLogEntry valid = SyncCryptography.generationEntry(state, user.address(), user.address(), secret, List.of(self), 0, client.getIdentityKeyPair());
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(valid), List.of(ownBox)));
         KeyBox outsider = SyncCryptography.sealKeyBox(user.address(), SessionIdentity.generate(user.address()).signingKeyPair().publicKey(),
                 state.getAccountKexKey(), number, secret);
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(valid), List.of(ownBox, accountBox, outsider)));
 
-        KeyBox shortBox = SyncCryptography.sealKeyBox(user.address(), self, client.getSessionIdentity().kexKeyPair().publicKey(), number - 1,
-                secrets.getLast());
+        KeyBox shortBox = SyncCryptography.sealKeyBox(user.address(), self, client.getSessionIdentity().kexKeyPair().publicKey(), number - 1, secret);
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(valid), List.of(shortBox, accountBox)));
 
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(
@@ -87,11 +81,11 @@ public class MaliciousClientTest extends SocialboxTestCase
 
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(valid), List.of(ownBox, accountBox)));
         assertError(StandardError.ACCOUNT_LOG_INVALID, () -> client.settings().appendAccountLog(List.of(valid), List.of(ownBox, accountBox),
-                SyncCryptography.sealRootLink(user.address(), number - 1, secret, secrets.getLast())));
+                SyncCryptography.sealRootLink(user.address(), number - 1, secret.root(), secrets.getLast(), user.address(), Map.of())));
 
         assertEquals(state.getSeq(), client.resolveOwnState().getSeq());
-        client.settings().appendAccountLog(List.of(valid), List.of(ownBox, accountBox), SyncCryptography.sealRootLink(user.address(), number, secret,
-                secrets.getLast()));
+        client.settings().appendAccountLog(List.of(valid), List.of(ownBox, accountBox), SyncCryptography.sealRootLink(user.address(), number, secret.root(),
+                secrets.getLast(), user.address(), Map.of()));
         assertEquals(number, client.resolveOwnState().getCurrentGeneration().number());
     }
 
@@ -193,9 +187,6 @@ public class MaliciousClientTest extends SocialboxTestCase
         }
     }
 
-    /**
-     * Revisions at the ends of the range never pass for the revision a record has (core section 13.3).
-     */
     @Test
     public void testRevisionExtremes()
     {
@@ -220,10 +211,6 @@ public class MaliciousClientTest extends SocialboxTestCase
         assertEquals(1, user.client().sync().list(0, null).items().size());
     }
 
-    /**
-     * Addresses are folded before anything else, so any spelling of one reaches the same account and none registers a
-     * second one (core section 2.3).
-     */
     @Test
     public void testAddressSpellingsAreOneAccount()
     {
@@ -238,15 +225,11 @@ public class MaliciousClientTest extends SocialboxTestCase
                 .anyMatch(entry -> entry.summary() != null && "Loud".equals(entry.summary().subject())));
     }
 
-    /**
-     * Pages and cursors outside any sensible range are refused or answered empty, and no page is longer than the
-     * server's advertised max_page however much is asked for (core section 6.6).
-     */
     @Test
     public void testPagingExtremes()
     {
         TestUser alice = this.register("pages", this.home);
-        long maxPage = alice.client().getServer().information().getProperty(ServerProperty.MAX_PAGE);
+        long maxPage = ProtocolConstant.MAX_PAGE.getValue();
         BoardAddress board = alice.client().boards().create(uniqueName("pages"), BoardSettings.community("Pages", null)).board();
         alice.client().boards().post(board, "One", "First", List.of());
 

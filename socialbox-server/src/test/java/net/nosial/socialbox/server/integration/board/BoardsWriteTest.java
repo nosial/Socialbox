@@ -1,7 +1,16 @@
 package net.nosial.socialbox.server.integration.board;
 
+import java.util.HashSet;
+import java.util.Set;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.Capnp;
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.boards.BoardItemType;
+import net.nosial.socialbox.objects.boards.BoardContent;
+import net.nosial.socialbox.objects.boards.BoardItem;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -15,6 +24,7 @@ import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -115,6 +125,54 @@ public class BoardsWriteTest extends SocialboxTestCase
         assertEquals(0, counted.downvotes());
     }
 
+    @Test
+    public void testOlderEditDoesNotReplaceNewer()
+    {
+        TestUser alice = this.register("alice", this.home);
+        BoardAddress board = this.board(alice);
+        BoardItemView post = alice.client().boards().post(board, "First words", null, List.of());
+        SigningKeyPair session = alice.client().getIdentityKeyPair();
+        UUID root = post.item().itemUuid();
+
+        BoardContent olderContent = BoardContent.of("Older words", null, null);
+        BoardContent newerContent = BoardContent.of("Newer words", null, null);
+        BoardItem older = BoardItem.create(board, BoardItemType.EDIT, root, root, alice.address(), olderContent, session);
+        BoardItem unsigned = new BoardItem(board, Uuids.generate(), BoardItemType.EDIT, root, root, alice.address(), Cryptography.hash(BoardItem.encode(newerContent)),
+                older.time() + 1, session.publicKey(), new byte[0]);
+        BoardItem newer = new BoardItem(board, unsigned.itemUuid(), BoardItemType.EDIT, root, root, alice.address(), unsigned.contentSha256(), unsigned.time(),
+                session.publicKey(), session.sign(unsigned.tbs()));
+
+        assertEquals("Newer words", submit(alice.client(), board, newer, newerContent).content().title());
+        assertEquals("Newer words", submit(alice.client(), board, older, olderContent).content().title());
+        BoardItemView stored = alice.client().boards().getItems(board, List.of(root)).getFirst();
+        assertEquals("Newer words", stored.content().title());
+        assertTrue(alice.client().boards().verify(stored));
+    }
+
+    @Test
+    public void testItemIdListsAreBounded()
+    {
+        TestUser alice = this.register("alice", this.home);
+        BoardAddress board = this.board(alice);
+        UUID item = alice.client().boards().post(board, "Asked for", null, List.of()).item().itemUuid();
+        long max = ProtocolConstant.MAX_PAGE.getValue();
+        List<UUID> tooMany = new ArrayList<>();
+        for(long i = 0; i <= max; i++)
+        {
+            tooMany.add(UUID.randomUUID());
+        }
+
+        assertError(StandardError.LIMIT_EXCEEDED, () -> alice.client().boards().getItems(board, tooMany));
+        assertError(StandardError.LIMIT_EXCEEDED, () -> alice.client().boards().getMyVotes(board, tooMany));
+        assertEquals(1, alice.client().boards().getItems(board, List.of(item)).size());
+    }
+
+    private static BoardItemView submit(SocialboxClient author, BoardAddress board, BoardItem item, BoardContent content)
+    {
+        return author.forDomain(board.domain()).call(StandardMethod.BOARDS_SEND, AbstractMethods.parameters("board", board, "item", item, "content",
+                Capnp.encode(content)), BoardItemView.class);
+    }
+
     private BoardAddress board(TestUser owner)
     {
         return owner.client().boards().create(uniqueName("votes"), BoardSettings.community("Votes", null)).board();
@@ -124,5 +182,43 @@ public class BoardsWriteTest extends SocialboxTestCase
     {
         return voter.forDomain(board.domain()).call(StandardMethod.BOARDS_VOTE, AbstractMethods.parameters("board", board, "vote", vote),
                 BoardItemView.class);
+    }
+
+    @Test
+    public void testCommentsOfOneMomentAreAllListed()
+    {
+        TestUser alice = this.register("alice", this.home);
+        BoardAddress board = this.board(alice);
+        UUID root = alice.client().boards().post(board, "Busy", null, List.of()).item().itemUuid();
+        SigningKeyPair session = alice.client().getIdentityKeyPair();
+        long time = System.currentTimeMillis();
+        for(int i = 0; i < 5; i++)
+        {
+            BoardContent content = BoardContent.of(null, "Comment " + i, null);
+            BoardItem unsigned = new BoardItem(board, Uuids.generate(), BoardItemType.COMMENT, root, root, alice.address(), Cryptography.hash(BoardItem.encode(content)),
+                    time, session.publicKey(), new byte[0]);
+            submit(alice.client(), board, new BoardItem(board, unsigned.itemUuid(), BoardItemType.COMMENT, root, root, alice.address(), unsigned.contentSha256(), time,
+                    session.publicKey(), session.sign(unsigned.tbs())), content);
+        }
+
+        Set<UUID> seen = new HashSet<>();
+        long after = 0;
+        UUID last = null;
+        for(int page = 0; page < 5; page++)
+        {
+            List<BoardItemView> comments = List.of(alice.client().call(StandardMethod.BOARDS_LIST_COMMENTS, AbstractMethods.parameters("board", board, "post_uuid", root,
+                    "after", after, "after_uuid", last, "limit", 2), BoardItemView[].class));
+            if(comments.isEmpty())
+            {
+                break;
+            }
+
+            comments.forEach(view -> assertTrue(seen.add(view.item().itemUuid()), "a comment is listed twice"));
+            after = comments.getLast().item().time();
+            last = comments.getLast().item().itemUuid();
+        }
+
+        assertEquals(5, seen.size());
+        assertEquals(5, alice.client().boards().listComments(board, root).size());
     }
 }

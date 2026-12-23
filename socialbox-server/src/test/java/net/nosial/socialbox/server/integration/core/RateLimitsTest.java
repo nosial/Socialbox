@@ -1,7 +1,5 @@
 package net.nosial.socialbox.server.integration.core;
 
-import net.nosial.socialbox.classes.UpdateStreams;
-import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
@@ -10,21 +8,16 @@ import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
-import net.nosial.socialbox.exceptions.RpcException;
 import net.nosial.socialbox.objects.Peer;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
-import net.nosial.socialbox.objects.updates.UpdateCursor;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Servers(FunctionSet.INBOX)

@@ -119,7 +119,9 @@ public class BoardsReadTest extends SocialboxTestCase
         List<BoardInfo> found = anonymous.boards().listDirectory(this.home, word, 1).items();
         assertEquals(List.of(shown), found.stream().map(BoardInfo::board).toList());
         assertTrue(anonymous.boards().listDirectory(this.home, word, 1_000).items().isEmpty());
-        assertEquals(List.of(shown), anonymous.boards().listDirectory(this.home, "%" + word + "_", 1).items().stream().map(BoardInfo::board).toList());
+        assertTrue(anonymous.boards().listDirectory(this.home, "%" + word + "_", 1).items().isEmpty(), "wildcards match only themselves");
+        BoardAddress underscored = alice.client().boards().create(uniqueName("a") + "_b", BoardSettings.community("Named", null)).board();
+        assertEquals(List.of(underscored), anonymous.boards().listDirectory(this.home, underscored.name(), 1).items().stream().map(BoardInfo::board).toList());
         assertCleanAnswer("a query of wildcards", () -> anonymous.boards().listDirectory(this.home, "%_%", 1));
     }
 

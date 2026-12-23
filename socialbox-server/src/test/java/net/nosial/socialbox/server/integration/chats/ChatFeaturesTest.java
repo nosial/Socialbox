@@ -76,7 +76,7 @@ public class ChatFeaturesTest extends ChatTestSupport
         bob.client().chats().send(chat, ChatContent.text("Done typing"), null);
         eventually(() -> alice.client().chats().getTypists(chat.toString()), typists -> !typists.contains(bob.address()) &&
                 typists.contains(carol.address()));
-        eventually(() -> alice.client().chats().getTypists(chat.toString()), List::isEmpty, alice.client().chats().typingTtl(chat.toString()) + 5_000);
+        eventually(() -> alice.client().chats().getTypists(chat.toString()), List::isEmpty, ProtocolConstant.CHATS_TYPING_TTL.getValue() + 5_000);
     }
 
     @Test
@@ -121,14 +121,14 @@ public class ChatFeaturesTest extends ChatTestSupport
         ChatMessageView served = alice.client().chats().getMessages(chat, List.of(hey.messageUuid())).getFirst();
         assertEquals(List.of(carol.address()), served.content().mentions());
 
-        NotificationEntry mention = this.awaitNotification(carol, "chats.mention");
+        NotificationEntry mention = this.awaitAlert(carol, "chats.mention");
         assertNotNull(mention.content().link());
         assertEquals(chat, mention.content().link().target());
 
         alice.client().contacts().block(bob.address());
         bob.client().chats().send(chat, ChatContent.text("Still here, " + alice.address()), null);
         carol.client().chats().send(chat, ChatContent.text("Ping " + alice.address()), null);
-        NotificationEntry forAlice = this.awaitNotification(alice, "chats.mention");
+        NotificationEntry forAlice = this.awaitAlert(alice, "chats.mention");
         assertTrue(forAlice.participants().stream().noneMatch(participant -> participant.address().contains(bob.address().toString())),
                 forAlice.participants().toString());
         assertTrue(alice.client().chats().listHistory(chat, null, 10).stream().anyMatch(view -> view.content() != null && view.content().text() != null &&

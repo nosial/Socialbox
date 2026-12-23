@@ -37,6 +37,7 @@ public class MaliciousChatTest extends ChatTestSupport
     }
 
     @Test
+    @Servers({FunctionSet.INBOX, FunctionSet.CHATS})
     public void testMalformedEnvelopes()
     {
         TestUser alice = this.register("alice", this.home);

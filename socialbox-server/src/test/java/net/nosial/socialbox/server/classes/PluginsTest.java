@@ -1,11 +1,19 @@
 package net.nosial.socialbox.server.classes;
 
+import net.nosial.socialbox.server.interfaces.MethodInterface;
+import net.nosial.socialbox.server.enums.ServerMethod;
+import net.nosial.socialbox.server.classes.rpc.RequestContext;
+import net.nosial.socialbox.server.annotations.RpcMethod;
+import net.nosial.socialbox.objects.methods.ReportsMethods;
+import net.nosial.socialbox.objects.methods.CoreMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.objects.Challenge;
 import net.nosial.socialbox.server.classes.configuration.PluginsConfiguration;
 import net.nosial.socialbox.server.interfaces.ChallengeProviderInterface;
 import net.nosial.socialbox.server.interfaces.MethodHandlerInterface;
+import net.nosial.socialbox.server.interfaces.PluginHttpHandlerInterface;
 import net.nosial.socialbox.server.interfaces.PluginInterface;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +34,7 @@ import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -122,6 +131,77 @@ public class PluginsTest
     }
 
     @Test
+    public void testProvidedMethodsTurnTheirFunctionSetOn(@TempDir Path directory) throws IOException
+    {
+        try
+        {
+            Configuration.initialize(Path.of("/nonexistent/socialbox.yml"));
+            assertNull(ServerMethod.of(StandardMethod.REPORTS_CREATE));
+            assertFalse(Configuration.getCapabilitiesConfiguration().advertised().contains(FunctionSet.REPORTS));
+            assertFalse(Configuration.getCapabilitiesConfiguration().asList().contains(FunctionSet.REPORTS));
+
+            Plugins.load(List.of(plugin("reports", registry -> registry.provideMethod(new ProvidedReports()))), List.of("reports"));
+            assertEquals(StandardMethod.REPORTS_CREATE, ServerMethod.of(StandardMethod.REPORTS_CREATE).getStandardMethod());
+            assertTrue(ServerMethod.definitions().contains(ServerMethod.of(StandardMethod.REPORTS_CREATE)));
+            assertTrue(Configuration.getCapabilitiesConfiguration().advertised().contains(FunctionSet.REPORTS));
+            assertNull(ServerMethod.of(StandardMethod.MANAGEMENT_LIST_REPORTS));
+
+            Path file = directory.resolve("socialbox.yml");
+            Files.writeString(file, "capabilities:\n  enabled: \"inbox\"\n");
+            Configuration.initialize(file);
+            assertNull(ServerMethod.of(StandardMethod.REPORTS_CREATE));
+            assertFalse(Configuration.getCapabilitiesConfiguration().advertised().contains(FunctionSet.REPORTS));
+        }
+        finally
+        {
+            Configuration.initialize(Path.of("/nonexistent/socialbox.yml"));
+        }
+    }
+
+    @Test
+    public void testAMethodIsProvidedOnceAndNeverTheServersOwn()
+    {
+        PluginInterface a = plugin("a", registry -> registry.provideMethod(new ProvidedReports()));
+        PluginInterface b = plugin("b", registry ->
+        {
+            registry.provideMethod(new ProvidedReports());
+            registry.provideMethod(new ProvidedPing());
+        });
+        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> Plugins.load(List.of(a, b), List.of("a", "b")));
+        assertTrue(failure.getMessage().contains("b provides reportsCreate, which is already provided"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("b provides ping, which the server implements itself"), failure.getMessage());
+        assertNull(Plugins.getMethod(StandardMethod.REPORTS_CREATE));
+
+        PluginInterface undeclared = plugin("c", registry -> registry.provideMethod(new Undeclared()));
+        assertThrows(IllegalStateException.class, () -> Plugins.load(List.of(undeclared), List.of("c")));
+    }
+
+    @Test
+    public void testRootPathsAreClaimedOnceAndNeverTheServersOwn()
+    {
+        PluginHttpHandlerInterface handler = request -> null;
+        PluginInterface a = plugin("a", registry -> registry.onHttp("bot", handler));
+        PluginInterface b = plugin("b", registry ->
+        {
+            for(String root : List.of("bot", "ping", "ws", "plugins", "", "a/b"))
+            {
+                registry.onHttp(root, handler);
+            }
+        });
+        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> Plugins.load(List.of(a, b), List.of("a", "b")));
+        assertTrue(failure.getMessage().contains("b claims the HTTP path /bot, which is already claimed"), failure.getMessage());
+        for(String root : List.of("ping", "ws", "plugins", "", "a/b"))
+        {
+            assertTrue(failure.getMessage().contains("b cannot claim the HTTP path /" + root + "\n") ||
+                    failure.getMessage().endsWith("b cannot claim the HTTP path /" + root), failure.getMessage());
+        }
+
+        Plugins.load(List.of(a), List.of("a"));
+        assertSame(handler, Plugins.getHttpRootHandler("bot"));
+        assertNull(Plugins.getHttpHandler("a"));
+    }
+
+    @Test
     public void testSessionFlagsHandlersChangeFlags()
     {
         Plugins.load(List.of(plugin("steps", registry -> registry.onSessionFlags((hello, account, registering, flags) ->
@@ -181,7 +261,6 @@ public class PluginsTest
 
         assertThrows(IllegalStateException.class, () -> Plugins.load(new PluginsConfiguration(directory.resolve("missing"), List.of("x"))));
 
-        // Nothing enabled needs no directory
         Plugins.load(new PluginsConfiguration(directory.resolve("missing"), List.of()));
     }
 
@@ -218,6 +297,35 @@ public class PluginsTest
         public void stop()
         {
             this.stopper.run();
+        }
+    }
+
+    @RpcMethod(value = StandardMethod.REPORTS_CREATE, external = true)
+    private static final class ProvidedReports implements MethodInterface<ReportsMethods.ReportsCreate, Boolean>
+    {
+        @Override
+        public Boolean execute(RequestContext context, ReportsMethods.ReportsCreate parameters)
+        {
+            return true;
+        }
+    }
+
+    @RpcMethod(StandardMethod.PING)
+    private static final class ProvidedPing implements MethodInterface<CoreMethods.Ping, Boolean>
+    {
+        @Override
+        public Boolean execute(RequestContext context, CoreMethods.Ping parameters)
+        {
+            return true;
+        }
+    }
+
+    private static final class Undeclared implements MethodInterface<ReportsMethods.ReportsCreate, Boolean>
+    {
+        @Override
+        public Boolean execute(RequestContext context, ReportsMethods.ReportsCreate parameters)
+        {
+            return true;
         }
     }
 

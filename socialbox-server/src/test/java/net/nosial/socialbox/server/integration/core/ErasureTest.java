@@ -1,5 +1,15 @@
 package net.nosial.socialbox.server.integration.core;
 
+import net.nosial.socialbox.enums.spaces.SpaceRole;
+import net.nosial.socialbox.enums.AuthorStatus;
+import net.nosial.socialbox.enums.chats.ChatServiceType;
+import net.nosial.socialbox.enums.chats.ChatEntryType;
+import net.nosial.socialbox.enums.boards.BoardEntryType;
+import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.boards.BoardSort;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import java.util.UUID;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
@@ -80,5 +90,43 @@ public class ErasureTest extends SocialboxTestCase
         TestUser user = this.register("keep", this.home);
         assertFalse(user.client().settings().cancelErase());
         assertEquals(0, user.client().settings().getErase());
+    }
+
+    @Test
+    public void testSpacesOutliveTheirAuthors()
+    {
+        TestUser alice = this.register("alice", TestServers.TEAPOT);
+        TestUser owner = this.register("owner", TestServers.COFFEE);
+        ChatAddress chat = owner.client().chats().create(uniqueName("outlive"), ChatSettings.group("Outlive", null)).chat();
+        BoardAddress board = owner.client().boards().create(uniqueName("outlive"), BoardSettings.community("Outlive", null)).board();
+        alice.client().chats().join(chat);
+        alice.client().chats().send(chat, ChatContent.text("I was here"), null);
+        alice.client().boards().post(board, "I was here", null, List.of());
+        owner.client().chats().setRole(chat, alice.address(), SpaceRole.ADMIN, List.of(SpacePermission.MODERATE));
+        owner.client().boards().invite(board, alice.address(), List.of(SpacePermission.MODERATE));
+        alice.client().boards().join(board);
+
+        try(SocialboxClient keeper = TestServers.administrator(TestServers.TEAPOT))
+        {
+            keeper.management().deleteAccount(alice.address());
+        }
+
+        TestUser reader = this.register("reader", TestServers.COFFEE);
+        assertEquals(owner.address(), reader.client().chats().getState(chat).getOwner());
+        reader.client().chats().join(chat);
+        assertTrue(reader.client().chats().listHistory(chat, null, 20).stream().anyMatch(view -> view.message() != null && view.message().author().equals(alice.address()) &&
+                view.author() == AuthorStatus.DELETED && !view.content().text().isEmpty()));
+        eventually(() -> reader.client().chats().readServiceMessages(chat, reader.client().chats().listHistory(chat, null, 20)).values().stream().flatMap(List::stream)
+                .toList(), says -> says.stream().anyMatch(service -> service.type() == ChatServiceType.JOINED && service.peers().contains(alice.address())));
+        assertTrue(reader.client().boards().listPosts(board, BoardSort.NEW, 1).items().stream().anyMatch(view -> view.item().author().equals(alice.address()) &&
+                reader.client().boards().verify(view)));
+
+        IdentityFile identity = IdentityFile.generate(alice.address());
+        SocialboxClient newcomer = this.track(SocialboxClient.builder().identity(identity).transport(TransportType.TCP)
+                .challengeHandler(registrationHandler(TestServers.TEAPOT)).connect());
+        UUID theirs = owner.client().chats().send(chat, ChatContent.text("Mine"), null).messageUuid();
+        assertThrows(SocialboxException.class, () -> newcomer.chats().append(chat, ChatEntryType.REMOVE_MESSAGE, null, null, null, null, theirs));
+        UUID post = owner.client().boards().post(board, "Mine", null, List.of()).item().itemUuid();
+        assertThrows(SocialboxException.class, () -> newcomer.boards().act(board, BoardEntryType.REMOVE_ITEM, owner.address(), post));
     }
 }

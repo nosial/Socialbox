@@ -4,7 +4,7 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.objects.chats.DirectChat;
 import net.nosial.socialbox.client.objects.p2p.P2pCallView;
 import net.nosial.socialbox.client.objects.p2p.P2pReceived;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -119,10 +119,9 @@ public class P2pTest extends ChatTestSupport
     {
         TestUser alice = this.register("alice", this.home);
         ChatAddress chat = alice.client().chats().create(uniqueName("quiet"), ChatSettings.group("Quiet", null)).chat();
-        long heartbeat = this.anonymous(this.home, TransportType.HTTP).getServer().information().getProperty(ServerProperty.P2P_HEARTBEAT);
+        long heartbeat = ProtocolConstant.P2P_HEARTBEAT.getValue();
         alice.client().p2p().join(chat, UUID.randomUUID(), List.of(P2pMediaType.AUDIO), CAPACITY, SETTINGS);
 
-        // Silent for twice p2p_heartbeat, the device has left, and a call with no device left has ended
         eventually(() -> alice.client().p2p().getCall(chat), view -> view == null || view.participants().isEmpty(), 2 * heartbeat + 15_000);
     }
 }

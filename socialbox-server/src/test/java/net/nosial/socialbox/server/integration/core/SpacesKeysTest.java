@@ -11,11 +11,14 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import net.nosial.socialbox.objects.updates.UpdateCursor;
+import net.nosial.socialbox.objects.updates.UpdatePage;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,6 +48,41 @@ public class SpacesKeysTest extends SocialboxTestCase
         space.secrets = second;
         assertEquals(1, space.put(session, List.of(space.record())).size());
         assertError(StandardError.CONFLICT, () -> space.rekey(session, second));
+    }
+
+    @Test
+    public void testRekeyEndsSubscriptions()
+    {
+        SocialboxClient admin = this.anonymous(this.home, TransportType.TCP);
+        SocialboxClient removed = this.anonymous(this.home, TransportType.TCP);
+        SocialboxClient member = this.anonymous(this.home, TransportType.TCP);
+        SpaceFixture space = SpaceFixture.of(this.home);
+        space.create(admin);
+        List<UpdatePage> toRemoved = new CopyOnWriteArrayList<>();
+        List<UpdatePage> toMember = new CopyOnWriteArrayList<>();
+        removed.addUpdateListener(toRemoved::add);
+        member.addUpdateListener(toMember::add);
+        removed.updates().subscribe(List.of(this.cursor(space, removed, 0L)), null);
+        space.put(admin, List.of(space.record()));
+        eventually(() -> toRemoved, pages -> pages.size() == 1);
+        long position = toRemoved.getFirst().cursor();
+
+        UpdateCursor stale = this.cursor(space, removed, position);
+        space.rekey(admin, space.next());
+        space.put(admin, List.of(space.record()));
+        assertError(StandardError.ACCESS_INVALID, () -> removed.updates().subscribe(List.of(stale), null));
+
+        member.updates().subscribe(List.of(this.cursor(space, member, position)), null);
+        eventually(() -> toMember, pages -> pages.stream().mapToInt(page -> page.items().size()).sum() == 1);
+        space.put(admin, List.of(space.record()));
+        eventually(() -> toMember, pages -> pages.stream().mapToInt(page -> page.items().size()).sum() == 2);
+        assertEquals(1, toRemoved.size(), "a removed member hears nothing after the rekey");
+    }
+
+    private UpdateCursor cursor(SpaceFixture space, SocialboxClient client, Long after)
+    {
+        return new UpdateCursor(space.space.toString(), after, space.proof(client, StandardMethod.UPDATES_SUBSCRIBE,
+                SpaceCryptography.digestContainer(space.space.toString()), false));
     }
 
     @Test

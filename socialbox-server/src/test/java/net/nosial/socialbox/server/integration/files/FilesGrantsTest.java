@@ -5,9 +5,14 @@ import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.chats.ChatSettings;
+import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileGrant;
+import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -82,6 +87,54 @@ public class FilesGrantsTest extends SocialboxTestCase
         bob.client().forDomain(this.remote).files().open(file);
         waitUntil(expires + 1_000);
         assertError(StandardError.NOT_FOUND, () -> bob.client().forDomain(this.remote).files().open(file));
+    }
+
+    @Test
+    @Servers({FunctionSet.INBOX, FunctionSet.CHATS})
+    public void testSpaceFilesAreNotGranted() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.remote);
+        ChatAddress chat = alice.client().chats().create(uniqueName("grants"), ChatSettings.group("Grants", null)).chat();
+        bob.client().chats().join(chat);
+        Path source = this.directory.resolve("space");
+        Files.write(source, Cryptography.randomBytes(900));
+        FileReference spaceFile = bob.client().chats().uploadFile(chat, source, "space", "application/octet-stream");
+        assertError(StandardError.FORBIDDEN, () -> bob.client().forDomain(this.home).files().grant(spaceFile.fileUuid(), List.of(carol.address())));
+        assertError(StandardError.NOT_FOUND, () -> carol.client().forDomain(this.home).files().open(spaceFile.fileUuid()));
+
+        UUID direct = alice.client().chats().startDirect(carol.address()).chatUuid();
+        FileReference directFile = alice.client().chats().uploadDirectFile(direct, source, "direct", "application/octet-stream");
+        assertTrue(alice.client().files().grant(directFile.fileUuid(), List.of(bob.address())));
+        assertArrayEquals(Files.readAllBytes(source), bob.client().files().downloadBytes(directFile));
+    }
+
+    @Test
+    @Servers({FunctionSet.INBOX, FunctionSet.CHATS})
+    public void testExpiringGrantsOnContainerFiles() throws IOException, InterruptedException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.remote);
+        TestUser carol = this.register("carol", this.remote);
+        UUID direct = alice.client().chats().startDirect(bob.address()).chatUuid();
+        Path source = this.directory.resolve("direct");
+        Files.write(source, Cryptography.randomBytes(900));
+        FileReference file = alice.client().chats().uploadDirectFile(direct, source, "direct", "application/octet-stream");
+
+        grant(alice, file.fileUuid(), carol.address(), System.currentTimeMillis() + 60_000);
+        long first = alice.client().files().listGrants(file.fileUuid()).getFirst().created();
+        Thread.sleep(20);
+        long expires = System.currentTimeMillis() + 3_000;
+        grant(alice, file.fileUuid(), carol.address(), expires);
+        FileGrant regranted = alice.client().files().listGrants(file.fileUuid()).getFirst();
+        assertEquals(expires, regranted.expires());
+        assertTrue(regranted.created() > first);
+
+        carol.client().forDomain(this.home).files().open(file.fileUuid());
+        carol.client().forDomain(this.home).files().getInfo(file.fileUuid());
+        waitUntil(expires + 1_000);
+        assertError(StandardError.NOT_FOUND, () -> carol.client().forDomain(this.home).files().open(file.fileUuid()));
     }
 
     private static void grant(TestUser owner, UUID file, PeerAddress grantee, long expires)

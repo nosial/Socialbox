@@ -5,19 +5,23 @@ import static net.nosial.socialbox.ErrorAssert.assertCryptography;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.spaces.SpaceType;
+import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatEnvelope;
 import net.nosial.socialbox.objects.chats.ChatMessage;
+import net.nosial.socialbox.objects.chats.ChatRekeySeal;
 import net.nosial.socialbox.objects.chats.DirectEvent;
+import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -61,6 +65,39 @@ public class ChatCryptographyTest
         assertCryptography(() -> ChatCryptography.open(key, otherEvent));
         assertCryptography(() -> ChatCryptography.open(key, otherEpoch));
         assertCryptography(() -> ChatCryptography.open(ChatCryptography.generateKey(), envelope));
+    }
+
+    @Test
+    public void testRekeyNeedsTheOldKeyAndTheSealedSecret()
+    {
+        PeerAddress bob = PeerAddress.parse("bob@teapot.com");
+        KeyExchangeKeyPair aliceKeys = KeyExchangeKeyPair.generate();
+        KeyExchangeKeyPair bobKeys = KeyExchangeKeyPair.generate();
+        UUID chatUuid = Uuids.generate();
+        byte[] key = ChatCryptography.generateKey();
+        byte[] secret = ChatCryptography.generateKey();
+        ChatRekeySeal forAlice = ChatCryptography.sealRekey(chatUuid, 2, ALICE, generation(3, aliceKeys), secret);
+        ChatRekeySeal forBob = ChatCryptography.sealRekey(chatUuid, 2, bob, generation(1, bobKeys), secret);
+        assertArrayEquals(forAlice.check(), forBob.check());
+
+        ChatContent content = new ChatContent(null, null, null, null, null, List.of(forAlice, forBob), 2, null);
+        ChatMessage message = ChatMessage.create(ChatMessage.direct(chatUuid), ALICE, ChatMessageType.REKEY, null, null, content, SigningKeyPair.generate());
+        List<ChatRekeySeal> seals = ChatCryptography.open(key, ChatCryptography.seal(key, chatUuid, 1, new DirectEvent(message, content))).content().seals();
+        byte[] next = ChatCryptography.rekey(key, chatUuid, 2, ChatCryptography.openRekey(chatUuid, 2, seals.getFirst(), aliceKeys));
+        assertArrayEquals(next, ChatCryptography.rekey(key, chatUuid, 2, ChatCryptography.openRekey(chatUuid, 2, seals.getLast(), bobKeys)));
+
+        assertCryptography(() -> ChatCryptography.openRekey(chatUuid, 2, forBob, KeyExchangeKeyPair.generate()));
+        assertFalse(Arrays.equals(next, ChatCryptography.rekey(ChatCryptography.generateKey(), chatUuid, 2, secret)));
+
+        assertCryptography(() -> ChatCryptography.openRekey(Uuids.generate(), 2, forBob, bobKeys));
+        assertCryptography(() -> ChatCryptography.openRekey(chatUuid, 3, forBob, bobKeys));
+        assertCryptography(() -> ChatCryptography.openRekey(chatUuid, 2, new ChatRekeySeal(2, forBob.seal(), forBob.check()), bobKeys));
+        assertCryptography(() -> ChatCryptography.openRekey(chatUuid, 2, new ChatRekeySeal(1, forBob.seal(), new byte[32]), bobKeys));
+    }
+
+    private static Generation generation(int number, KeyExchangeKeyPair keys)
+    {
+        return new Generation(number, keys.publicKey(), new byte[32], List.of(), null, 0, 0);
     }
 
     @Test

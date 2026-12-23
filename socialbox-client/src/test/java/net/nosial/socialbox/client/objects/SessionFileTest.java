@@ -30,6 +30,20 @@ public class SessionFileTest
     }
 
     @Test
+    public void testKeysOfTheNewestGeneration()
+    {
+        SessionFile session = session();
+        SessionFile full = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), session.clientToServerKey(),
+                session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(), session.rootSecrets(), session.syncHeads(),
+                session.logHead(), session.clientName(), session.clientVersion(), null, null, 3, 2, List.of(KeyExchangeKeyPair.generate().toPrivateString()),
+                Map.of(4L, Cryptography.randomBytes(32)));
+        SessionFile loaded = SessionFile.fromBytes(full.export(null), null);
+        assertEquals(full.boxKeys(), loaded.boxKeys());
+        assertArrayEquals(full.vaults().get(4L), loaded.vaults().get(4L));
+        assertEquals(3, loaded.clientKeyEpoch());
+    }
+
+    @Test
     public void testRoundTrip()
     {
         SessionFile session = session();

@@ -14,6 +14,7 @@ import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
@@ -28,6 +29,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -164,6 +166,18 @@ public class DirectChatTest extends ChatTestSupport
         this.awaitMessages(bob.client(), chat.chatUuid(), 1);
         long waited = System.currentTimeMillis() - accepted;
         assertTrue(waited < 10_000, "the message waited for its backoff (" + waited + " ms)");
+    }
+
+    @Test
+    public void testAMovedAccountTakesNoEvents()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        DirectChat chat = this.start(alice, bob);
+        AccountLogEntry move = AccountLogEntry.move(bob.client().resolveOwnState(), randomAddress("bob", this.remote), bob.identity().accountKeyPair());
+        bob.client().settings().appendAccountLog(List.of(move));
+        assertError(StandardError.RECIPIENT_NOT_FOUND, () -> alice.client().chats().sendDirect(chat.chatUuid(), ChatContent.text("Anyone?"), null));
+        assertFalse(alice.client().contacts().get(bob.address()).isGone());
     }
 
     private DirectChat start(TestUser alice, TestUser bob)

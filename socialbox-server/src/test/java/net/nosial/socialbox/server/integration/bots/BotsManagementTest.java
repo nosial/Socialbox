@@ -18,6 +18,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Servers(home = FunctionSet.BOTS)
@@ -33,7 +34,10 @@ public class BotsManagementTest extends SocialboxTestCase
         assertEquals(List.of(bot), alice.client().bots().list().stream().map(info -> info.address()).toList());
         assertEquals(bot, alice.client().bots().get(bot).address());
 
+        SocialboxClient running = this.track(SocialboxClient.builder().bot(created.key()).connect());
+        assertEquals(bot, running.getSelf().address());
         assertTrue(alice.client().bots().delete(bot));
+        assertThrows(RuntimeException.class, running::getSelf);
         assertError(StandardError.NOT_FOUND, () -> alice.client().bots().get(bot));
         assertCleanAnswer("deleting twice", () -> alice.client().bots().delete(bot));
         assertTrue(alice.client().bots().list().isEmpty());

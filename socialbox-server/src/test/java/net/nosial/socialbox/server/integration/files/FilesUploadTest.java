@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,6 +61,31 @@ public class FilesUploadTest extends SocialboxTestCase
         assertEquals(first.sealedSize(), again.sealedSize());
         assertEquals(first.completed(), again.completed());
         assertError(StandardError.FILE_IMMUTABLE, () -> alice.client().files().getUpload(file));
+    }
+
+    @Test
+    public void testChunkBoundaries()
+    {
+        TestUser alice = this.register("alice", this.home);
+        FileUpload upload = alice.client().files().create(chunk(), 3, FINAL, null);
+        UUID file = upload.file().fileUuid();
+
+        for(long index : new long[]{-1, 3, 4, Integer.MAX_VALUE, 4_294_967_296L, Long.MAX_VALUE})
+        {
+            assertCleanRefusal(() -> alice.client().files().data().put(upload.transfer(), index, new byte[chunk() + 28], sent -> {}));
+        }
+
+        assertCleanRefusal(() -> alice.client().files().data().put(upload.transfer(), 0, new byte[FINAL], sent -> {}));
+        assertCleanRefusal(() -> alice.client().files().data().put(upload.transfer(), 2, new byte[chunk() + 28], sent -> {}));
+        assertEquals(List.of(0L, 1L, 2L), alice.client().files().getUpload(file).missing());
+
+        assertTrue(alice.client().files().data().put(upload.transfer(), 2, new byte[FINAL], sent -> {}));
+        byte[] other = new byte[FINAL];
+        other[0] = 1;
+        assertFalse(alice.client().files().data().put(upload.transfer(), 2, other, sent -> {}));
+        assertTrue(alice.client().files().data().put(upload.transfer(), 0, new byte[chunk() + 28], sent -> {}));
+        assertEquals(List.of(1L), alice.client().files().getUpload(file).missing());
+        assertError(StandardError.FILE_NOT_COMPLETE, () -> alice.client().files().complete(file));
     }
 
     @Test

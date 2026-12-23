@@ -21,6 +21,7 @@ import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.chats.ChatState;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.spaces.SpaceMembership;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.objects.boards.BoardContent;
 import org.junit.jupiter.api.Test;
@@ -48,10 +49,38 @@ public class SpaceGovernanceTest
     private static final SigningKeyPair KEY = SigningKeyPair.generate();
 
     @Test
+    public void testStandingRemembersWhenItWasGiven()
+    {
+        SpaceMembership membership = SpaceMembership.owned(null).apply("CREATE", OWNER, null, null, null, 10, 0, true)
+                .apply("INVITE", OWNER, ADMIN, SpaceRole.ADMIN, List.of(SpacePermission.BAN), 20, 0, true)
+                .apply("INVITE", OWNER, USER, SpaceRole.MEMBER, null, 30, 0, true)
+                .apply("INVITE", OWNER, OTHER, SpaceRole.MEMBER, null, 35, 0, true);
+        assertEquals(10L, membership.since().get(OWNER));
+        assertEquals(20L, membership.since().get(ADMIN));
+        assertEquals(30L, membership.since().get(USER));
+
+        // Accepting counts from the acceptance, and every way a standing ends forgets it
+        membership = membership.apply("JOIN", ADMIN, null, null, null, 40, 0, true).apply("JOIN", USER, null, null, null, 50, 0, true);
+        assertEquals(40L, membership.since().get(ADMIN));
+        assertEquals(50L, membership.since().get(USER));
+        assertNull(membership.apply("LEAVE", USER, null, null, null, 60, 0, true).since().get(USER));
+        assertNull(membership.apply("BAN", OWNER, USER, null, null, 60, 0, true).since().get(USER));
+        assertNull(membership.apply("ROLE", OWNER, ADMIN, SpaceRole.VISITOR, null, 60, 0, true).since().get(ADMIN));
+        assertNull(membership.apply("WITHDRAW", OWNER, OTHER, null, null, 60, 0, true).since().get(OTHER));
+        assertNull(membership.apply("DECLINE", OTHER, null, null, null, 60, 0, true).since().get(OTHER));
+
+        SpaceMembership handed = membership.apply("TRANSFER", OWNER, ADMIN, null, null, 70, 0, true);
+        assertEquals(70L, handed.since().get(ADMIN));
+        assertEquals(10L, handed.since().get(OWNER));
+
+        assertNull(SpaceMembership.owned(OWNER).apply("JOIN", USER, null, null, null, 5, 0, false).since().get(USER));
+        assertNull(BoardState.personal(BoardAddress.parse("!alice@coffee.com")).getSince(OWNER), "A personal board's owner is its account");
+    }
+
+    @Test
     public void testPromoteStaysBelowItself()
     {
         BoardState state = governedBoard();
-        // PROMOTER has {PROMOTE, MEMBERS, BAN}; ADMIN has {BAN}; STRONG has {SETTINGS, BAN}
         assertNull(BoardRules.checkEntry(state, board(state, PROMOTER, BoardEntryType.ROLE, ADMIN, SpaceRole.VISITOR, null)));
         assertNotNull(BoardRules.checkEntry(state, board(state, PROMOTER, BoardEntryType.ROLE, STRONG, SpaceRole.VISITOR, null)),
                 "STRONG holds SETTINGS, which PROMOTER lacks");
@@ -99,12 +128,10 @@ public class SpaceGovernanceTest
         assertEquals(SpaceRole.VISITOR, banned.at(banUntil).roleOf(USER));
         assertNotNull(ChatRules.checkEntry(banned, chat(banned, ADMIN, ChatEntryType.INVITE, USER, null, null, 0)));
         Thread.sleep(Math.max(0, banUntil - System.currentTimeMillis() + 20));
-        // After its end, the replay decides the next entry at its own time, so the account may be invited again
         ChatState invited = banned.apply(chat(banned, PROMOTER, ChatEntryType.INVITE, USER, null, null, 0));
         assertTrue(invited.getInvited().contains(USER));
         assertTrue(invited.getBans().isEmpty());
 
-        // An entry carrying an end that is not a ban or mute is malformed
         assertThrows(VerificationException.class, () -> state.apply(chat(state, OWNER, ChatEntryType.UNBAN, USER, null, null, System.currentTimeMillis() + 1000)));
     }
 
@@ -123,11 +150,9 @@ public class SpaceGovernanceTest
         assertEquals(SpaceRole.ADMIN, joined.roleOf(OTHER));
         assertEquals(EnumSet.of(SpacePermission.BAN), joined.getAdmins().get(OTHER));
 
-        // The inviter loses PROMOTE before the invitee accepts, so the invitation no longer makes an administrator
         BoardState demoted = invited.apply(board(invited, OWNER, BoardEntryType.ROLE, PROMOTER, SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS)));
         assertNotNull(BoardRules.checkEntry(demoted, board(demoted, OTHER, BoardEntryType.JOIN, null, null, null)));
 
-        // In public chats an administrator invitation is accepted with a join entry; plain members use the roster
         ChatState chat = governedChat(CHAT);
         ChatState chatInvited = chat.apply(chat(chat, OWNER, ChatEntryType.INVITE, OTHER, SpaceRole.ADMIN, List.of(SpacePermission.PIN), 0));
         ChatState chatJoined = chatInvited.apply(chat(chatInvited, OTHER, ChatEntryType.JOIN, null, null, null, 0));
@@ -135,8 +160,6 @@ public class SpaceGovernanceTest
         ChatState plain = chat.apply(chat(chat, OWNER, ChatEntryType.INVITE, OTHER, null, null, 0));
         assertNotNull(ChatRules.checkEntry(plain, chat(plain, OTHER, ChatEntryType.JOIN, null, null, null, 0)));
 
-        // An invitation as administrator is withdrawn by its inviter, the owner, or whoever could give the same
-        // permissions; managing members alone is not enough
         BoardState strong = state.apply(board(state, OWNER, BoardEntryType.INVITE, OTHER, SpaceRole.ADMIN, List.of(SpacePermission.SETTINGS)));
         assertNotNull(BoardRules.checkEntry(strong, board(strong, PROMOTER, BoardEntryType.WITHDRAW, OTHER, null, null)));
         assertNull(BoardRules.checkEntry(strong, board(strong, OWNER, BoardEntryType.WITHDRAW, OTHER, null, null)));
@@ -195,7 +218,6 @@ public class SpaceGovernanceTest
         assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, OWNER, ChatEntryType.INVITE, bot, null, null, 0)), "Bots never join private spaces");
         assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, PROMOTER, ChatEntryType.INVITE, bot, null, null, 0)));
 
-        // A bot creates nothing, public or private
         assertNotNull(BoardRules.checkEntry(BoardState.empty(BOARD, BoardType.COMMUNITY), BoardEntry.create(BOARD, null, BoardEntryType.CREATE, bot,
                 null, null, null, BoardSettings.community("Bots", null), null, KEY)));
         for(ChatAddress address : List.of(CHAT, PRIVATE_CHAT))
@@ -205,10 +227,6 @@ public class SpaceGovernanceTest
         }
     }
 
-    /**
-     * A board where PROMOTER holds {PROMOTE, MEMBERS, BAN}, ADMIN {BAN} and STRONG {SETTINGS, BAN}, each invited as an
-     * administrator; USER is anyone (nobody joins a public board).
-     */
     private static BoardState governedBoard()
     {
         BoardState state = BoardState.empty(BOARD, BoardType.COMMUNITY).apply(BoardEntry.create(BOARD, null, BoardEntryType.CREATE, OWNER, null, null,
@@ -225,15 +243,6 @@ public class SpaceGovernanceTest
         return state;
     }
 
-    /**
-     * Creates a governed chat state for the specified address, with the owner creating the chat and the test peers added according to the chat visibility.
-     * For private chats, invited peers join first and are then assigned administrative roles where applicable.
-     * For non-private chats, administrative peers are invited with their roles and permissions and then join.
-     * The resulting state assigns PROMOTER the PROMOTE, MEMBERS, and BAN permissions, ADMIN the BAN permission, and STRONG the SETTINGS and BAN permissions.
-     *
-     * @param address The chat address to create the governed state for.
-     * @return The initialized governed chat state.
-     */
     private static ChatState governedChat(ChatAddress address)
     {
         ChatSettings settings = ChatSettings.group("Governed", null);
@@ -266,35 +275,11 @@ public class SpaceGovernanceTest
         return state;
     }
 
-    /**
-     * Creates a signed board log entry for the test board using the supplied state, actor, entry type, target, role, and permissions.
-     *
-     * @param state The current board state used as the log head.
-     * @param actor The account creating the entry.
-     * @param type The board entry type to create.
-     * @param target The account acted on, may be null.
-     * @param role The role assigned or offered, may be null.
-     * @param permissions The permissions assigned or offered, may be null.
-     * @return The created signed board entry.
-     */
     private static BoardEntry board(BoardState state, PeerAddress actor, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions)
     {
         return BoardEntry.create(BOARD, state, type, actor, target, role, permissions, null, null, KEY);
     }
 
-    /**
-     * Creates a signed chat log entry for the test chat using the supplied state, actor, entry type, target, role,
-     * permissions, and optional end time.
-     *
-     * @param state The current chat state used as the log head.
-     * @param actor The account creating the entry.
-     * @param type The chat entry type to create.
-     * @param target The account acted on, may be null.
-     * @param role The role assigned or offered, may be null.
-     * @param permissions The permissions assigned or offered, may be null.
-     * @param until When a ban or mute ends in milliseconds, 0 for never and for entry types without an end time.
-     * @return The created signed chat entry.
-     */
     private static ChatEntry chat(ChatState state, PeerAddress actor, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
     {
         return ChatEntry.create(state.getChat(), state, type, actor, target, role, permissions, null, null, until, KEY);
