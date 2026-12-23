@@ -33,6 +33,11 @@ public enum DomainLabel
     ACCOUNT_LOG_ENTRY("account-log-entry"),
 
     /**
+     * What a compromised session's revocation names a space's log head by, which tells nothing without the space's address.
+     */
+    SPACE_HEAD("space-head"),
+
+    /**
      * An account's identity, the hash of its genesis entry's hash, which never changes when the account moves.
      */
     ACCOUNT_ID("account-id"),
@@ -99,6 +104,11 @@ public enum DomainLabel
     OTP_SECRET("otp-secret"),
 
     /**
+     * The additional data binding a stored reach key to its account.
+     */
+    REACH_KEY("reach-key"),
+
+    /**
      * The additional data binding stored session keys to their session.
      */
     SESSION_KEYS("session-keys"),
@@ -140,9 +150,29 @@ public enum DomainLabel
     ACCOUNT_KEX("account-kex"),
 
     /**
-     * The account encryption key of a generation, derived from its root secret.
+     * The account encryption key of a generation, derived from its vault secret.
      */
     ENCRYPTION_KEY("encryption-key"),
+
+    /**
+     * The key that seals what a generation keeps only for a while, derived from its vault secret.
+     */
+    KEEP_KEY("keep-key"),
+
+    /**
+     * A sync value sealed a second time under a generation's keep key.
+     */
+    KEPT_VALUE("kept-value"),
+
+    /**
+     * The vault secret of a bot's generation, derived from its root secret.
+     */
+    CHAINED_VAULT("chained-vault"),
+
+    /**
+     * What shows a root secret to be the one a generation of the account log names.
+     */
+    ROOT_CHECK("root-check"),
 
     /**
      * The key that seals sync records of a generation, derived from its root secret.
@@ -163,6 +193,11 @@ public enum DomainLabel
      * The key and context of a root chain link: the previous generation's root secret sealed under the next one.
      */
     ROOT_CHAIN("root-chain"),
+
+    /**
+     * The key and context of the sync heads that come with a generation, sealed under its root secret.
+     */
+    SYNC_HEADS("sync-heads"),
 
     /**
      * The key and context of an epoch chain link of a private space: the previous epoch's member secret sealed under
@@ -206,7 +241,7 @@ public enum DomainLabel
     SESSION_SERVER_TO_CLIENT("session-s2c"),
 
     /**
-     * The key of a session direction for an epoch of 2^32 sequence numbers past the first.
+     * The key of a session direction for the next 4,096 sequence numbers, derived from the one before.
      */
     SESSION_EPOCH("session-epoch"),
 
@@ -382,6 +417,11 @@ public enum DomainLabel
     P2P_DIRECT("p2p-direct"),
 
     /**
+     * A sender's list of the media frames it sealed in a call, signed by the device's session
+     */
+    P2P_MEDIA("p2p-media"),
+
+    /**
      * A public chat's roster event (someone joined or left), signed by its origin's host key
      */
     CHAT_ROSTER("chat-roster"),
@@ -410,6 +450,16 @@ public enum DomainLabel
      * The token of a reach pass, a MAC under the account's reach key
      */
     REACH_PASS("reach-pass"),
+
+    /**
+     * The scope of a pass that works in one thread only, which tells the server nothing of the thread.
+     */
+    REACH_SCOPE("reach-scope"),
+
+    /**
+     * The token of a scoped pass, a MAC under the token of the pass it was made from.
+     */
+    REACH_SHARE("reach-share"),
 
     /**
      * The expansion of a key encapsulation seed into its ML-KEM seed and X25519 private key.
