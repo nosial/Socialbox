@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.shareables;
 
+import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.enums.shareables.ShareableType;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.files.FileReference;
@@ -132,6 +133,16 @@ public record Shareable(ShareableType type, FileReference file, MediaInfo media,
     {
         return items == null ? List.of() : items.stream().filter(item -> item.type == ShareableType.FILE && item.file != null)
                 .map(Shareable::file).toList();
+    }
+
+    /**
+     * Returns what kind of media the shareable is, which tells a client how to render or stream it.
+     *
+     * @return The media type, null for anything that is not a file shared as media.
+     */
+    public MediaType mediaType()
+    {
+        return this.type == ShareableType.FILE && this.media != null ? this.media.type() : null;
     }
 
     /**
