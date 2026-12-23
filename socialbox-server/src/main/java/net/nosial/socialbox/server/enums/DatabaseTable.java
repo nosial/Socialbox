@@ -20,6 +20,7 @@ public enum DatabaseTable
     FILE_GRANTS("file_grants.sql"),
     BOARDS("boards.sql"),
     SPACE_LOG("space_log.sql"),
+    SPACE_SIGNERS("space_signers.sql"),
     BOARD_ITEMS("board_items.sql"),
     BOARD_VOTES("board_votes.sql"),
     BOARD_WATCHERS("board_watchers.sql"),
@@ -34,18 +35,20 @@ public enum DatabaseTable
     DIRECT_CHATS("direct_chats.sql"),
     ROOT_CHAIN("root_chain.sql"),
     CONTAINER_REFS("container_refs.sql"),
-    REPORTS("reports.sql"),
     PICTURES("pictures.sql"),
     BOTS("bots.sql"),
     BLOCKS("blocks.sql"),
     GRANT_REVOCATIONS("grant_revocations.sql"),
     TRANSPARENCY_EPOCHS("transparency_epochs.sql"),
+    TRANSPARENCY_HEADS("transparency_heads.sql"),
     MANAGEMENT_LOG("management_log.sql"),
     ACCOUNT_ERASURES("account_erasures.sql"),
     NAME_HOLDS("name_holds.sql"),
     INVITATIONS("invitations.sql"),
     INVITATION_CLAIMS("invitation_claims.sql"),
-    SERVER_BLOCKS("server_blocks.sql");
+    INVITATION_COUNTS("invitation_counts.sql"),
+    SERVER_BLOCKS("server_blocks.sql"),
+    ADMINISTRATORS("administrators.sql");
 
     private final String resource;
 
