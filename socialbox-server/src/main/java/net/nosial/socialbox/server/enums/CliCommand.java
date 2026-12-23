@@ -24,6 +24,12 @@ public enum CliCommand
     DNS_RECORD("dns-record", "", "Print the DNS TXT record to publish"),
 
     /**
+     * Shows or accepts the host keys of another domain whose server started over.
+     */
+    TRUST_HOST_KEYS("trust-host-keys", "<domain> [<fingerprint>...]",
+            "Show the host keys another domain publishes and the ones known for it, or accept the published ones after its server started over"),
+
+    /**
      * Creates the database tables.
      */
     INITIALIZE("initialize", "", "Create the database tables"),
