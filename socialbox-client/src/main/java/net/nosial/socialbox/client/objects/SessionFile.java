@@ -40,14 +40,20 @@ import java.util.UUID;
  * @param archiveKeys The archive keys of the generations the session knew, oldest first (null where unknown); null if
  *                    not exported.
  * @param origin The address the account was created with, which its key derivations bind; null when it never moved.
+ * @param clientKeyEpoch The epoch the client to server key belongs to.
+ * @param serverKeyEpoch The epoch the server to client key belongs to.
+ * @param boxKeys The private key strings of the newer keys the account's other sessions seal this session's key boxes to, oldest
+ *                first. {@code encryptionKey} is the oldest one the session still needs.
+ * @param vaults The vault secrets by generation, null if exported without root secrets.
  */
 public record SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
                           byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
                           List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
-                          String clientVersion, List<byte[]> archiveKeys, PeerAddress origin)
+                          String clientVersion, List<byte[]> archiveKeys, PeerAddress origin, long clientKeyEpoch, long serverKeyEpoch,
+                          List<String> boxKeys, Map<Long, byte[]> vaults)
 {
     /**
-     * Creates the session file of an account that never moved.
+     * Creates the session file of an account that never moved, with the keys the session started with.
      */
     public SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
                        byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
@@ -55,7 +61,7 @@ public record SessionFile(PeerAddress address, String domain, TransportType tran
                        String clientVersion, List<byte[]> archiveKeys)
     {
         this(address, domain, transport, sessionUuid, clientToServerKey, serverToClientKey, seq, identityKey, encryptionKey, rootSecrets, syncHeads,
-                logHead, clientName, clientVersion, archiveKeys, null);
+                logHead, clientName, clientVersion, archiveKeys, null, 0, 0, null, null);
     }
 
     /**
@@ -67,7 +73,7 @@ public record SessionFile(PeerAddress address, String domain, TransportType tran
     {
         return new SessionFile(this.address, this.domain, this.transport, this.sessionUuid, this.clientToServerKey, this.serverToClientKey,
                 this.seq, this.identityKey, this.encryptionKey, this.rootSecrets, this.syncHeads, this.logHead, this.clientName,
-                this.clientVersion, null, this.origin);
+                this.clientVersion, null, this.origin, this.clientKeyEpoch, this.serverKeyEpoch, this.boxKeys, this.vaults);
     }
 
     /**
