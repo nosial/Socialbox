@@ -6,17 +6,22 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatEnvelope;
+import net.nosial.socialbox.objects.chats.ChatRekeySeal;
+import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.chats.ChatTyping;
 import net.nosial.socialbox.objects.chats.DirectEvent;
 
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.UUID;
 
 public final class ChatCryptography
 {
-    private static final int MAX_PLAINTEXT = (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum();
+    private static final int MAX_PLAINTEXT = Capnp.MAX_UNPACKED;
 
     /**
      * Generates a direct chat key.
@@ -26,6 +31,67 @@ public final class ChatCryptography
     public static byte[] generateKey()
     {
         return Cryptography.randomBytes(Cryptography.KEY_LENGTH);
+    }
+
+    /**
+     * Seals a rekey's secret to one account of a direct chat, under that account's encryption key of a generation
+     * (hybrid key encapsulation):
+     * <pre>
+     *     seal  = SealedKey(account's encryption key, purpose "chat-rekey", context = uuid(chat) || int(epoch) || int(generation), secret)
+     *     check = H(str("SB chat-rekey") || uuid(chat) || int(epoch) || lp(secret))
+     * </pre>
+     *
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param account The account the seal is for.
+     * @param generation The account's current encryption generation.
+     * @param secret The rekey's secret.
+     * @return The seal.
+     * @throws CryptographyException If the generation has no encryption key.
+     */
+    public static ChatRekeySeal sealRekey(UUID chatUuid, long epoch, PeerAddress account, Generation generation, byte[] secret)
+    {
+        return new ChatRekeySeal(generation.number(), SealCryptography.seal(DomainLabel.CHAT_REKEY, rekeyContext(chatUuid, epoch, generation.number()), account, generation.encryptionKey(), secret),
+                rekeyCheck(chatUuid, epoch, secret));
+    }
+
+    /**
+     * Opens a rekey's secret sealed to this account, and checks it against the commitment both seals carry.
+     *
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param seal The seal addressed to this account.
+     * @param encryptionKeyPair This account's encryption key pair of the seal's generation.
+     * @return The secret.
+     * @throws CryptographyException If it does not open or does not match its commitment.
+     */
+    public static byte[] openRekey(UUID chatUuid, long epoch, ChatRekeySeal seal, KeyExchangeKeyPair encryptionKeyPair)
+    {
+        byte[] secret = SealCryptography.unseal(DomainLabel.CHAT_REKEY, rekeyContext(chatUuid, epoch, seal.generation()), seal.seal(), encryptionKeyPair);
+        if(secret.length != Cryptography.KEY_LENGTH || !MessageDigest.isEqual(rekeyCheck(chatUuid, epoch, secret), seal.check()))
+        {
+            throw new CryptographyException("Malformed rekey secret");
+        }
+
+        return secret;
+    }
+
+    /**
+     * Derives a direct chat's next key from its current key and a rekey's secret, so neither alone gives it:
+     * <pre>
+     *     key[epoch] = DeriveKey("chat-rekey", uuid(chat) || int(epoch), key[epoch - 1] || secret)
+     * </pre>
+     *
+     * @param currentKey The key of the epoch before.
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param secret The rekey's secret.
+     * @return The next key.
+     */
+    public static byte[] rekey(byte[] currentKey, UUID chatUuid, long epoch, byte[] secret)
+    {
+        byte[] ikm = ByteBuffer.allocate(currentKey.length + secret.length).put(currentKey).put(secret).array();
+        return Cryptography.deriveKey(DomainLabel.CHAT_REKEY, new LpWriter().uuid(chatUuid).integer(epoch).toByteArray(), ikm);
     }
 
     /**
@@ -141,6 +207,32 @@ public final class ChatCryptography
     private static byte[] signalAad(String chat, long epoch)
     {
         return LpWriter.label(DomainLabel.CHAT_SIGNAL).str(chat).integer(epoch).toByteArray();
+    }
+
+    /**
+     * Builds the commitment to a rekey's secret.
+     *
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param secret The secret.
+     * @return The commitment.
+     */
+    private static byte[] rekeyCheck(UUID chatUuid, long epoch, byte[] secret)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.CHAT_REKEY).uuid(chatUuid).integer(epoch).lp(secret).toByteArray());
+    }
+
+    /**
+     * Builds the context a rekey's seal is bound to.
+     *
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param generation The recipient account's generation.
+     * @return The encoded context.
+     */
+    private static byte[] rekeyContext(UUID chatUuid, long epoch, int generation)
+    {
+        return new LpWriter().uuid(chatUuid).integer(epoch).integer(generation).toByteArray();
     }
 
     /**
