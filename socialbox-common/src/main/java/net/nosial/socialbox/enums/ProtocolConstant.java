@@ -122,6 +122,12 @@ public enum ProtocolConstant implements LimitInterface
     ACCOUNT_LOG_MAX_ENTRIES(4_096),
 
     /**
+     * The last entries of an account log, which only the account key and the recovery key may sign, so no stolen session
+     * can fill the log and keep its own revocation out.
+     */
+    ACCOUNT_LOG_RESERVED(1_024),
+
+    /**
      * Entries one space's governance log may hold, for the same reason.
      */
     SPACE_LOG_MAX_ENTRIES(1_000_000),
@@ -136,7 +142,167 @@ public enum ProtocolConstant implements LimitInterface
      * How old signed server information may be (ms, 7 days). Servers sign it afresh every hour, so an older copy is a
      * replay that could hold back changed properties or capabilities.
      */
-    SERVER_INFO_MAX_AGE(7L * 24 * 3600 * 1000);
+    SERVER_INFO_MAX_AGE(7L * 24 * 3600 * 1000),
+
+    /**
+     * The largest frame, HTTP body or envelope anyone sends or accepts. It holds four pieces of content of 2 MiB.
+     */
+    MAX_FRAME_SIZE(8L * 1024 * 1024),
+
+    /**
+     * The largest sealed piece of content (a mail body, a chat message, a board or private-space record, a sync value).
+     * Content travels between servers, so every server takes the same.
+     */
+    MAX_CONTENT_SIZE(2L * 1024 * 1024 + Cryptography.SEAL_OVERHEAD),
+
+    /**
+     * The largest call envelope, sealed or signed, in bytes.
+     */
+    P2P_MAX_SIGNAL(65_536),
+
+    /**
+     * Items one page of a listing holds at most. A page may always hold fewer.
+     */
+    MAX_PAGE(500),
+
+    /**
+     * Recipients of one mail.
+     */
+    MAX_RECIPIENTS(500),
+
+    /**
+     * Update streams one {@code updatesPoll} or {@code updatesSubscribe} call may name; clients split larger sets into
+     * calls of at most this many.
+     */
+    UPDATES_MAX_STREAMS(128),
+
+    /**
+     * Writes of one syncPut, and record ids of one syncGet.
+     */
+    SYNC_MAX_BATCH(100),
+
+    /**
+     * Thread ids of one notificationsMute or notificationsListMuted call.
+     */
+    NOTIFICATIONS_MAX_BATCH(100),
+
+    /**
+     * Boards one boardsListChanges call follows.
+     */
+    BOARDS_MAX_CHANGES(64),
+
+    /**
+     * The largest display picture, in bytes of the image.
+     */
+    MAX_PICTURE_SIZE(256L * 1024),
+
+    /**
+     * The largest width and height of a display picture, in pixels.
+     */
+    MAX_PICTURE_DIMENSION(1_024),
+
+    /**
+     * The most frames an animated display picture may have; a still picture is one frame.
+     */
+    MAX_PICTURE_FRAMES(120),
+
+    /**
+     * The longest one loop of an animated display picture may play, in milliseconds.
+     */
+    MAX_PICTURE_DURATION(10_000),
+
+    /**
+     * The most pixels a display picture may decode to over all its frames, which is frames times width times height.
+     */
+    MAX_PICTURE_PIXELS(16L * 1024 * 1024),
+
+    /**
+     * How long a typing signal holds, in milliseconds. Receivers drop a typist this long after its last signal, and
+     * clients send the signal again every two thirds of it while their user types.
+     */
+    CHATS_TYPING_TTL(6_000),
+
+    /**
+     * How long a call rings and a signal mailbox keeps a signal, in milliseconds.
+     */
+    P2P_RING_TTL(45_000),
+
+    /**
+     * How often a device in a group call sends a heartbeat, in milliseconds. Twice it ends a silent device's place.
+     */
+    P2P_HEARTBEAT(15_000),
+
+    /**
+     * How far a signed object's time may be from the clock of the server that takes it, in milliseconds.
+     */
+    ACTION_TIME_WINDOW(300_000),
+
+    /**
+     * How long a server keeps retrying an outgoing delivery, in milliseconds. The receiving server remembers deliveries
+     * for twice as long, so a retry is never stored twice.
+     */
+    INBOX_DELIVERY_LIFETIME(5L * 86_400_000),
+
+    /**
+     * How long an alert is held for the account's devices, and how long a sender retries to deliver one, in
+     * milliseconds. Devices show none older.
+     */
+    ALERTS_LIFETIME(86_400_000),
+
+    /**
+     * How long a server remembers the direct chat events it took, in milliseconds, so a retry whose first answer was
+     * lost is acknowledged instead of stored twice. Devices drop an event they already hold, however late it comes again.
+     */
+    CHATS_DEDUP_WINDOW(86_400_000),
+
+    /**
+     * Active sessions of one account. Every server takes as many, so an account can always move.
+     */
+    ACCOUNT_MAX_SESSIONS(64),
+
+    /**
+     * How long a session may stay away before servers stop keeping events for it, in milliseconds; it then catches up
+     * from the account's other devices.
+     */
+    DEVICE_IDLE(7L * 86_400_000),
+
+    /**
+     * How old a session must be before it may erase its account, in milliseconds, so a session just added (perhaps
+     * with a stolen identity file) cannot.
+     */
+    ERASE_SESSION_AGE(7L * 86_400_000),
+
+    /**
+     * How long after it is asked an erasure happens, in milliseconds; any session of the account may cancel it until
+     * then.
+     */
+    ERASE_GRACE(14L * 86_400_000),
+
+    /**
+     * How long the name of an erased account stays unregistrable, in milliseconds, so nobody passes for it to the
+     * people who knew it.
+     */
+    ERASE_NAME_HOLD(90L * 86_400_000),
+
+    /**
+     * The longest mail retention an account may choose, in milliseconds (0 keeps mail until deleted, within quota).
+     */
+    INBOX_MAX_RETENTION(3_650L * 86_400_000),
+
+    /**
+     * Members and open invitations of one private space. The origin cannot count them, so every member's client does.
+     */
+    MAX_PRIVATE_MEMBERS(5_000),
+
+    /**
+     * How long a data plane transfer ticket stays valid, in milliseconds.
+     */
+    TRANSFER_TICKET_LIFETIME(3_600_000),
+
+    /**
+     * How long a proxy ticket stays valid, in milliseconds.
+     */
+    PROXY_TICKET_LIFETIME(3_600_000);
 
     private final long value;
 
