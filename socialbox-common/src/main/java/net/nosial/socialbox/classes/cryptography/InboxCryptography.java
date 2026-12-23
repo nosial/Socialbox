@@ -23,7 +23,7 @@ import java.util.UUID;
 
 public final class InboxCryptography
 {
-    private static final int MAX_PLAINTEXT = (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum();
+    private static final int MAX_PLAINTEXT = Capnp.MAX_UNPACKED;
 
     /**
      * Seals a message for one recipient. The delivery's category is the category of the summary's type, signed in the stamp.
