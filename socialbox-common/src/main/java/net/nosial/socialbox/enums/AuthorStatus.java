@@ -1,0 +1,49 @@
+package net.nosial.socialbox.enums;
+
+public enum AuthorStatus
+{
+    /**
+     * The author's account log shows the session that signed it.
+     */
+    VERIFIED,
+
+    /**
+     * The author's account is gone, and it is shown that the session that signed it was the account's. Someone else may
+     * hold the address now or later, so clients offer neither a profile nor a reply.
+     */
+    DELETED,
+
+    /**
+     * The author cannot be found and nothing shows whose session signed it. The account may be deleted, hidden, or never
+     * have written this, and clients say so.
+     */
+    UNCONFIRMED,
+
+    /**
+     * The author's server cannot be reached now, so it is checked again later.
+     */
+    UNAVAILABLE;
+
+    /**
+     * Returns whether the author is shown to have written it. Anything else is inert, which means it is shown as plain text
+     * and its edits, deletions, reactions and votes do not count.
+     *
+     * @return True for VERIFIED and DELETED.
+     */
+    public boolean isProven()
+    {
+        return this == VERIFIED || this == DELETED;
+    }
+
+    /**
+     * Returns the weaker of two statuses, for content that rests on two signatures.
+     *
+     * @param first A status, null for none.
+     * @param second A status, null for none.
+     * @return The weaker one, null if either is null.
+     */
+    public static AuthorStatus weaker(AuthorStatus first, AuthorStatus second)
+    {
+        return first == null || second == null ? null : first.compareTo(second) >= 0 ? first : second;
+    }
+}
