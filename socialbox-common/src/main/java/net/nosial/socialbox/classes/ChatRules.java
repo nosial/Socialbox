@@ -1,6 +1,5 @@
 package net.nosial.socialbox.classes;
 
-import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
@@ -12,14 +11,17 @@ import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.chats.ChatRekeySeal;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.chats.ChatState;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 public final class ChatRules
 {
@@ -356,11 +358,9 @@ public final class ChatRules
 
         return switch(message.type())
         {
-            case MESSAGE -> postRefusal(state, author, joined) != null ? postRefusal(state, author, joined) : content == null || !content.hasBody() ?
-                    "A message says something" : content.reaction() != null || content.key() != null ? "Not a message's content" : null;
+            case MESSAGE -> postRefusal(state, author, joined) != null ? postRefusal(state, author, joined) : checkText(content);
             case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || target.type() != ChatMessageType.MESSAGE ?
-                    "Only authors edit their own messages" : content == null || !content.hasBody() ? "An edit says something" :
-                    canPost(state, author, joined) ? null : "Not allowed to write in this chat";
+                    "Only authors edit their own messages" : !canPost(state, author, joined) ? "Not allowed to write in this chat" : checkText(content);
             case DELETE -> target == null || target.deleted() || !author.equals(target.author()) ? "Only authors delete their own messages" :
                     state.roleOf(author) == SpaceRole.BANNED ? "Banned from this chat" : null;
             case REACTION ->
@@ -370,7 +370,7 @@ public final class ChatRules
                     yield "The chat does not take reactions";
                 }
 
-                if(target == null || target.deleted() || target.type() != ChatMessageType.MESSAGE)
+                if(target == null || target.deleted() || target.type() != ChatMessageType.MESSAGE || state.isRemoved(message.targetUuid()))
                 {
                     yield "Reactions answer an existing message";
                 }
@@ -414,23 +414,53 @@ public final class ChatRules
             return ALIAS_REFUSAL;
         }
 
+        if(content != null && !content.files().stream().allMatch(file -> file.isAt(author)))
+        {
+            return "Files of a direct chat are hosted by their author";
+        }
+
         return switch(message.type())
         {
-            case MESSAGE -> content == null || !content.hasBody() ? "A message says something" : null;
-            case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || content == null || !content.hasBody() ?
-                    "Only authors edit their own messages" : null;
+            case MESSAGE -> checkText(content);
+            case EDIT -> target == null || target.deleted() || !author.equals(target.author()) || target.type() != ChatMessageType.MESSAGE ?
+                    "Only authors edit their own messages" : checkText(content);
             case DELETE -> target == null || !author.equals(target.author()) ? "Only authors delete their own messages" : null;
-            case REACTION -> target == null || content == null || content.reaction() == null ? "A reaction names an emoji and a message" : null;
+            case REACTION -> target == null || target.deleted() || target.type() != ChatMessageType.MESSAGE || content == null || content.reaction() == null ?
+                    "A reaction names an emoji and an existing message" : null;
             case READ, JOIN -> null;
             case CALL -> content == null || content.call() == null || !content.call().isWellFormed() ? "A call message records a call" : null;
-            case REKEY -> content == null || content.key() == null || content.key().length != Cryptography.KEY_LENGTH || content.epoch() < 2 ?
-                    "A rekey carries the next epoch and its 32 byte key" : null;
+            case REKEY -> content == null || content.epoch() < 2 || content.seals().size() != ChatContent.MAX_SEALS || !content.seals().stream().allMatch(ChatRekeySeal::isWellFormed) ||
+                    !participants.equals(content.seals().stream().map(seal -> seal.seal().recipient()).collect(Collectors.toSet())) ||
+                    !Arrays.equals(content.seals().getFirst().check(), content.seals().getLast().check()) ?
+                    "A rekey carries the next epoch and its secret sealed to each account" : null;
             default -> "Unknown message type";
         };
     }
 
     /**
-     * Returns a view of a public chat's state in which one roster member counts as a member, for the role rules.
+     * Evaluates the provided chat content and determines the appropriate textual
+     * response based on its properties.
+     *
+     * @param content The chat content to evaluate. May be null.
+     * @return A string indicating the result of the evaluation:
+     *         - "A message says something" if the content is null or has no body.
+     *         - "Not a message's content" if the content has reactions or seals present.
+     *         - null if neither condition is met.
+     */
+    private static String checkText(ChatContent content)
+    {
+        return content == null || !content.hasBody() ? "A message says something" :
+                content.reaction() != null || !content.seals().isEmpty() ? "Not a message's content" : null;
+    }
+
+    /**
+     * Creates an implementation of the {@code SpaceStateInterface} that represents the given {@code ChatState}
+     * as if the specified {@code PeerAddress member} is a normal member instead of a visitor.
+     *
+     * @param state the original {@code ChatState} instance representing the space state
+     * @param member the {@code PeerAddress} of the member to be treated as a regular member
+     * @return an implementation of {@code SpaceStateInterface} where the specified member's role
+     *         is adjusted to {@code SpaceRole.MEMBER} if their role was originally {@code SpaceRole.VISITOR}
      */
     private static SpaceStateInterface asMember(ChatState state, PeerAddress member)
     {
