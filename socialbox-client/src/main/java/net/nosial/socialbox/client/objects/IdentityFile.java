@@ -195,26 +195,27 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public AccountLogEntry revokeSession(AccountState head, TypedKey sessionKey, RelationshipHead blocksHead, RelationshipHead revocationsHead)
     {
-        return this.revokeSession(head, sessionKey, blocksHead, revocationsHead, false);
+        return this.revokeSession(head, sessionKey, blocksHead, revocationsHead, false, List.of());
     }
 
     /**
      * Signs an entry that revokes one of the account's sessions, saying whether the session was taken. A retired
      * session's signatures still count when dated before the revocation, and a compromised one's count only where devices
-     * stored them before.
+     * stored them before, or in the space logs the entry vouches for.
      *
      * @param head The account log so far.
      * @param sessionKey The signing key of the session to revoke.
      * @param blocksHead The account's block list head now, null if empty.
      * @param revocationsHead The account's grant revocation list head now, null if empty.
      * @param compromised Whether the user believes the session was taken.
+     * @param spaceHeads The space log heads the entry vouches for, only for a compromised session.
      * @return The signed entry.
      */
     public AccountLogEntry revokeSession(AccountState head, TypedKey sessionKey, RelationshipHead blocksHead, RelationshipHead revocationsHead,
-                                         boolean compromised)
+                                         boolean compromised, List<byte[]> spaceHeads)
     {
-        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0,
-                compromised, this.accountKeyPair);
+        return compromised ? AccountLogEntry.revokeCompromised(head, this.address, sessionKey, blocksHead, revocationsHead, spaceHeads, this.accountKeyPair) :
+                AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_REVOKE, sessionKey, null, null, blocksHead, revocationsHead, 0, this.accountKeyPair);
     }
 
     /**
