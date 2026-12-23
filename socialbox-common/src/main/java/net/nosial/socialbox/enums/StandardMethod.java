@@ -395,6 +395,32 @@ public enum StandardMethod implements NamedEnumInterface
     INVITATIONS_DELETE("invitationsDelete"),
 
     /**
+     * Answers an extension challenge of a session, or asks whether a task done elsewhere is finished.
+     */
+    VERIFICATION_ANSWER_CHALLENGE("verificationAnswerChallenge"),
+
+    /**
+     * Returns the statements that show whose session keys signed what a public space holds, for authors whose accounts are
+     * gone.
+     */
+    SPACES_GET_STANDINGS("spacesGetStandings"),
+
+    /**
+     * Returns the newest signed transparency head a server holds, of its own domain or of another one.
+     */
+    TRANSPARENCY_GET_HEAD("transparencyGetHead"),
+
+    /**
+     * Takes in the block and revocation entries of an account that moved here, as its sessions signed them.
+     */
+    RELATIONSHIPS_IMPORT("relationshipsImport"),
+
+    /**
+     * Returns what the calling account may still invite.
+     */
+    INVITATIONS_GET_ALLOWANCE("invitationsGetAllowance"),
+
+    /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
      */
     FILES_CREATE("filesCreate", FunctionSet.FILES),
@@ -501,6 +527,11 @@ public enum StandardMethod implements NamedEnumInterface
      * Asks a local account for first contact with the caller's contact pass, which its server seals into a request
      */
     INBOX_REQUEST("inboxRequest", FunctionSet.INBOX),
+
+    /**
+     * Dismisses device alerts on every device of the account, after one of them showed or read what they are about.
+     */
+    INBOX_DISMISS_ALERTS("inboxDismissAlerts", FunctionSet.INBOX),
 
     /**
      * Returns what the origin server holds of a public or personal board.
@@ -854,6 +885,61 @@ public enum StandardMethod implements NamedEnumInterface
      * Lists the server's blocks.
      */
     MANAGEMENT_LIST_BLOCKS("managementListBlocks", FunctionSet.MANAGEMENT),
+
+    /**
+     * Makes a local account an administrator, or changes what a promoted one may do.
+     */
+    MANAGEMENT_PROMOTE("managementPromote", FunctionSet.MANAGEMENT),
+
+    /**
+     * Ends the role of a promoted administrator.
+     */
+    MANAGEMENT_DEMOTE("managementDemote", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the server's administrators and what each may do.
+     */
+    MANAGEMENT_LIST_ADMINISTRATORS("managementListAdministrators", FunctionSet.MANAGEMENT),
+
+    /**
+     * Opens or closes registration and sets who may invite, in place of the configuration.
+     */
+    MANAGEMENT_SET_REGISTRATION("managementSetRegistration", FunctionSet.MANAGEMENT),
+
+    /**
+     * Lists the open invitations of every account.
+     */
+    MANAGEMENT_LIST_INVITATIONS("managementListInvitations", FunctionSet.MANAGEMENT),
+
+    /**
+     * Ends an invitation of any account.
+     */
+    MANAGEMENT_DELETE_INVITATION("managementDeleteInvitation", FunctionSet.MANAGEMENT),
+
+    /**
+     * Deletes second factors a local account lost.
+     */
+    MANAGEMENT_DELETE_FACTORS("managementDeleteFactors", FunctionSet.MANAGEMENT),
+
+    /**
+     * Returns how the server is doing.
+     */
+    MANAGEMENT_GET_STATUS("managementGetStatus", FunctionSet.MANAGEMENT),
+
+    /**
+     * Returns the host keys known for another domain and the ones it publishes.
+     */
+    MANAGEMENT_GET_HOST_KEYS("managementGetHostKeys", FunctionSet.MANAGEMENT),
+
+    /**
+     * Accepts the new host keys of a domain that started over.
+     */
+    MANAGEMENT_ACCEPT_HOST_KEYS("managementAcceptHostKeys", FunctionSet.MANAGEMENT),
+
+    /**
+     * Sends an announcement to every local account.
+     */
+    MANAGEMENT_ANNOUNCE("managementAnnounce", FunctionSet.MANAGEMENT),
 
     /**
      * Sends signals of a call to the devices of its scope.
