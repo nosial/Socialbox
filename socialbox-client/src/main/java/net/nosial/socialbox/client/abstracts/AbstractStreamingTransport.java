@@ -3,7 +3,6 @@ package net.nosial.socialbox.client.abstracts;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.exceptions.CryptographyException;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.protocol.Frames;
 import net.nosial.socialbox.client.interfaces.TransportInterface;
@@ -24,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
@@ -38,7 +38,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     private volatile FrameType expectedControl;
     private volatile Listener listener;
     private volatile boolean closed;
-    private volatile int maxFrameSize = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
     private volatile SocialboxException fatalError;
     private volatile long heardAt = System.nanoTime();
     private volatile boolean answered;
@@ -59,27 +58,6 @@ public abstract class AbstractStreamingTransport implements TransportInterface
      * @throws TransportException If the frame cannot be sent.
      */
     protected abstract void sendFrame(byte[] frame);
-
-    /**
-     * Lowers the largest frame this transport accepts to the server's {@code max_frame_size}, once the server's
-     * information is known. Before that, frames are capped at the protocol's largest value.
-     *
-     * @param maxFrameSize The server's limit in bytes.
-     */
-    public void setMaxFrameSize(int maxFrameSize)
-    {
-        this.maxFrameSize = maxFrameSize;
-    }
-
-    /**
-     * Returns the largest frame payload this transport accepts.
-     *
-     * @return The size in bytes.
-     */
-    protected int getMaxFrameSize()
-    {
-        return this.maxFrameSize;
-    }
 
     /**
      * Closes the underlying connection.
@@ -165,7 +143,7 @@ public abstract class AbstractStreamingTransport implements TransportInterface
     @Override
     public boolean isConnected()
     {
-        return !this.closed;
+        return !this.closed && this.fatalError == null;
     }
 
     @Override
@@ -196,18 +174,26 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         catch(RuntimeException e)
         {
             this.onFailure(e);
-            this.close();
         }
     }
 
     /**
-     * Handles a connection failure, every pending request fails.
+     * Handles the failure scenario for the connection. When invoked, this method ensures the connection
+     * is closed, resources are released, and pending operations are notified of the failure. If the
+     * connection is already closed, it does nothing.
      *
-     * @param cause The failure.
+     * @param cause The throwable that caused the failure. It provides details about what went wrong.
      */
     protected void onFailure(Throwable cause)
     {
+        if(this.closed)
+        {
+            return;
+        }
+
         this.closed = true;
+        this.closeConnection();
+        this.pushExecutor.shutdown();
         this.failAll(new TransportException("The connection failed: " + cause.getMessage(), cause));
     }
 
@@ -311,7 +297,7 @@ public abstract class AbstractStreamingTransport implements TransportInterface
         {
             this.pushExecutor.execute(delivery);
         }
-        catch(java.util.concurrent.RejectedExecutionException ignored)
+        catch(RejectedExecutionException ignored)
         {
             // Closed meanwhile
         }
