@@ -42,6 +42,7 @@ registration:
 management:
   administrators:
     - "keeper@milk.com"
+  host_sign_in: true
   require_otp: false
   host_management: false
 

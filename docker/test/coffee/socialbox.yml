@@ -30,6 +30,9 @@ dns:
 registration:
   pow_bits: 12
 
+management:
+  host_sign_in: true
+
 spaces:
   cleanup_min: 2s
 

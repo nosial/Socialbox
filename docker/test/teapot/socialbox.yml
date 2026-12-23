@@ -43,7 +43,7 @@ registration:
 management:
   administrators:
     - "keeper@teapot.com"
-  # The tests sign in on a database that starts empty, where no one-time password secret can be known beforehand
+  host_sign_in: true
   require_otp: false
   announcements_interval: 1m
 
