@@ -1,6 +1,5 @@
 package net.nosial.socialbox.classes.encoding;
 
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -12,6 +11,7 @@ import com.fasterxml.jackson.databind.module.SimpleDeserializers;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
+import net.nosial.socialbox.interfaces.EncodedInterface;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import org.msgpack.jackson.dataformat.MessagePackFactory;
 import org.msgpack.jackson.dataformat.MessagePackGenerator;
@@ -236,7 +236,7 @@ public final class Codec
     {
         factory.setStreamReadConstraints(StreamReadConstraints.builder()
                 .maxNestingDepth(MsgpackValidator.MAX_DEPTH)
-                .maxStringLength((int) (4 * ServerProperty.MAX_FRAME_SIZE.getMaximum()))
+                .maxStringLength(4 * Capnp.MAX_UNPACKED)
                 .maxTokenCount(2L * MsgpackValidator.MAX_ELEMENTS)
                 .build());
         factory.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -257,6 +257,7 @@ public final class Codec
 
         SimpleModule module = new SimpleModule("socialbox");
         module.addSerializer(byte[].class, new Base64UrlSerializer());
+        module.addSerializer(EncodedInterface.class, new EncodedSerializer());
         module.addSerializer(NamedEnumInterface.class, new NamedEnumSerializer());
         module.addSerializer(CodedEnumInterface.class, new CodedEnumSerializer());
         module.setDeserializers(deserializers);
@@ -366,10 +367,51 @@ public final class Codec
     }
 
     /**
-     * Finds the deserializers of named and coded enums, besides the simple deserializers registered on it.
+     * Writes content a signature covers as its encoded bytes.
+     */
+    private static final class EncodedSerializer extends JsonSerializer<EncodedInterface>
+    {
+        private static final Base64UrlSerializer BYTES = new Base64UrlSerializer();
+
+        @Override
+        public void serialize(EncodedInterface value, JsonGenerator generator, SerializerProvider provider) throws IOException
+        {
+            BYTES.serialize(Capnp.encode(value), generator, provider);
+        }
+    }
+
+    /**
+     * Reads content a signature covers from its encoded bytes, which it keeps.
+     */
+    private static final class EncodedDeserializer extends JsonDeserializer<Object>
+    {
+        private static final Base64UrlDeserializer BYTES = new Base64UrlDeserializer();
+        private final Class<?> type;
+
+        private EncodedDeserializer(Class<?> type)
+        {
+            this.type = type;
+        }
+
+        @Override
+        public Object deserialize(JsonParser parser, DeserializationContext context) throws IOException
+        {
+            return Capnp.decodeContent(BYTES.deserialize(parser, context), this.type);
+        }
+    }
+
+    /**
+     * Finds the deserializers of named and coded enums and of signed content, besides the simple deserializers registered on it.
      */
     private static final class EnumDeserializers extends SimpleDeserializers
     {
+        @Override
+        public JsonDeserializer<?> findBeanDeserializer(JavaType type, DeserializationConfig config, BeanDescription description) throws JsonMappingException
+        {
+            return EncodedInterface.class.isAssignableFrom(type.getRawClass()) ? new EncodedDeserializer(type.getRawClass()) :
+                    super.findBeanDeserializer(type, config, description);
+        }
+
         @Override
         public JsonDeserializer<?> findEnumDeserializer(Class<?> type, DeserializationConfig config, BeanDescription description) throws JsonMappingException
         {
