@@ -1,6 +1,7 @@
 package net.nosial.socialbox.classes.encoding;
 
 import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper;
+import net.nosial.socialbox.interfaces.EncodedInterface;
 import org.capnproto.ArrayOutputStream;
 import org.capnproto.MessageBuilder;
 import org.capnproto.MessageReader;
@@ -17,6 +18,10 @@ import java.util.concurrent.ArrayBlockingQueue;
 public final class Capnp
 {
     public static final int MAX_NESTING = 32;
+    public static final int MAX_UNPACKED = 64 * 1024 * 1024;
+    private static final int MAX_CONTENT_DEPTH = 8;
+    private static final int CONTENT_RATIO = 64;
+    private static final ScopedValue<Integer> CONTENT_DEPTH = ScopedValue.newInstance();
     public static final int MAX_SEGMENTS = 512;
     private static final int TRAVERSAL_FACTOR = 4;
     private static final int POOLED_BYTES = 256 * 1024;
@@ -65,6 +70,11 @@ public final class Capnp
      */
     public static byte[] encode(Object value)
     {
+        if(value instanceof EncodedInterface content && content.encoded() != null)
+        {
+            return content.encoded();
+        }
+
         CapnpMapper.Binding binding = CapnpMapper.bind(value.getClass());
         MessageBuilder message = new MessageBuilder();
         binding.write(value, message.initRoot(binding.struct().factory()));
@@ -87,7 +97,8 @@ public final class Capnp
         MessageReader reader = unpack(data, maxBytes);
         try
         {
-            return type.cast(binding.read(reader.getRoot(binding.struct().factory())));
+            Object value = binding.read(reader.getRoot(binding.struct().factory()));
+            return type.cast(value instanceof EncodedInterface content ? content.withEncoded(data) : value);
         }
         catch(IllegalArgumentException e)
         {
@@ -97,6 +108,27 @@ public final class Capnp
         {
             throw new IllegalArgumentException("Malformed " + type.getSimpleName(), e);
         }
+    }
+
+    /**
+     * Decodes content that travels as its encoded bytes inside another value. Content may hold content (a forward of a
+     * forward), so its depth is bounded, and so is how much its bytes unpack to, since a list may hold many.
+     *
+     * @param data The packed bytes.
+     * @param type The content type.
+     * @return The content.
+     * @throws IllegalArgumentException If the bytes are malformed or nested too deep.
+     */
+    public static Object decodeContent(byte[] data, Class<?> type)
+    {
+        int depth = CONTENT_DEPTH.orElse(0);
+        if(depth >= MAX_CONTENT_DEPTH)
+        {
+            throw new IllegalArgumentException("Content is nested too deep");
+        }
+
+        int maxBytes = (int) Math.min(MAX_UNPACKED, 65_536L + (long) data.length * CONTENT_RATIO);
+        return ScopedValue.where(CONTENT_DEPTH, depth + 1).call(() -> decode(data, type, maxBytes));
     }
 
     /**
