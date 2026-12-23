@@ -39,6 +39,11 @@ public final class P2pRules
             return "Only members of the scope join its call";
         }
 
+        if(state.isDeleted())
+        {
+            return "The scope was deleted";
+        }
+
         if(starts && payload.settings() == null)
         {
             return "A join that starts a call carries its settings";
