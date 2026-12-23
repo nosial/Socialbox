@@ -1,8 +1,15 @@
 package net.nosial.socialbox.server.classes.managers;
 
+import net.nosial.socialbox.server.classes.Administrators;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
+import net.nosial.socialbox.objects.inbox.NotificationDetails;
+import net.nosial.socialbox.server.classes.Notifications;
+import net.nosial.socialbox.server.classes.Notifier;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.server.classes.TransparencyLog;
+import net.nosial.socialbox.server.classes.AccountErasure;
+import net.nosial.socialbox.server.classes.MoveDelivery;
 import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.enums.AccountStatus;
@@ -14,8 +21,10 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.sync.RootLink;
@@ -35,6 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 
 public final class AccountLogManager
@@ -115,13 +125,21 @@ public final class AccountLogManager
         AccountState state = DatabaseConnection.withPeerLock(peer.uuid(), () ->
         {
             AccountState current = getState(peer);
-            checkCurrent(entries);
             AccountState updated = current.apply(entries);
-            checkBoxes(current, updated, entries, boxes);
-            checkLink(updated, entries, link);
+            if(leaves(peer, updated))
+            {
+                checkBare(boxes, link);
+            }
+            else
+            {
+                checkCurrent(entries);
+                checkBoxes(current, updated, entries, boxes);
+                checkLink(updated, entries, link);
+                checkRevocationHeads(peer, entries);
+            }
+
             checkDailyLimits(peer.uuid(), entries.stream().filter(entry -> !entry.signer().equals(current.getAccountKey()) &&
-                    !entry.signer().equals(updated.getAccountKey())).toList());
-            checkRevocationHeads(peer, entries);
+                    !entry.signer().equals(updated.getAccountKey()) && !entry.signer().equals(current.getRecoveryKey())).toList());
             policy.accept(current, updated);
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
@@ -135,11 +153,7 @@ public final class AccountLogManager
                     SessionKeyManager.storeBoxes(peer.uuid(), boxes);
                 }
 
-                if(link != null)
-                {
-                    DatabaseConnection.update("INSERT INTO root_chain (account_uuid, generation, sealed) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                            "sealed=VALUES(sealed)", peer.uuid().toString(), link.generation(), link.sealed());
-                }
+                storeLink(peer.uuid(), link);
             });
 
             // Cached only once committed, because a failed commit must not leave a head the database does not hold
@@ -154,6 +168,8 @@ public final class AccountLogManager
                 AccountManager.updateAccountKey(peer.uuid(), updated.getAccountKey());
             }
 
+            warnOwner(peer, current, updated, entries);
+            settle(peer, updated);
             return updated;
         });
 
@@ -164,13 +180,14 @@ public final class AccountLogManager
             EventJournal.publish(peer.uuid(), EventType.ACCOUNT_LOG, state.getHead());
         }
 
-        markMoved(peer, state);
+        closeIfLeft(peer, state);
         return state;
     }
 
     /**
      * Replaces the tail of an account's log with a branch the recovery key signed, under the account's
-     * lock. The replaced entries are kept in {@code account_log_void}; the sessions they added are closed.
+     * lock. The replaced entries are kept in {@code account_log_void}; the sessions they added are closed. A branch that
+     * undoes a move makes the account active here again, and the server the replaced entries moved it to is told.
      *
      * @param peer The account.
      * @param entries The overriding branch, starting at the seq of the first entry it replaces.
@@ -182,6 +199,7 @@ public final class AccountLogManager
     public static AccountState override(AccountRow peer, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link)
     {
         List<TypedKey> voidSessions = new ArrayList<>();
+        AtomicReference<PeerAddress> replacedHome = new AtomicReference<>();
         AccountState state = DatabaseConnection.withPeerLock(peer.uuid(), () ->
         {
             AccountState current = getState(peer);
@@ -191,7 +209,6 @@ public final class AccountLogManager
                 throw invalid("An override starts at an entry the log holds, after the genesis");
             }
 
-            checkCurrent(entries);
             AccountState prefix = AccountState.replay(peer.getAddress(), getEntries(peer.uuid(), -1, (int) fork));
             AccountState updated = prefix.apply(entries);
             if(AccountVerifier.resolve(current, updated) != AccountVerifier.Fork.RECOVERED)
@@ -199,15 +216,32 @@ public final class AccountLogManager
                 throw invalid("The branch does not override the log: the recovery key replaces account key entries within the override window");
             }
 
-            // Signed times are the signers' word, so the window runs from when this server stored the replaced entry
-            long stored = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork);
-            if(stored > 0 && System.currentTimeMillis() - stored > ProtocolConstant.OVERRIDE_WINDOW.getValue())
+            if(!leaves(peer, updated) || !Objects.equals(prefix.getRecoveryKey(), current.getRecoveryKey()))
             {
-                throw invalid("The replaced entry was stored here longer ago than the override window");
+                long stored = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork);
+                if(stored > 0 && System.currentTimeMillis() - stored > ProtocolConstant.OVERRIDE_WINDOW.getValue())
+                {
+                    throw invalid("The replaced entry was stored here longer ago than the override window");
+                }
             }
 
-            checkBoxes(prefix, updated, entries, boxes);
-            checkLink(updated, entries, link);
+            if(leaves(peer, updated))
+            {
+                checkBare(boxes, link);
+            }
+            else
+            {
+                checkCurrent(entries);
+                checkBoxes(prefix, updated, entries, boxes);
+                checkLink(updated, entries, link);
+                checkSessionLimit(prefix, updated);
+            }
+
+            if(leaves(peer, current) && !current.getAddress().equals(updated.getAddress()))
+            {
+                replacedHome.set(current.getAddress());
+            }
+
             List<AccountLogEntry> replaced = getEntries(peer.uuid(), fork - 1, Integer.MAX_VALUE);
             replaced.stream().filter(entry -> entry.type() == AccountLogEntryType.SESSION_ADD).forEach(entry -> voidSessions.add(entry.key()));
             long now = System.currentTimeMillis();
@@ -216,6 +250,8 @@ public final class AccountLogManager
                 DatabaseConnection.batch("INSERT INTO account_log_void (account_uuid, seq, entry, voided) VALUES (?, ?, ?, ?)", replaced.stream()
                         .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
                 DatabaseConnection.update("DELETE FROM account_log WHERE account_uuid=? AND seq>=?", peer.uuid().toString(), fork);
+                // The links of void generations would break the chain sessions unwind
+                DatabaseConnection.update("DELETE FROM root_chain WHERE account_uuid=? AND generation>?", peer.uuid().toString(), prefix.getGenerations().size());
                 DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created) VALUES (?, ?, ?, ?, ?)", entries.stream()
                         .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
                 SessionKeyManager.recordKeys(peer.uuid(), List.of(), voidSessions);
@@ -225,11 +261,7 @@ public final class AccountLogManager
                     SessionKeyManager.storeBoxes(peer.uuid(), boxes);
                 }
 
-                if(link != null)
-                {
-                    DatabaseConnection.update("INSERT INTO root_chain (account_uuid, generation, sealed) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                            "sealed=VALUES(sealed)", peer.uuid().toString(), link.generation(), link.sealed());
-                }
+                storeLink(peer.uuid(), link);
             });
 
             CACHE.invalidate(peer.uuid());
@@ -243,6 +275,7 @@ public final class AccountLogManager
                 AccountManager.updateAccountKey(peer.uuid(), updated.getAccountKey());
             }
 
+            settle(peer, updated);
             return updated;
         });
 
@@ -250,8 +283,127 @@ public final class AccountLogManager
         entries.stream().filter(entry -> entry.type() == AccountLogEntryType.SESSION_REVOKE)
                 .forEach(entry -> SessionManager.closeSessionsOfIdentity(entry.key()));
         EventJournal.publish(peer.uuid(), EventType.ACCOUNT_LOG, state.getHead());
-        markMoved(peer, state);
+        closeIfLeft(peer, state);
+        if(replacedHome.get() != null)
+        {
+            MoveDelivery.queue(replacedHome.get(), entries);
+        }
+
         return state;
+    }
+
+    /**
+     * Takes entries whose signatures alone prove that an account moved away or was recovered, from anyone, since the
+     * account may have no session here anymore. Entries the log already holds are skipped, so the same entries may come again.
+     *
+     * @param address The account's address here.
+     * @param entries The entries, ending in a move away from here or starting with one the recovery key signed.
+     * @param boxes The key boxes of the generation they start, when the account stays here.
+     * @param link Its root chain link, may be null.
+     * @return The head of the last entry, never a later one, which would show the caller that the account is in use.
+     * @throws SocialboxException With PEER_NOT_FOUND unless the entries follow an entry of the account's log, so nobody
+     *                            learns of an account this way; with ACCOUNT_LOG_INVALID if they are refused.
+     */
+    public static AccountLogHead prove(PeerAddress address, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link)
+    {
+        AccountRow peer = ServerIdentity.isLocal(address) ? AccountManager.getAccountByUsername(address.username()) : null;
+        if(peer == null || entries.isEmpty() || entries.stream().anyMatch(entry -> entry == null || !entry.isWellFormed()))
+        {
+            throw unknown();
+        }
+
+        AccountState current = getState(peer);
+        if(peer.status() == AccountStatus.PENDING && (current.isEmpty() || leaves(peer, current)))
+        {
+            // Only a pending account whose whole imported log is in has shown that the name is its own
+            throw unknown();
+        }
+
+        int held = 0;
+        while(held < entries.size() && current.extendsHead(entries.get(held).seq(), entries.get(held).hash()))
+        {
+            held++;
+        }
+
+        if(held == entries.size())
+        {
+            return new AccountLogHead(entries.getLast().seq(), entries.getLast().hash());
+        }
+
+        List<AccountLogEntry> added = entries.subList(held, entries.size());
+        AccountLogEntry first = added.getFirst();
+        if(!current.extendsHead(first.seq() - 1, first.prev()))
+        {
+            throw unknown();
+        }
+
+        if(first.seq() <= current.getSeq())
+        {
+            return override(peer, added, boxes, link).getHead();
+        }
+
+        if(!first.signer().equals(current.getRecoveryKey()) && added.getLast().type() != AccountLogEntryType.MOVE)
+        {
+            throw invalid("Without a session of the account, only a move or entries the recovery key signed are taken");
+        }
+
+        return append(peer, added, boxes, link, AccountLogManager::checkSessionLimit).getHead();
+    }
+
+    /**
+     * Refuses a change that adds sessions past the account's limit. An account already past it may still change.
+     *
+     * @param before The state before the change.
+     * @param after The state after it.
+     * @throws SocialboxException With SESSION_LIMIT_REACHED.
+     */
+    public static void checkSessionLimit(AccountState before, AccountState after)
+    {
+        int maxSessions = ProtocolConstant.ACCOUNT_MAX_SESSIONS.getInt();
+        if(after.countActiveSessions() > Math.max(maxSessions, before.countActiveSessions()))
+        {
+            throw new SocialboxException(StandardError.SESSION_LIMIT_REACHED, "The account reached its maximum number of sessions");
+        }
+    }
+
+    /**
+     * Warns the owner of the account about an account recovery event based on the provided states
+     * and log entries. Sends a notification to the account owner if specific conditions are met.
+     *
+     * @param peer The account row associated with the account.
+     * @param before The account state before the change.
+     * @param after The account state after the change.
+     * @param entries A list of account log entries used to determine whether the warning should be issued.
+     */
+    private static void warnOwner(AccountRow peer, AccountState before, AccountState after, List<AccountLogEntry> entries)
+    {
+        if(entries.stream().noneMatch(entry -> (entry.type() == AccountLogEntryType.RECOVERY_KEY_SET || entry.type() == AccountLogEntryType.MOVE) &&
+                !after.getMarks().get((int) entry.seq()).recovery()))
+        {
+            return;
+        }
+
+        NotificationDetails details = NotificationDetails.until(System.currentTimeMillis() + ProtocolConstant.OVERRIDE_WINDOW.getValue());
+        if(leaves(peer, after) && !leaves(peer, before))
+        {
+            Notifier.warn(peer.getAddress(), NotificationCategory.ACCOUNT_RECOVERY, details);
+            return;
+        }
+
+        DatabaseConnection.afterCommit(() -> Notifications.notify(peer.getAddress(), List.of(), NotificationCategory.ACCOUNT_RECOVERY.getName(),
+                NotificationCategory.ACCOUNT_RECOVERY, null, null, null, null, details));
+    }
+
+    /**
+     * Creates and returns a new instance of SocialboxException that indicates
+     * the peer was not found.
+     *
+     * @return a SocialboxException with the error code PEER_NOT_FOUND and
+     *         a message indicating that the peer does not exist.
+     */
+    private static SocialboxException unknown()
+    {
+        return new SocialboxException(StandardError.PEER_NOT_FOUND, "The peer does not exist");
     }
 
     /**
@@ -282,19 +434,16 @@ public final class AccountLogManager
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
             {
+                // History keeps its signed times, so moving here does not let a recovery key that was replaced long ago undo it
                 DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created) VALUES (?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
+                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), Math.min(now, entry.time())}).toList());
                 recordKeys(peer.uuid(), current, entries);
                 if(!boxes.isEmpty())
                 {
                     SessionKeyManager.storeBoxes(peer.uuid(), boxes);
                 }
 
-                if(link != null)
-                {
-                    DatabaseConnection.update("INSERT INTO root_chain (account_uuid, generation, sealed) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                            "sealed=VALUES(sealed)", peer.uuid().toString(), link.generation(), link.sealed());
-                }
+                storeLink(peer.uuid(), link);
             });
 
             CACHE.invalidate(peer.uuid());
@@ -312,18 +461,68 @@ public final class AccountLogManager
     }
 
     /**
-     * Marks the account as moved and closes its sessions when the replayed state points to a non-local address.
-     * Does nothing if the account is already marked as moved or still belongs to this server.
+     * Makes an account's status follow its log. An account whose log moved away, active or still registering, becomes
+     * MOVED and what it left here is erased later; one whose move was undone becomes ACTIVE again. A disabled account stays disabled, so moving
+     * away and back lifts nothing an administrator set.
      *
-     * @param peer The account row to update.
-     * @param state The replayed account state whose address determines whether the account moved away.
+     * @param peer The account.
+     * @param state The replayed account state.
      */
-    private static void markMoved(AccountRow peer, AccountState state)
+    public static void settle(AccountRow peer, AccountState state)
     {
-        if(peer.status() != AccountStatus.MOVED && !ServerIdentity.isLocal(state.getAddress()))
+        AccountStatus status = AccountManager.getAccount(peer.uuid()).status();
+        if(leaves(peer, state) && (status == AccountStatus.ACTIVE || status == AccountStatus.PENDING))
         {
             AccountManager.updateStatus(peer.uuid(), AccountStatus.MOVED);
+            Administrators.forget(peer.uuid());
+            AccountErasure.scheduleMoved(peer.uuid());
+        }
+        else if(!leaves(peer, state) && status == AccountStatus.MOVED)
+        {
+            AccountManager.updateStatus(peer.uuid(), AccountStatus.ACTIVE);
+            AccountErasure.unscheduleMoved(peer.uuid());
+        }
+    }
+
+    /**
+     * Closes all sessions of the specified account if the account is considered left.
+     *
+     * @param peer the account row representing the account to check and potentially close sessions for
+     * @param state the current state of the account used to determine if the account is left
+     */
+    private static void closeIfLeft(AccountRow peer, AccountState state)
+    {
+        if(leaves(peer, state))
+        {
             SessionManager.closeSessionsOfAccount(peer.uuid());
+        }
+    }
+
+    /**
+     * Determines whether the given account state is not empty and has an address
+     * that is different from the peer's account address.
+     *
+     * @param peer the account row representing the peer
+     * @param state the account state to be evaluated
+     * @return true if the account state is not empty and the address is different from the peer's address; false otherwise
+     */
+    private static boolean leaves(AccountRow peer, AccountState state)
+    {
+        return !state.isEmpty() && !state.getAddress().equals(peer.getAddress());
+    }
+
+    /**
+     * Validates that the list of key boxes is empty and the link is null. Throws an exception if either condition is
+     * not met, indicating that moving the account requires no key boxes.
+     *
+     * @param boxes the list of KeyBox objects to be checked
+     * @param link the RootLink object to be checked
+     */
+    private static void checkBare(List<KeyBox> boxes, RootLink link)
+    {
+        if(!boxes.isEmpty() || link != null)
+        {
+            throw invalid("Entries that move the account away come without key boxes");
         }
     }
 
@@ -439,9 +638,27 @@ public final class AccountLogManager
             return;
         }
 
-        if(link == null || link.generation() != number || link.sealed() == null || link.sealed().length != SyncCryptography.ROOT_SECRET_LENGTH + Cryptography.SEAL_OVERHEAD)
+        if(link == null || link.generation() != number || link.sealed() == null ||
+                link.sealed().length != SyncCryptography.ROOT_SECRET_LENGTH + Cryptography.SEAL_OVERHEAD || link.heads() == null ||
+                !SyncCryptography.isWellFormedSealedValue(link.heads().length, SyncCryptography.MAX_HEADS_LENGTH))
         {
-            throw invalid("A generation after the first needs its root chain link");
+            throw invalid("A generation after the first needs its root chain link with the sync heads");
+        }
+    }
+
+    /**
+     * Stores a link in the root_chain table of the database. If a link with the same account UUID
+     * already exists, it updates the sealed and heads values.
+     *
+     * @param accountUuid the unique identifier of the account associated with the link
+     * @param link the RootLink object containing the generation, sealed status, and heads data to be stored
+     */
+    private static void storeLink(UUID accountUuid, RootLink link)
+    {
+        if(link != null)
+        {
+            DatabaseConnection.update("INSERT INTO root_chain (account_uuid, generation, sealed, heads) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
+                    "sealed=VALUES(sealed), heads=VALUES(heads)", accountUuid.toString(), link.generation(), link.sealed(), link.heads());
         }
     }
 
@@ -449,12 +666,12 @@ public final class AccountLogManager
      * Returns an account's root chain.
      *
      * @param accountUuid The account.
-     * @return The links, newest first.
+     * @return The links, newest first. Only the newest has its sync heads, since they replace older ones.
      */
     public static List<RootLink> getChain(UUID accountUuid)
     {
-        return DatabaseConnection.query("SELECT generation, sealed FROM root_chain WHERE account_uuid=? ORDER BY generation DESC", resultSet ->
-                new RootLink(resultSet.getLong("generation"), resultSet.getBytes("sealed")), accountUuid.toString());
+        return DatabaseConnection.query("SELECT generation, sealed, IF(generation=MAX(generation) OVER (), heads, NULL) AS heads FROM root_chain WHERE account_uuid=? " +
+                "ORDER BY generation DESC", resultSet -> new RootLink(resultSet.getLong("generation"), resultSet.getBytes("sealed"), resultSet.getBytes("heads")), accountUuid.toString());
     }
 
     /**
@@ -488,7 +705,6 @@ public final class AccountLogManager
      */
     private static void checkDailyLimits(UUID accountUuid, List<AccountLogEntry> entries)
     {
-        // Entries signed by the account key are left out by the caller, so a stolen session cannot use up the limits and hold off its own revocation
         if(entries.isEmpty() || entries.stream().allMatch(entry -> entry.type() == AccountLogEntryType.GENESIS))
         {
             return;
