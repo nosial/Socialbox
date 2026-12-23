@@ -123,7 +123,28 @@ public enum NotificationCategory implements NamedEnumInterface
     /**
      * The account's erasure was scheduled; the notification says when, and that any of its sessions may cancel it.
      */
-    ACCOUNT_ERASE("account.erase");
+    ACCOUNT_ERASE("account.erase"),
+
+    /**
+     * The account key alone replaced the account's recovery key or moved the account away. The notification says until when
+     * the recovery code still undoes it.
+     */
+    ACCOUNT_RECOVERY("account.recovery"),
+
+    /**
+     * An administrator deleted the account's password or one-time password.
+     */
+    ACCOUNT_FACTORS("account.factors"),
+
+    /**
+     * The account became an administrator of its server, its permissions changed or its role ended.
+     */
+    ACCOUNT_ADMINISTRATOR("account.administrator"),
+
+    /**
+     * An administrator wrote something to every account of the server.
+     */
+    ACCOUNT_ANNOUNCEMENT("account.announcement");
 
     private final String name;
 
@@ -153,15 +174,16 @@ public enum NotificationCategory implements NamedEnumInterface
     }
 
     /**
-     * Returns whether an account may unsubscribe from this. The warning of an account's erasure always goes out, since
-     * whoever holds a stolen session could otherwise silence it first.
+     * Returns whether an account may unsubscribe from this. The warnings of an account's erasure, of a change to its
+     * recovery and of deleted second factors always go out, since whoever holds a stolen session or identity file could otherwise silence them first.
      *
      * @return True unless it always goes out.
      */
     public boolean isUnsubscribable()
     {
-        return this != ACCOUNT_ERASE;
+        return this != ACCOUNT_ERASE && this != ACCOUNT_RECOVERY && this != ACCOUNT_FACTORS;
     }
+
 
     /**
      * Returns the category of a name.
