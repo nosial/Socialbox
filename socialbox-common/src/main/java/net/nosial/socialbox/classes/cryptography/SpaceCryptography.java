@@ -27,10 +27,6 @@ public final class SpaceCryptography
     public static final int NONCE_LENGTH = 16;
     public static final int EPOCH_KEYS_LENGTH = 8 + 32 + 32;
 
-    private SpaceCryptography()
-    {
-    }
-
     /**
      * Generates a random secret.
      *
@@ -163,6 +159,20 @@ public final class SpaceCryptography
     }
 
     /**
+     * Returns what the revocation of a compromised session names a space's log head by. The account log is public, so it
+     * tells nobody which space is meant who does not know the space's address and log.
+     *
+     * @param space The space.
+     * @param seq The head's seq.
+     * @param hash The head's hash.
+     * @return The name, a hash.
+     */
+    public static byte[] logHead(SpaceAddressInterface space, long seq, byte[] hash)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.SPACE_HEAD).str(space.toString()).integer(seq).lp(hash).toByteArray());
+    }
+
+    /**
      * Returns the digest of a call's arguments, written by the caller in the order the method defines.
      *
      * @param arguments The arguments.
@@ -188,16 +198,18 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a {@code spacesSetPolicy} call: {@code int(cleanup) || uuid(picture_uuid)} (an empty string
-     * for no picture).
+     * Returns the digest of a {@code spacesSetPolicy} call: {@code int(cleanup) || uuid(picture_uuid) ||
+     * bool(picture sent) [|| lp(hash)]} (an empty uuid for no picture), with the hash of the sealed picture.
      *
      * @param cleanup The Auto Cleanup, in milliseconds, 0 for none.
-     * @param pictureUuid The container file that is the space's picture, null for none.
+     * @param pictureUuid The space's picture, null for none.
+     * @param picture The sealed picture when it is a new one, null otherwise.
      * @return The digest.
      */
-    public static byte[] digestPolicy(long cleanup, UUID pictureUuid)
+    public static byte[] digestPolicy(long cleanup, UUID pictureUuid, byte[] picture)
     {
-        return digest(new LpWriter().integer(cleanup).uuid(pictureUuid));
+        LpWriter writer = new LpWriter().integer(cleanup).uuid(pictureUuid).bool(picture != null);
+        return digest(picture == null ? writer : writer.lp(Cryptography.hash(picture)));
     }
 
     /**
@@ -223,7 +235,8 @@ public final class SpaceCryptography
     }
 
     /**
-     * Returns the digest of a spacesPutRecords call: every record's identifier, epoch and the hash of its bytes.
+     * Returns the digest of a spacesPutRecords call: every record's identifier, epoch, class,
+     * the hash of its bytes and the files it declares.
      *
      * @param records The records.
      * @return The digest.
@@ -233,7 +246,8 @@ public final class SpaceCryptography
         LpWriter writer = new LpWriter().integer(records.size());
         for(SealedRecord record : records)
         {
-            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed()));
+            writer.uuid(record.recordUuid()).integer(record.epoch()).str((record.recordClass() == null ? RecordClass.CONTENT : record.recordClass()).getName()).lp(Cryptography.hash(record.sealed())).integer(record.files().size());
+            record.files().forEach(writer::uuid);
         }
 
         return digest(writer);
