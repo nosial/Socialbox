@@ -29,7 +29,12 @@ dns:
     mallory.com: "v=sb;host=coffee-socialbox;sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;keys=f2NDgTua8mO9oaIFkSR1tkmJ8GHxYcQWgTCTtKVk-6w/0"
 
 capabilities:
-  enabled: "files,inbox,chats,p2p,management"
+  enabled:
+    - "files"
+    - "inbox"
+    - "chats"
+    - "p2p"
+    - "management"
 
 registration:
   enabled: false
@@ -40,25 +45,26 @@ management:
     - "keeper@teapot.com"
   # The tests sign in on a database that starts empty, where no one-time password secret can be known beforehand
   require_otp: false
+  announcements_interval: 1m
 
-limits:
+sync:
+  max_records: 1000
+
+spaces:
   # Nobody can tell who creates a private space, so a server that hosts only its own people hosts none
   private_spaces: false
-  notifications_delay: 2000
-  notifications_window: 10000
-  cleanup_min: 2000
-  announcements_interval: 60000
-  max_private_members: 10
-  sync_max_records: 1000
+  cleanup_min: 2s
 
-inbox:
-  delivery_interval: 1000
+federation:
+  delivery_interval: 1s
 
 notifications:
-  interval: 500
+  interval: 500ms
+  delay: 2s
+  window: 10s
 
 maintenance:
-  interval: 3000
+  interval: 3s
 
 rate_limits:
   exempt_networks:
