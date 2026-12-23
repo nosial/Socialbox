@@ -7,7 +7,9 @@ package net.nosial.socialbox.objects.sync;
  *
  * @param generation The generation whose secret seals the link (the link opens generation - 1).
  * @param sealed The sealed previous root secret.
+ * @param heads The heads of the account's sync collections as the session that started the generation last verified them, sealed. Null
+ *              for every generation but the newest.
  */
-public record RootLink(long generation, byte[] sealed)
+public record RootLink(long generation, byte[] sealed, byte[] heads)
 {
 }
