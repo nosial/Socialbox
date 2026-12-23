@@ -9,6 +9,8 @@ import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
+import org.bouncycastle.crypto.params.Argon2Parameters;
 import org.bouncycastle.crypto.SecretWithEncapsulation;
 import org.bouncycastle.crypto.kems.MLKEMExtractor;
 import org.bouncycastle.crypto.kems.MLKEMGenerator;
@@ -22,6 +24,7 @@ import org.bouncycastle.crypto.params.ParametersWithRandom;
 import org.bouncycastle.crypto.signers.MLDSASigner;
 import org.bouncycastle.math.ec.rfc7748.X25519;
 
+import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -41,6 +44,9 @@ public final class Cryptography
     public static final int SEAL_OVERHEAD = NONCE_LENGTH + TAG_LENGTH;
     public static final int HASH_LENGTH = 32;
     public static final int PBKDF2_ITERATIONS = 600_000;
+    public static final int ARGON2_ITERATIONS = 3;
+    public static final int ARGON2_MEMORY_KB = 65_536;
+    public static final int ARGON2_PARALLELISM = 1;
     private static final int MLKEM_SEED_LENGTH = 64;
     private static final int MLKEM_PUBLIC_KEY_LENGTH = 1184;
     private static final int MLKEM_CIPHERTEXT_LENGTH = 1088;
@@ -576,6 +582,50 @@ public final class Cryptography
     }
 
     /**
+     * Hashes a password with Argon2id (RFC 9106, version 1.3), which needs memory as well as time, so graphics cards gain
+     * little when they guess.
+     *
+     * @param password The password bytes.
+     * @param salt The salt.
+     * @param iterations The passes.
+     * @param memoryKb The memory in KiB.
+     * @param parallelism The lanes.
+     * @param length The output length in bytes.
+     * @return The hash.
+     */
+    public static byte[] argon2id(byte[] password, byte[] salt, int iterations, int memoryKb, int parallelism, int length)
+    {
+        return argon2id(password, salt, null, null, iterations, memoryKb, parallelism, length);
+    }
+
+    private static byte[] argon2id(byte[] password, byte[] salt, byte[] secret, byte[] additional, int iterations, int memoryKb, int parallelism, int length)
+    {
+        Argon2BytesGenerator generator = new Argon2BytesGenerator();
+        generator.init(new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13).withIterations(iterations)
+                .withMemoryAsKB(memoryKb).withParallelism(parallelism).withSalt(salt).withSecret(secret).withAdditional(additional).build());
+        byte[] hash = new byte[length];
+        generator.generateBytes(password, hash);
+        return hash;
+    }
+
+    /**
+     * Derives the key that locks a file from its password, with Argon2id at the cost every file uses.
+     *
+     * @param password The password, encoded as UTF-8.
+     * @param salt The salt.
+     * @return The 32 byte key.
+     */
+    public static byte[] fileKey(String password, byte[] salt)
+    {
+        if(password == null || password.isEmpty())
+        {
+            throw new CryptographyException("Passwords cannot be empty");
+        }
+
+        return argon2id(password.getBytes(StandardCharsets.UTF_8), salt, ARGON2_ITERATIONS, ARGON2_MEMORY_KB, ARGON2_PARALLELISM, KEY_LENGTH);
+    }
+
+    /**
      * Derives a key from a password with PBKDF2-SHA256. The password is encoded as UTF-8.
      *
      * @param password The password.
@@ -619,7 +669,8 @@ public final class Cryptography
     }
 
     /**
-     * Checks the primitives against test vectors: RFC 7748 section 6.1 (X25519), RFC 5869 A.1 (HKDF), and vectors of
+     * Checks the primitives against test vectors: RFC 7748 section 6.1 (X25519), RFC 5869 A.1 (HKDF), FIPS 180-4
+     * (SHA-256), RFC 4231 section 4.3 (HMAC-SHA256), RFC 8439 section 2.8.2 (ChaCha20-Poly1305), and vectors of
      * this protocol for seed key generation (ML-DSA-65, the hybrid KEM) and hybrid encapsulation, which other
      * implementations reproduce with their own FIPS 203/204 primitives. Servers and clients run this
      * once before using any key.
@@ -639,6 +690,29 @@ public final class Cryptography
         requireVector("HKDF-SHA256", "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
                 hkdf(hex.parseHex("000102030405060708090a0b0c"), hex.parseHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"),
                         hex.parseHex("f0f1f2f3f4f5f6f7f8f9"), 42));
+
+        requireVector("SHA-256", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash("abc".getBytes(StandardCharsets.UTF_8)));
+        requireVector("HMAC-SHA256", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+                hmac("Jefe".getBytes(StandardCharsets.UTF_8), "what do ya want for nothing?".getBytes(StandardCharsets.UTF_8)));
+
+        byte[] ones = new byte[32];
+        byte[] twos = new byte[16];
+        byte[] threes = new byte[8];
+        byte[] fours = new byte[12];
+        Arrays.fill(ones, (byte) 1);
+        Arrays.fill(twos, (byte) 2);
+        Arrays.fill(threes, (byte) 3);
+        Arrays.fill(fours, (byte) 4);
+        requireVector("Argon2id", "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659", argon2id(ones, twos, threes, fours, 3, 32, 4, 32));
+
+        byte[] aeadKey = hex.parseHex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        byte[] aeadNonce = hex.parseHex("070000004041424344454647");
+        byte[] aeadAad = hex.parseHex("50515253c0c1c2c3c4c5c6c7");
+        byte[] sunscreen = ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] ciphertext = encrypt(aeadKey, aeadNonce, sunscreen, aeadAad);
+        requireVector("ChaCha20-Poly1305 tag", "1ae10b594f09e26a7e902ecbd0600691", Arrays.copyOfRange(ciphertext, sunscreen.length, ciphertext.length));
+        requireVector("ChaCha20-Poly1305 decryption", HexFormat.of().formatHex(sunscreen), decrypt(aeadKey, aeadNonce, ciphertext, aeadAad));
 
         SigningKeyPair signing = signingKeyPairFromSeed(sequence(0));
         requireVector("ML-DSA-65 public key (SHA-256)", VECTOR_ML_DSA_PUBLIC, hash(signing.publicKey().raw()));
