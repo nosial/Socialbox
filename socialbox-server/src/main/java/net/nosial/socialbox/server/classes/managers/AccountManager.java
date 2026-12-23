@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.classes.managers;
 
+import net.nosial.socialbox.server.classes.Administrators;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.objects.contacts.ReachPass;
@@ -11,6 +12,8 @@ import net.nosial.socialbox.enums.PeerFlag;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.server.classes.Caches;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.Spaces;
+import net.nosial.socialbox.server.classes.TransparencyLog;
 import net.nosial.socialbox.server.objects.AccountRow;
 
 import java.util.EnumMap;
@@ -47,9 +50,11 @@ public final class AccountManager
         // Bots are recognizable by their username alone; the flag repeats it for listings
         String flags = PeerAddress.isBotUsername(username) ? PeerFlag.BOT.name() : "";
         // Nobody finds an account it did not show itself to, except a bot, which exists to be found
-        DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
-                AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username), Cryptography.randomBytes(ReachPass.LENGTH));
+        DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key, block_salt) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
+                AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username),
+                AccountRow.sealReachKey(uuid, Cryptography.randomBytes(ReachPass.LENGTH)),
+                RelationshipManager.sealSalt(uuid, Cryptography.randomBytes(Cryptography.KEY_LENGTH)));
         return getAccount(uuid);
     }
 
@@ -76,7 +81,6 @@ public final class AccountManager
      */
     public static AccountRow getAccount(UUID uuid)
     {
-        // Loaded atomically per key, so an update's invalidation waits for a running load, so no stale row is cached
         return CACHE.get(uuid, key -> Optional.ofNullable(DatabaseConnection.queryOne("SELECT * FROM accounts WHERE uuid=?", AccountRow::fromResultSet,
                 key.toString()))).orElse(null);
     }
@@ -125,7 +129,7 @@ public final class AccountManager
         }
         finally
         {
-            CACHE.invalidate(uuid);
+            invalidate(uuid);
         }
     }
 
@@ -141,7 +145,7 @@ public final class AccountManager
         try
         {
             DatabaseConnection.update("UPDATE accounts SET reach_key=COALESCE(?, reach_key), discoverable=COALESCE(?, discoverable), updated=? WHERE uuid=?",
-                    reachKey, discoverable, System.currentTimeMillis(), uuid.toString());
+                    AccountRow.sealReachKey(uuid, reachKey), discoverable, System.currentTimeMillis(), uuid.toString());
         }
         finally
         {
@@ -163,13 +167,13 @@ public final class AccountManager
         }
         finally
         {
-            CACHE.invalidate(uuid);
+            invalidate(uuid);
         }
     }
 
     /**
-     * Sets or clears a stored peer flag of an account. The administrator flag is never stored, because it comes from
-     * the configuration alone.
+     * Sets or clears a stored peer flag of an account. The administrator flag is never stored here, because it
+     * follows who administers the server.
      *
      * @param uuid The account identifier.
      * @param flag The flag.
@@ -220,7 +224,7 @@ public final class AccountManager
      */
     public static Page<AccountRow> list(String query, AccountStatus status, int page, int size)
     {
-        String prefix = query == null ? "" : query.strip().toLowerCase(Locale.ROOT).replace("%", "").replace("_", "\\_");
+        String prefix = query == null ? "" : Spaces.escapeLike(query.strip().toLowerCase(Locale.ROOT));
         List<AccountRow> rows = DatabaseConnection.query("SELECT * FROM accounts WHERE status<>? AND (? IS NULL OR status=?) AND username LIKE ? " +
                         "ORDER BY created DESC, uuid LIMIT ? OFFSET ?", AccountRow::fromResultSet, AccountStatus.PENDING, status, status, prefix + "%",
                 size + 1, (long) (page - 1) * size);
@@ -261,11 +265,65 @@ public final class AccountManager
             }
 
             DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid.toString());
+            if(account != null)
+            {
+                // Out of the transparency map once gone, as a rebuild would leave it (core section 5.10)
+                DatabaseConnection.afterCommit(() -> TransparencyLog.remove(account.getAddress()));
+            }
         }
         finally
         {
+            Administrators.forget(uuid);
             CACHE.invalidate(uuid);
             USERNAME_CACHE.asMap().values().removeIf(cached -> cached.isPresent() && cached.get().equals(uuid));
+        }
+    }
+
+    /**
+     * Invalidates the cache for the given account and schedules an additional invalidation
+     * after the current database transaction commits.
+     *
+     * @param uuid The unique identifier of the account to invalidate.
+     */
+    public static void invalidate(UUID uuid)
+    {
+        CACHE.invalidate(uuid);
+        DatabaseConnection.afterCommit(() -> CACHE.invalidate(uuid));
+    }
+
+    /**
+     * Drops every row that refers to a moved account but its log and its relationship lists. They pass to a fresh row of
+     * the same name and the old one is deleted, so whatever else refers to an account goes with it.
+     *
+     * @param account The moved account.
+     */
+    public static void strip(AccountRow account)
+    {
+        String old = account.uuid().toString();
+        UUID freshUuid = Uuids.generate();
+        String fresh = freshUuid.toString();
+        PictureManager.clear(account.getAddress().toString());
+        try
+        {
+            DatabaseConnection.transaction(() ->
+            {
+                // Two accounts never share a name, so the old row gives it up first; no username holds a space
+                DatabaseConnection.update("UPDATE accounts SET username=? WHERE uuid=?", " " + old.replace("-", "").substring(1), old);
+                DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, status, flags, discoverable, reach_key, block_salt, created, updated) " +
+                        "SELECT ?, ?, account_key, status, flags, discoverable, ?, ?, created, updated FROM accounts WHERE uuid=?", fresh, account.username(),
+                        AccountRow.sealReachKey(freshUuid, account.reachKey()), RelationshipManager.sealSalt(freshUuid, RelationshipManager.salt(account.uuid())), old);
+                for(String table : List.of("account_log", "account_log_void", "blocks", "grant_revocations"))
+                {
+                    DatabaseConnection.update("UPDATE " + table + " SET account_uuid=? WHERE account_uuid=?", fresh, old);
+                }
+
+                DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", old);
+            });
+        }
+        finally
+        {
+            CACHE.invalidate(account.uuid());
+            USERNAME_CACHE.invalidate(account.username());
         }
     }
 }
