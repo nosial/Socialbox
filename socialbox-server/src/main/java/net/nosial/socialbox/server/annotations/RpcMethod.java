@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.annotations;
 
+import net.nosial.socialbox.enums.management.ManagementPermission;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -73,4 +74,11 @@ public @interface RpcMethod
      * @return The function sets, empty when the method needs only its own.
      */
     FunctionSet[] requires() default {};
+
+    /**
+     * The permission a management method needs. Without one every administrator may call it.
+     *
+     * @return The permission, {@link ManagementPermission#UNKNOWN} for none.
+     */
+    ManagementPermission permission() default ManagementPermission.UNKNOWN;
 }
