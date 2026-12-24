@@ -30,9 +30,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
-import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class Cryptography
@@ -43,7 +41,6 @@ public final class Cryptography
     public static final int TAG_LENGTH = 16;
     public static final int SEAL_OVERHEAD = NONCE_LENGTH + TAG_LENGTH;
     public static final int HASH_LENGTH = 32;
-    public static final int PBKDF2_ITERATIONS = 600_000;
     public static final int ARGON2_ITERATIONS = 3;
     public static final int ARGON2_MEMORY_KB = 65_536;
     public static final int ARGON2_PARALLELISM = 1;
@@ -609,7 +606,7 @@ public final class Cryptography
     }
 
     /**
-     * Derives the key that locks a file from its password, with Argon2id at the cost every file uses.
+     * Stretches a password with Argon2id at the one cost of the protocol, for the key that locks a file and for signing in.
      *
      * @param password The password, encoded as UTF-8.
      * @param salt The salt.
@@ -623,37 +620,6 @@ public final class Cryptography
         }
 
         return argon2id(password.getBytes(StandardCharsets.UTF_8), salt, ARGON2_ITERATIONS, ARGON2_MEMORY_KB, ARGON2_PARALLELISM, KEY_LENGTH);
-    }
-
-    /**
-     * Derives a key from a password with PBKDF2-SHA256. The password is encoded as UTF-8.
-     *
-     * @param password The password.
-     * @param salt The salt.
-     * @param iterations The iteration count.
-     * @param length The output length in bytes.
-     * @return The derived key.
-     */
-    public static byte[] pbkdf2(String password, byte[] salt, int iterations, int length)
-    {
-        if(password == null || password.isEmpty())
-        {
-            throw new CryptographyException("Passwords cannot be empty");
-        }
-
-        PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, length * 8);
-        try
-        {
-            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-        }
-        catch(GeneralSecurityException e)
-        {
-            throw new CryptographyException("PBKDF2 failed", e);
-        }
-        finally
-        {
-            spec.clearPassword();
-        }
     }
 
     /**
