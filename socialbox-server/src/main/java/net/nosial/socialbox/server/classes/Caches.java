@@ -20,7 +20,7 @@ public final class Caches
         CacheConfiguration configuration = Configuration.getCacheConfiguration();
         return Caffeine.newBuilder()
                 .maximumSize(configuration.enabled() ? configuration.maxSize() : 0)
-                .expireAfterWrite(Duration.ofSeconds(configuration.ttl()))
+                .expireAfterWrite(Duration.ofMillis(configuration.ttl()))
                 .build();
     }
 
@@ -38,7 +38,7 @@ public final class Caches
         CacheConfiguration configuration = Configuration.getCacheConfiguration();
         return Caffeine.newBuilder()
                 .maximumSize(configuration.enabled() ? configuration.maxSize() : 0)
-                .expireAfterAccess(Duration.ofSeconds(configuration.ttl()))
+                .expireAfterAccess(Duration.ofMillis(configuration.ttl()))
                 .build();
     }
 }
