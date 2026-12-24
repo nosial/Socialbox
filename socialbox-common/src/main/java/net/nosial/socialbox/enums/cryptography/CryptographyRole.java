@@ -39,7 +39,7 @@ public enum CryptographyRole implements NamedEnumInterface
     /**
      * Password based key derivation.
      */
-    PBKDF(List.of(Algorithm.PBKDF2_SHA256.getName()));
+    PBKDF(List.of(Algorithm.ARGON2ID.getName()));
 
     private final List<String> supported;
 
