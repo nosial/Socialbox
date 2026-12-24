@@ -229,7 +229,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
     @Override
     public boolean isWellFormed()
     {
-        boolean keyless = this.type == AccountLogEntryType.MOVE || this.type == AccountLogEntryType.RECOVERY_KEY_SET;
+        boolean keyless = this.type == AccountLogEntryType.MOVE;
         if(this.address == null || this.address.isHost() || this.type == null || (this.key == null && !keyless) || this.seq < 0 || this.prev == null ||
                 (this.seq == 0) != (this.prev.length == 0) || (this.seq > 0 && this.prev.length != Cryptography.HASH_LENGTH) ||
                 this.signer == null || !this.signer.isAlgorithm(Algorithm.ML_DSA_65))
@@ -273,7 +273,7 @@ public record AccountLogEntry(PeerAddress address, long seq, byte[] prev, Accoun
             case GENESIS -> this.seq == 0 && this.key.equals(this.signer) && this.key.isAlgorithm(Algorithm.ML_DSA_65);
             case SESSION_ADD, SESSION_REVOKE, ACCOUNT_KEY_ROTATE -> this.seq > 0 && this.key.isAlgorithm(Algorithm.ML_DSA_65);
             case GENERATION -> this.seq > 0 && this.key.isAlgorithm(Algorithm.X25519_MLKEM768);
-            case RECOVERY_KEY_SET -> this.seq > 0 && (this.key == null || this.key.isAlgorithm(Algorithm.ML_DSA_65));
+            case RECOVERY_KEY_SET -> this.seq > 0 && this.key.isAlgorithm(Algorithm.ML_DSA_65);
             case MOVE -> this.seq > 0 && this.key == null;
         };
     }
