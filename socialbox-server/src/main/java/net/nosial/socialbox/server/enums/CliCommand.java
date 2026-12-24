@@ -32,7 +32,12 @@ public enum CliCommand
     /**
      * Creates the database tables.
      */
-    INITIALIZE("initialize", "", "Create the database tables"),
+    INITIALIZE("initialize", "[--reset]", "Create the database tables, or with --reset drop everything the database holds first"),
+
+    /**
+     * Asks the server running beside it whether it answers.
+     */
+    HEALTH("health", "", "Check that the server running on this machine answers, for the image's health check"),
 
     /**
      * Prints the usage.
