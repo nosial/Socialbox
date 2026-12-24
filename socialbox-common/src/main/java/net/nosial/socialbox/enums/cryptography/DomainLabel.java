@@ -226,9 +226,34 @@ public enum DomainLabel
     FACTOR_CHANGE("factor-change"),
 
     /**
-     * The salt of the password authenticator.
+     * The salt and the signing key seed of a password.
      */
     PASSWORD("password"),
+
+    /**
+     * The key that goes into every password of an account, derived from its account key.
+     */
+    PASSWORD_KEY("password-key"),
+
+    /**
+     * An answer for a password, signed for one server, method and session.
+     */
+    PASSWORD_PROOF("password-proof"),
+
+    /**
+     * The identifier of a transfer or proxy ticket, which is never sent itself.
+     */
+    TICKET_ID("ticket-id"),
+
+    /**
+     * The proof that a request comes from the holder of a ticket, a MAC under the ticket.
+     */
+    TICKET_REQUEST("ticket-request"),
+
+    /**
+     * An entry of a server's management log, which names the hash of the one before.
+     */
+    MANAGEMENT_LOG("management-log"),
 
     /**
      * The client to server session key.
