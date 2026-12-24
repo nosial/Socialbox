@@ -3,6 +3,7 @@ package net.nosial.socialbox.classes.protocol;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.protocol.ClientFinish;
 import net.nosial.socialbox.objects.protocol.ClientHello;
 import net.nosial.socialbox.objects.server.ServerHello;
 
@@ -20,12 +21,7 @@ public final class Transcript
         LpWriter writer = LpWriter.label(DomainLabel.TRANSCRIPT).str(clientHello.version());
         clientHello.crypto().writeTo(writer);
         writer.key(clientHello.ephemeralKey())
-                .str(clientHello.identifyAs() == null ? "" : clientHello.identifyAs().toString())
-                .key(clientHello.identityKey())
-                .lp(clientHello.genesis() == null ? new byte[0] : clientHello.genesis().hash())
                 .str(clientHello.serverDomain())
-                .str(clientHello.clientName())
-                .str(clientHello.clientVersion())
                 .uuid(serverHello.sessionUuid())
                 .lp(serverHello.encapsulation() == null ? new byte[0] : serverHello.encapsulation())
                 .key(serverHello.hostKey());
@@ -47,10 +43,24 @@ public final class Transcript
      * Returns the input the client's finish signature covers.
      *
      * @param transcript The transcript hash.
+     * @param finish The finish, whose claims the signature covers.
      * @return The signing input.
      */
-    public static byte[] finishSignatureInput(byte[] transcript)
+    public static byte[] finishSignatureInput(byte[] transcript, ClientFinish finish)
     {
-        return LpWriter.label(DomainLabel.CLIENT_FINISH).lp(transcript).toByteArray();
+        return LpWriter.label(DomainLabel.CLIENT_FINISH).lp(transcript).lp(finish.hash()).toByteArray();
+    }
+
+    /**
+     * Returns the input the account key signs in a finish, which proves a sign-in from a session the account log does
+     * not list yet holds the identity file.
+     *
+     * @param transcript The transcript hash.
+     * @param finish The finish, whose claims the signature covers.
+     * @return The signing input.
+     */
+    public static byte[] accountProofInput(byte[] transcript, ClientFinish finish)
+    {
+        return LpWriter.label(DomainLabel.ACCOUNT_PROOF).lp(transcript).lp(finish.hash()).toByteArray();
     }
 }
