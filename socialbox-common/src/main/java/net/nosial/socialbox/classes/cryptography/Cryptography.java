@@ -595,6 +595,19 @@ public final class Cryptography
         return argon2id(password, salt, null, null, iterations, memoryKb, parallelism, length);
     }
 
+    /**
+     * Generates a secure hash using the Argon2id algorithm with the specified parameters.
+     *
+     * @param password The password to be hashed as a byte array.
+     * @param salt The salt to be used in the hash function as a byte array.
+     * @param secret An optional secret byte array for additional security.
+     * @param additional Additional associated data to be included in the hash computation.
+     * @param iterations The number of iterations to process the password.
+     * @param memoryKb The amount of memory (in kilobytes) to be used during hashing.
+     * @param parallelism The degree of parallelism for processing.
+     * @param length The length of the resulting hash in bytes.
+     * @return The generated hash as a byte array.
+     */
     private static byte[] argon2id(byte[] password, byte[] salt, byte[] secret, byte[] additional, int iterations, int memoryKb, int parallelism, int length)
     {
         Argon2BytesGenerator generator = new Argon2BytesGenerator();
