@@ -8,6 +8,7 @@ public enum DatabaseTable
     ACCOUNTS("accounts.sql"),
     ACCOUNT_LOG("account_log.sql"),
     ACCOUNT_LOG_VOID("account_log_void.sql"),
+    ACCOUNT_RECEIPTS("account_receipts.sql"),
     PEER_INFORMATION("peer_information.sql"),
     AUTHENTICATION_FACTORS("authentication_factors.sql"),
     ACCOUNT_STATE("account_state.sql"),
