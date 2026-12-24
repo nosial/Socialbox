@@ -3,7 +3,7 @@ package net.nosial.socialbox.server.classes;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.server.enums.ServerLimit;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -110,10 +110,23 @@ public final class UpdateHub
      */
     public static void changed(UUID accountUuid, String stream)
     {
+        changed(accountUuid, stream, UpdateStreams.ALERTS.equals(stream));
+    }
+
+    /**
+     * Tells the hub that one of an account's own streams changed.
+     *
+     * @param accountUuid The account.
+     * @param stream The stream.
+     * @param urgent Whether someone waits for the user (a direct message, an alert), so sleeping devices are woken at
+     *               high urgency.
+     */
+    public static void changed(UUID accountUuid, String stream, boolean urgent)
+    {
         if(accountUuid != null)
         {
             changed(topic(stream, accountUuid));
-            PushWakes.changed(accountUuid, stream);
+            PushWakes.changed(accountUuid, stream, urgent);
         }
     }
 
@@ -481,7 +494,7 @@ public final class UpdateHub
             }
         }
 
-        int chunk = Configuration.getLimitsConfiguration().getInt(ServerProperty.UPDATES_MAX_STREAMS);
+        int chunk = ProtocolConstant.UPDATES_MAX_STREAMS.getInt();
         Set<String> types = types(session, null);
         for(int from = 0; from == 0 || from < cursors.size(); from += chunk)
         {
@@ -540,7 +553,8 @@ public final class UpdateHub
 
     /**
      * Ends every subscription of a topic, after the access they were opened with stopped counting (a private space was
-     * rekeyed). Whoever still has access subscribes again from its position and misses nothing.
+     * rekeyed). Each subscriber is told once that its stream ended. Whoever still has access subscribes again from its position and
+     * misses nothing.
      *
      * @param topic The topic.
      */
@@ -556,8 +570,13 @@ public final class UpdateHub
         {
             for(String stream : List.copyOf(subscriber.byTopic.getOrDefault(topic, Set.of())))
             {
-                subscriber.unfollow(stream);
+                if(subscriber.unfollow(stream) != null)
+                {
+                    subscriber.signals.add(new PendingSignal(stream, new ChatSignal(stream, null, ChatSignal.ENDED, null)));
+                }
             }
+
+            schedule(subscriber);
         }
     }
 
@@ -724,10 +743,10 @@ public final class UpdateHub
             return List.of();
         }
 
-        if(cursors.size() > Configuration.getLimitsConfiguration().getInt(ServerProperty.UPDATES_MAX_STREAMS))
+        if(cursors.size() > ProtocolConstant.UPDATES_MAX_STREAMS.getInt())
         {
             throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "Too many streams in one call", Map.of("max",
-                    Configuration.getLimitsConfiguration().getInt(ServerProperty.UPDATES_MAX_STREAMS)));
+                    ProtocolConstant.UPDATES_MAX_STREAMS.getInt()));
         }
 
         Set<String> seen = new HashSet<>();
@@ -859,7 +878,7 @@ public final class UpdateHub
         boolean blocked = false;
         try
         {
-            int limit = Configuration.getLimitsConfiguration().getInt(ServerProperty.MAX_PAGE);
+            int limit = ProtocolConstant.MAX_PAGE.getInt();
             while(true)
             {
                 sendSignals(subscriber);
@@ -947,6 +966,12 @@ public final class UpdateHub
         PendingSignal pending;
         while((pending = subscriber.signals.poll()) != null)
         {
+            if(ChatSignal.ENDED.equals(pending.signal().type()))
+            {
+                send(subscriber, new UpdatePage(pending.stream(), 0, List.of(), 0, false, false, null, pending.signal()), false);
+                continue;
+            }
+
             Followed followed = subscriber.streams.get(pending.stream());
             // Typing can be missed, so it leaves the rest of the push window to messages and calls
             if(followed != null && !(ChatSignal.TYPING.equals(pending.signal().type()) && subscriber.target.isBusy()))
