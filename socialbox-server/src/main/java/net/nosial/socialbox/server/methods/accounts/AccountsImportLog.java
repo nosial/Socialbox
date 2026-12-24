@@ -35,7 +35,7 @@ public final class AccountsImportLog implements MethodInterface<CoreMethods.Acco
         }
 
         AccountState state = AccountLogManager.importLog(peer, parameters.entries(), parameters.boxes() == null ? List.of() : parameters.boxes(),
-                parameters.link(), (before, after) ->
+                parameters.link(), parameters.receipts() == null ? List.of() : parameters.receipts(), (before, after) ->
                 {
                     if(after.getSeq() >= 0 && after.getAddress().equals(address) && (!after.getAccountKey().equals(peer.accountKey()) ||
                             after.getSessionStatus(session.getIdentityKey()) != SessionStatus.ACTIVE))
