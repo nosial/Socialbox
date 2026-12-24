@@ -29,14 +29,15 @@ public interface SignedInterface
     byte[] signature();
 
     /**
-     * Returns the hash that identifies the signed object: {@code H(lp(signed bytes) || lp(signature))}. Objects that
-     * refer to another signed object (a chain, a nested object) write this hash.
+     * Returns the hash that identifies the signed object: {@code H(lp(signed bytes))}. Objects that
+     * refer to another signed object (a chain, a nested object) write this hash. Signing the same bytes again gives another
+     * signature and the same hash, so knowing the hash never replaces checking the signature of a copy.
      *
      * @return The hash.
      */
     default byte[] hash()
     {
-        return Cryptography.hash(new LpWriter().lp(this.tbs()).lp(this.signature()).toByteArray());
+        return Cryptography.hash(new LpWriter().lp(this.tbs()).toByteArray());
     }
 
     /**
