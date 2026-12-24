@@ -1,5 +1,6 @@
 package net.nosial.socialbox.interfaces;
 
+import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.files.FileReference;
@@ -36,4 +37,11 @@ public interface SpaceRecordInterface
      * @return The pass, null if there was none.
      */
     ReachPass pass();
+
+    /**
+     * Returns the secret the author put beside a log entry for the account the entry names.
+     *
+     * @return The sealed secret, null if there was none.
+     */
+    SealedKey keys();
 }
