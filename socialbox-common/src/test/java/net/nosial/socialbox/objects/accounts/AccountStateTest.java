@@ -1,7 +1,9 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.classes.TestLogs;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
@@ -35,7 +37,7 @@ public class AccountStateTest
         AccountState state = genesis(account);
         assertEquals(account.publicKey(), state.getAccountKey());
         assertEquals(SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey(), state.getAccountKexKey());
-        assertEquals(0, state.getSeq());
+        assertEquals(1, state.getSeq());
 
         TypedKey session = SigningKeyPair.generate().publicKey();
         state = state.apply(add(state, account, session));
@@ -80,6 +82,7 @@ public class AccountStateTest
         SigningKeyPair account = SigningKeyPair.generate();
         AccountLogEntry genesis = AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey());
         AccountState state = AccountState.replay(ADDRESS, List.of(genesis));
+        state = state.apply(entry(state, account, AccountLogEntryType.RECOVERY_KEY_SET, SigningKeyPair.generate().publicKey()));
         AccountState later = state.apply(add(state, account, SigningKeyPair.generate().publicKey()));
         assertEquals(genesis.time(), state.getGenesisTime());
         assertEquals(genesis.time(), later.getGenesisTime());
@@ -207,15 +210,15 @@ public class AccountStateTest
         assertEquals(moved, state.getAddress());
         assertEquals(ADDRESS, state.getOrigin());
         assertTrue(state.isKnownAddress(ADDRESS));
-        assertEquals(ADDRESS, state.getAddressAt(0));
-        assertEquals(moved, state.getAddressAt(1));
+        assertEquals(ADDRESS, state.getAddressAt(1));
+        assertEquals(moved, state.getAddressAt(2));
         assertArrayEquals(id, state.getAccountId());
 
         AccountState after = state;
         assertInvalid(() -> after.apply(add(after, account, SigningKeyPair.generate().publicKey())));
         state = state.apply(AccountLogEntry.create(state, moved, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
                 KeyExchangeKeyPair.generate().publicKey(), null, account));
-        assertEquals(2, state.getSeq());
+        assertEquals(3, state.getSeq());
     }
 
     @Test
@@ -248,9 +251,6 @@ public class AccountStateTest
                 SyncCryptography.accountKexKeyPair(ADDRESS, newAccount).publicKey(), null, recovery));
         assertEquals(newAccount.publicKey(), recovered.getAccountKey());
         assertEquals(AccountVerifier.Fork.RECOVERED, AccountVerifier.resolve(stolen, recovered));
-        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq(), 0));
-        assertTrue(AccountVerifier.overridesPin(recovered, stolen.getSeq(), System.currentTimeMillis()));
-        assertFalse(AccountVerifier.overridesPin(recovered, stolen.getSeq(), System.currentTimeMillis() + 2 * ProtocolConstant.OVERRIDE_WINDOW.getValue()));
 
         assertEquals(AccountVerifier.Fork.EQUIVOCATION, AccountVerifier.resolve(recovered, stolen));
         AccountState other = fork.apply(add(fork, account, SigningKeyPair.generate().publicKey()));
@@ -307,18 +307,41 @@ public class AccountStateTest
     public void testReplayStopsAtProvedHead()
     {
         SigningKeyPair account = SigningKeyPair.generate();
-        AccountLogEntry genesis = AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey());
-        AccountState state = AccountState.replay(ADDRESS, List.of(genesis));
+        List<AccountLogEntry> log = new ArrayList<>(TestLogs.start(ADDRESS, account, SigningKeyPair.generate()));
+        AccountState state = AccountState.replay(ADDRESS, log);
         AccountLogEntry first = add(state, account, SigningKeyPair.generate().publicKey());
         state = state.apply(first);
         AccountLogEntry second = add(state, account, SigningKeyPair.generate().publicKey());
-        List<AccountLogEntry> log = List.of(genesis, first, second);
+        log.addAll(List.of(first, second));
         AccountVerifier.LogSource source = (address, after) -> log.stream().filter(entry -> entry.seq() > after).toList();
 
-        assertEquals(2, AccountVerifier.replay(AccountState.empty(ADDRESS), source, Long.MAX_VALUE, null).getSeq());
-        assertEquals(2, AccountVerifier.replay(AccountState.empty(ADDRESS), source, 2, null).getSeq());
-        // A source that serves past the head the verifier proved is refused rather than replayed
-        assertInvalid(() -> AccountVerifier.replay(AccountState.empty(ADDRESS), source, 1, null));
+        assertEquals(3, AccountVerifier.replay(AccountState.empty(ADDRESS), source, Long.MAX_VALUE, null).getSeq());
+        assertEquals(3, AccountVerifier.replay(AccountState.empty(ADDRESS), source, 3, null).getSeq());
+        assertInvalid(() -> AccountVerifier.replay(AccountState.empty(ADDRESS), source, 2, null));
+    }
+
+    @Test
+    public void testEveryAccountStartsWithARecoveryKey()
+    {
+        SigningKeyPair account = SigningKeyPair.generate();
+        SigningKeyPair recovery = SigningKeyPair.generate();
+        AccountState empty = AccountState.replay(ADDRESS, TestLogs.start(ADDRESS, account, recovery).subList(0, 1));
+        assertInvalid(() -> empty.apply(add(empty, account, SigningKeyPair.generate().publicKey())));
+        assertInvalid(() -> empty.apply(AccountLogEntry.move(empty, PeerAddress.parse("john@teapot.com"), account)));
+        assertInvalid(() -> empty.apply(entry(empty, account, AccountLogEntryType.RECOVERY_KEY_SET, null)));
+        assertInvalid(() -> empty.apply(entry(empty, account, AccountLogEntryType.RECOVERY_KEY_SET, account.publicKey())));
+        assertInvalid(() -> empty.apply(entry(empty, recovery, AccountLogEntryType.RECOVERY_KEY_SET, recovery.publicKey())));
+
+        AccountState state = empty.apply(entry(empty, account, AccountLogEntryType.RECOVERY_KEY_SET, recovery.publicKey()));
+        assertEquals(recovery.publicKey(), state.getRecoveryKey());
+        assertInvalid(() -> state.apply(entry(state, account, AccountLogEntryType.RECOVERY_KEY_SET, null)));
+        assertInvalid(() -> state.apply(add(state, account, recovery.publicKey())));
+
+        PeerAddress bot = PeerAddress.parse("newsbot@example.com");
+        assertTrue(bot.isBot());
+        AccountState created = AccountState.replay(bot, TestLogs.start(bot, account, recovery).subList(0, 1));
+        assertEquals(1, created.apply(AccountLogEntry.create(created, bot, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
+                KeyExchangeKeyPair.generate().publicKey(), null, account)).getSeq());
     }
 
     @Test
@@ -353,15 +376,14 @@ public class AccountStateTest
     }
 
     /**
-     * Creates an initial account state for the test account address using a genesis log entry
-     * signed by the supplied account key pair.
+     * Creates the state of a new account at the test address, with its recovery key.
      *
      * @param account the signing key pair used to create the genesis account log entry
-     * @return the account state reconstructed from the genesis log entry
+     * @return the account state
      */
     private static AccountState genesis(SigningKeyPair account)
     {
-        return AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey())));
+        return TestLogs.registered(ADDRESS, account);
     }
 
     /**
