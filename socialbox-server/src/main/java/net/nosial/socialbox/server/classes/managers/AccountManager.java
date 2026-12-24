@@ -149,7 +149,7 @@ public final class AccountManager
         }
         finally
         {
-            CACHE.invalidate(uuid);
+            invalidate(uuid);
         }
     }
 
@@ -274,8 +274,8 @@ public final class AccountManager
         finally
         {
             Administrators.forget(uuid);
-            CACHE.invalidate(uuid);
-            USERNAME_CACHE.asMap().values().removeIf(cached -> cached.isPresent() && cached.get().equals(uuid));
+            invalidate(uuid);
+            DatabaseConnection.afterCommit(() -> USERNAME_CACHE.asMap().values().removeIf(cached -> cached.isPresent() && cached.get().equals(uuid)));
         }
     }
 
@@ -312,7 +312,7 @@ public final class AccountManager
                 DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, status, flags, discoverable, reach_key, block_salt, created, updated) " +
                         "SELECT ?, ?, account_key, status, flags, discoverable, ?, ?, created, updated FROM accounts WHERE uuid=?", fresh, account.username(),
                         AccountRow.sealReachKey(freshUuid, account.reachKey()), RelationshipManager.sealSalt(freshUuid, RelationshipManager.salt(account.uuid())), old);
-                for(String table : List.of("account_log", "account_log_void", "blocks", "grant_revocations"))
+                for(String table : List.of("account_log", "account_log_void", "account_receipts", "blocks", "grant_revocations"))
                 {
                     DatabaseConnection.update("UPDATE " + table + " SET account_uuid=? WHERE account_uuid=?", fresh, old);
                 }
