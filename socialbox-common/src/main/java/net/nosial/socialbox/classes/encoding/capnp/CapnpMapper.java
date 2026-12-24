@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.encoding.capnp;
 
+import net.nosial.socialbox.annotations.ClientSide;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpConverters.Converter;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpConverters.PlainValueConverter;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpConverters.UnionListConverter;
@@ -359,6 +360,17 @@ public final class CapnpMapper
             {
                 RecordComponent recordComponent = recordComponents[i];
                 types[i] = recordComponent.getType();
+                if(recordComponent.isAnnotationPresent(ClientSide.class))
+                {
+                    if(this.struct.fields().containsKey(recordComponent.getName()) || types[i].isPrimitive())
+                    {
+                        throw new IllegalStateException(this.where(recordComponent) + " is decided by the client, so it has no field in " + this.struct + " and may be null");
+                    }
+
+                    this.components.add(new Component(recordComponent, null, null, accessor(lookup, recordComponent), null));
+                    continue;
+                }
+
                 Type javaType = resolveType(recordComponent.getGenericType(), variables);
                 boolean ownField = this.struct.fields().containsKey(recordComponent.getName());
                 if(!ownField && CapnpConverters.isPlainValue(javaType) && javaType instanceof ParameterizedType parameterized && parameterized.getRawType() == List.class)
@@ -498,7 +510,8 @@ public final class CapnpMapper
          * @param field The schema definition of the field corresponding to the record component.
          * @param presence The schema definition of the presence flag for the field, if applicable.
          * @param accessor The MethodHandle used to access the value of the field from the record component.
-         * @param converter The converter responsible for translating the field value to and from its serialized form.
+         * @param converter The converter responsible for translating the field value to and from its serialized form,
+         *                  null for a component the client decides ({@link ClientSide}).
          */
         private Component(RecordComponent component, FieldSchema field, FieldSchema presence, MethodHandle accessor, Converter converter)
         {
@@ -539,7 +552,7 @@ public final class CapnpMapper
         {
             if(this.field == null)
             {
-                return this.converter.read(reader, null);
+                return this.converter == null ? null : this.converter.read(reader, null);
             }
 
             if(this.presence != null ? !reader.getBool(this.presence) : !reader.has(this.field))
@@ -561,6 +574,11 @@ public final class CapnpMapper
          */
         private void write(Object record, CapnpStruct.Builder builder)
         {
+            if(this.converter == null)
+            {
+                return;
+            }
+
             Object value;
             try
             {
