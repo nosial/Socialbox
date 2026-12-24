@@ -14,6 +14,12 @@ public enum AuthorStatus
     DELETED,
 
     /**
+     * The author signed it, and names another log of the space than this reader is served. Either the origin or the author
+     * lies about the log.
+     */
+    WITNESS_INVALID,
+
+    /**
      * The author cannot be found and nothing shows whose session signed it. The account may be deleted, hidden, or never
      * have written this, and clients say so.
      */
@@ -28,11 +34,11 @@ public enum AuthorStatus
      * Returns whether the author is shown to have written it. Anything else is inert, which means it is shown as plain text
      * and its edits, deletions, reactions and votes do not count.
      *
-     * @return True for VERIFIED and DELETED.
+     * @return True for VERIFIED, DELETED and WITNESS_INVALID.
      */
     public boolean isProven()
     {
-        return this == VERIFIED || this == DELETED;
+        return this == VERIFIED || this == DELETED || this == WITNESS_INVALID;
     }
 
     /**
