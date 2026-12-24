@@ -53,16 +53,31 @@ public record StoreConfiguration(Path path, long memoryBudget, int inlineMax, Du
     public static StoreConfiguration load()
     {
         return new StoreConfiguration(Path.of(Configuration.getString("store.path")),
-                Math.max(1024L * 1024, Configuration.getLong("store.memory_budget")),
-                Math.clamp(Configuration.getInt("store.inline_max"), 64, 1024 * 1024),
+                Configuration.getLong("store.memory_budget", 1024L * 1024, Long.MAX_VALUE),
+                Configuration.getInt("store.inline_max", 64, 1024 * 1024),
                 durability(Configuration.getString("store.durability")),
                 durability(Configuration.getString("store.durability")) == Durability.ALWAYS ? 0 :
-                        Math.clamp(Configuration.getLong("store.commit_delay"), 0, 10),
-                Math.max(10_000, Configuration.getLong("store.snapshot_interval")));
+                        Configuration.getLong("store.commit_delay", 0, 10),
+                Configuration.getLong("store.snapshot_interval", 10_000, 86_400_000));
     }
 
+    /**
+     * Parses the provided durability value string and converts it into a {@link Durability} enum constant.
+     * The input value is case-insensitive.
+     *
+     * @param value The durability value as a string. Valid values are "group", "always", or "none".
+     * @return The corresponding {@link Durability} enum constant.
+     * @throws IllegalStateException If the input value does not match any valid {@link Durability} constant.
+     */
     private static Durability durability(String value)
     {
-        return Durability.valueOf(value.toUpperCase(Locale.ROOT));
+        try
+        {
+            return Durability.valueOf(value.toUpperCase(Locale.ROOT));
+        }
+        catch(IllegalArgumentException e)
+        {
+            throw new IllegalStateException("store.durability must be group, always or none", e);
+        }
     }
 }
