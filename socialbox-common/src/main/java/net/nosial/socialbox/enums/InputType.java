@@ -15,8 +15,8 @@ public enum InputType implements NamedEnumInterface
     TEXT,
 
     /**
-     * A password. The client never sends the password itself; it derives the password authenticator
-     * ({@code PBKDF2-SHA256(password, H(str("SB password") || str(address)))}) and sends that.
+     * A password. The client never sends the password itself; it derives a signing key from it and sends the
+     * public key to set it, or a signature over the session to answer for it.
      */
     PASSWORD,
 
