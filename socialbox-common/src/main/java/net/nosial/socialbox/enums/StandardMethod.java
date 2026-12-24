@@ -266,7 +266,17 @@ public enum StandardMethod implements NamedEnumInterface
     SPACES_GET_RECORDS("spacesGetRecords"),
 
     /**
-     * Moves a private space to new keys, with an administrator or owner proof.
+     * Stores the key slots of a private space's next epoch, with an administrator or owner proof.
+     */
+    SPACES_PUT_KEYS("spacesPutKeys"),
+
+    /**
+     * Returns the key slots a member finds its secrets of the next epoch in, with a proof of the epoch it holds.
+     */
+    SPACES_GET_KEYS("spacesGetKeys"),
+
+    /**
+     * Moves a private space to new keys and stores the log entry that names them, with an administrator or owner proof.
      */
     SPACES_REKEY("spacesRekey"),
 
@@ -421,6 +431,16 @@ public enum StandardMethod implements NamedEnumInterface
     INVITATIONS_GET_ALLOWANCE("invitationsGetAllowance"),
 
     /**
+     * Puts a value into a mailbox two devices meet at to link one of them
+     */
+    PROVISIONING_PUT("provisioningPut"),
+
+    /**
+     * Takes the value out of a linking mailbox, once
+     */
+    PROVISIONING_GET("provisioningGet"),
+
+    /**
      * Starts an upload: reserves quota for a file of a declared shape and returns an upload transfer.
      */
     FILES_CREATE("filesCreate", FunctionSet.FILES),
@@ -532,6 +552,11 @@ public enum StandardMethod implements NamedEnumInterface
      * Dismisses device alerts on every device of the account, after one of them showed or read what they are about.
      */
     INBOX_DISMISS_ALERTS("inboxDismissAlerts", FunctionSet.INBOX),
+
+    /**
+     * Takes a private chat's alert for a local account from an anonymous session, with a scoped pass of the account
+     */
+    INBOX_SEND_ALERT("inboxSendAlert", FunctionSet.INBOX),
 
     /**
      * Returns what the origin server holds of a public or personal board.
