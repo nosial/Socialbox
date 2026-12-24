@@ -220,7 +220,7 @@ public class AdministratorRolesTest extends SocialboxTestCase
     {
         TestUser user = this.register(prefix, DOMAIN);
         user.client().settings().setPassword(PASSWORD);
-        return new TestUser(user.identity(), this.again(user));
+        return new TestUser(user.identity(), this.again(user), user.recoveryCode());
     }
 
     private SocialboxClient again(TestUser user)
