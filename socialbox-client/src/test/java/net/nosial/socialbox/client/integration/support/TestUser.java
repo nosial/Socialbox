@@ -9,8 +9,9 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
  *
  * @param identity The identity.
  * @param client The client.
+ * @param recoveryCode The recovery code it was registered with.
  */
-public record TestUser(IdentityFile identity, SocialboxClient client)
+public record TestUser(IdentityFile identity, SocialboxClient client, String recoveryCode)
 {
     /**
      * Returns the user's address.
