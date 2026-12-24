@@ -14,7 +14,11 @@ import net.nosial.socialbox.classes.cryptography.SpaceCryptography;
 import net.nosial.socialbox.interfaces.SpaceSettingsInterface;
 import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.spaces.SpaceState;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
+import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.objects.spaces.SpaceInvitation;
 import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
@@ -50,12 +54,14 @@ import net.nosial.socialbox.interfaces.SpaceSubscriptionInterface;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
 
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -70,6 +76,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -84,12 +91,14 @@ import java.util.function.Supplier;
 public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R extends SpaceRecordInterface, S extends SpaceSubscriptionInterface, P> extends AbstractMethods
 {
     private static final long EPOCH_LIFETIME = 14L * 24 * 60 * 60 * 1000;
-    private static final int MAX_REGULAR_REKEY = 1_000;
+    private static final int REKEY_ATTEMPTS = 4;
+    private static final int MIN_SLOTS = 16;
     protected static final int MAX_REPLAYS = 64;
     private static final int MAX_GONE = 1_024;
     private static final long GONE_TTL = 10 * 60_000;
     private static final long UNREACHABLE_TTL = 10_000;
     private static final long PIN_INTERVAL = 60 * 60_000;
+    private static final long HEAD_FRESHNESS = 60_000;
 
     protected final Map<String, PrivateSpaceSession<R>> privateSessions = new ConcurrentHashMap<>();
     protected final Map<String, P> replays = new LinkedHashMap<>(16, 0.75f, true)
@@ -109,13 +118,11 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             return this.size() > MAX_GONE;
         }
     });
-
-    // Domains that did not answer lately, so a page of their authors waits for each only once
     private final Map<String, Long> unreachable = new ConcurrentHashMap<>();
-    // The standing this session last put beside something it wrote in a private space
     private final Map<String, Standing> attested = new ConcurrentHashMap<>();
-    // When a read last pinned the head of a private space's log
     private final Map<String, Long> pinned = new ConcurrentHashMap<>();
+    private final Map<String, PublicHeads> publicHeads = new ConcurrentHashMap<>();
+    private final Set<String> forked = ConcurrentHashMap.newKeySet();
 
     private final String subscriptions;
     private final Class<S> subscriptionType;
@@ -590,6 +597,147 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
+     * The hashes of a public space's log as this client was served it, by seq.
+     */
+    private static final class PublicHeads
+    {
+        private final List<byte[]> hashes = new ArrayList<>();
+        private long read;
+    }
+
+    /**
+     * Returns the hashes of a public space's log, reading what is new of it. The chain between the entries is checked. Who signed
+     * them is not, since the hashes only tell whether two readers were served the same log.
+     *
+     * @param space The space.
+     * @param seq The seq asked for, which is read when it is not known yet.
+     * @param fresh How old what is known may be, in milliseconds.
+     */
+    private PublicHeads headsOf(A space, long seq, long fresh)
+    {
+        PublicHeads heads = this.publicHeads.computeIfAbsent(space.toString(), key -> new PublicHeads());
+        synchronized(heads)
+        {
+            long now = System.currentTimeMillis();
+            if(seq >= heads.hashes.size() || now - heads.read > fresh)
+            {
+                for(SpaceEntryInterface entry : this.publicLogAfter(space, heads.hashes.size() - 1L))
+                {
+                    if(entry.seq() != heads.hashes.size() || !Arrays.equals(entry.prev(), heads.hashes.isEmpty() ? new byte[0] : heads.hashes.getLast()))
+                    {
+                        break;
+                    }
+
+                    heads.hashes.add(entry.hash());
+                }
+
+                heads.read = now;
+            }
+
+            return heads;
+        }
+    }
+
+    /**
+     * Hands content to a public space's origin, naming how far this client read the log. An origin that does not hold that head
+     * was read before it lost part of its log, so the log is read again once.
+     *
+     * @param space The space.
+     * @param send Signs and sends with the head given.
+     * @return What it returned.
+     */
+    protected <T> T sendWithHead(A space, Function<SpaceLogHead, T> send)
+    {
+        try
+        {
+            return send.apply(this.publicHead(space));
+        }
+        catch(SocialboxException e)
+        {
+            if(e.getError() != StandardError.CONFLICT)
+            {
+                throw e;
+            }
+
+            this.publicHeads.remove(space.toString());
+            return send.apply(this.publicHead(space));
+        }
+    }
+
+    private SpaceLogHead publicHead(A space)
+    {
+        PublicHeads heads = this.headsOf(space, 0, HEAD_FRESHNESS);
+        synchronized(heads)
+        {
+            return heads.hashes.isEmpty() ? SpaceLogHead.EMPTY : new SpaceLogHead(heads.hashes.size() - 1L, heads.hashes.getLast());
+        }
+    }
+
+    /**
+     * Weighs the log head the author of a public item named against the log this client is served. The origin takes no item whose
+     * head its log does not hold, so a disagreement shows that it serves two logs.
+     *
+     * @param space The space.
+     * @param status What is known of the author, may be null.
+     * @param head The head, null if the content names none.
+     * @return The status, null for content without a head.
+     */
+    protected AuthorStatus witnessed(A space, AuthorStatus status, SpaceLogHead head)
+    {
+        if(status == null || head == null || !head.isWellFormed())
+        {
+            return null;
+        }
+
+        if(!status.isProven() || head.position() < 0)
+        {
+            return status;
+        }
+
+        PublicHeads heads;
+        try
+        {
+            heads = this.headsOf(space, head.position(), Long.MAX_VALUE);
+        }
+        catch(TransportException e)
+        {
+            return status;
+        }
+
+        synchronized(heads)
+        {
+            if(head.position() < heads.hashes.size() && head.is(head.position(), heads.hashes.get((int) head.position())))
+            {
+                return status;
+            }
+        }
+
+        this.forked.add(space.toString());
+        return AuthorStatus.WITNESS_INVALID;
+    }
+
+    /**
+     * Returns whether what members signed shows that the space's origin serves two different logs. The app tells the user, because
+     * bans, roles and settings may differ between the two.
+     *
+     * @param space The space.
+     * @return True if it is forked, as far as this client read it.
+     */
+    public boolean isForked(A space)
+    {
+        if(!space.isPrivate())
+        {
+            return this.forked.contains(space.toString());
+        }
+
+        synchronized(this.privateSession(space))
+        {
+            AbstractSpaceReplay<?, ?, ?> replay = this.replayOf(space);
+            return replay != null && replay.isForked();
+        }
+    }
+
+    /**
      * Determines whether the specified signer was part of a valid session for the
      * given author at the specified time, using the provided standings and trusted
      * key resolution for the author's domain.
@@ -602,7 +750,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      */
     private boolean wasSession(List<Standing> standings, PeerAddress author, TypedKey signer, long time)
     {
-        return AccountVerifier.wasSession(standings, author, signer, time, key -> this.client.getResolver().wasTrustedKey(author.domain(), key));
+        return AccountVerifier.wasSession(standings, author, signer, time, standing -> this.client.getResolver().wasTrustedKey(author.domain(), standing.hostKey(), standing.issued()));
     }
 
     /**
@@ -1265,10 +1413,38 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      * @param target The account acted on, may be null.
      * @param role The role given, may be null.
      * @param permissions The administrator permissions, may be null.
+     * @param until When a ban or mute ends (ms), 0 for never.
+     * @param secret A secret for the target, sealed to it beside the entry, null for none.
      * @return The state afterwards.
      */
     protected abstract SpaceState<?, ?, ?> appendGovernance(A space, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions,
-                                                           long until);
+                                                           long until, byte[] secret);
+
+    /**
+     * Appends governance information to the specified space.
+     *
+     * @param space The space to which governance details should be appended.
+     * @param type The type of governance to append.
+     * @param target The target peer address associated with the governance.
+     * @param role The role to assign within the governance.
+     * @param permissions The list of permissions granted within the space.
+     * @param until The expiration timestamp for the governance, in milliseconds since epoch.
+     * @return An updated {@code SpaceState} object reflecting the appended governance details.
+     */
+    private SpaceState<?, ?, ?> appendGovernance(A space, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    {
+        return this.appendGovernance(space, type, target, role, permissions, until, null);
+    }
+
+    /**
+     * Makes the record with the {@code rekey} entry of a private space, which is stored in the same step as the rekey.
+     *
+     * @param space The private space.
+     * @param state Its state.
+     * @param epochKeys The commitment to the keys of the epoch it starts.
+     * @return The record.
+     */
+    protected abstract R rekeyRecord(A space, SpaceState<?, ?, ?> state, byte[] epochKeys);
 
     /**
      * Appends an entry to a public space's log at its origin.
@@ -1281,13 +1457,6 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      * @param until When a ban or mute ends (ms), 0 for never.
      */
     protected abstract void appendPublic(A space, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until);
-
-    /**
-     * Returns the message type of a private space's new keys.
-     *
-     * @return The type.
-     */
-    protected abstract InboxMessageType rekeyType();
 
     /**
      * Opens an invitation, or new keys, of the space's kind, refusing anything that is not genuine.
@@ -1351,7 +1520,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     /**
      * Invites an account to a private space, as a member or as an administrator with permissions; an invitee whose
      * permissions let it manage members gets the administrator secret with the invitation. Inviting someone already
-     * invited the same way sends the invitation again. A new invitation needs a free place under the origin's member
+     * invited the same way, or a member that asks for the keys it lacks, sends the current keys again. A new invitation needs a free place under the origin's member
      * limit, and one that is not delivered is withdrawn, so it holds no place.
      *
      * @param space The private space.
@@ -1366,9 +1535,9 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         SpaceState<?, ?, ?> before = this.privateState(space);
         SpaceInvitation pending = before.getInvitation(account);
         boolean same = pending != null && pending.isAdmin() == admin && (!admin || pending.permissions().equals(permissions == null ? Set.of() : Set.copyOf(permissions)));
-        if(same && before.roleOf(account) == SpaceRole.VISITOR)
+        if((same && before.roleOf(account) == SpaceRole.VISITOR) || (!admin && before.roleOf(account) != SpaceRole.VISITOR))
         {
-            requireDelivered(this.sendSecrets(space, account, SpaceRole.MEMBER, before, this.inviteType(), null), account);
+            requireDelivered(this.sendSecrets(space, account, before), account);
             return;
         }
 
@@ -1383,7 +1552,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         SendResult sent;
         try
         {
-            sent = this.sendSecrets(space, account, SpaceRole.MEMBER, state, this.inviteType(), null);
+            sent = this.sendSecrets(space, account, state);
         }
         catch(RuntimeException e)
         {
@@ -1399,34 +1568,29 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
-     * Sends a private space's current secrets to an account, with an invitation or as new keys. The administrator
+     * Sends a private space's current secrets to an account with an invitation. The administrator
      * secret goes only to the owner and to those who manage members (or are invited to).
      *
      * @param space The private space.
      * @param account The recipient.
-     * @param role The role offered or held.
      * @param state The space's state.
-     * @param type The message type, the invitation's or the new keys'.
-     * @param ownerSecret The owner secret, null unless handing the space over.
      * @return The send's result.
      */
-    protected SendResult sendSecrets(A space, PeerAddress account, SpaceRole role, SpaceState<?, ?, ?> state, InboxMessageType type, byte[] ownerSecret)
+    protected SendResult sendSecrets(A space, PeerAddress account, SpaceState<?, ?, ?> state)
     {
         ReachPass pass = this.passTo(space, account);
-        this.client.contacts().lend(account, pass);
-        this.requireCurrentHolder(state, account);
+        this.requireCurrentHolder(space, state, account);
         PrivateSpaceSession<R> session = this.privateSession(space);
         SpaceInvitation invitation = state.getInvitation(account);
         boolean invitedAdmin = invitation != null && invitation.isAdmin() && state.roleOf(account) == SpaceRole.VISITOR;
-        boolean admin = role == SpaceRole.OWNER || SpaceRoles.has(state, account, SpacePermission.MEMBERS) ||
-                (invitedAdmin && invitation.permissions().contains(SpacePermission.MEMBERS));
-        SpaceRole offered = invitedAdmin && type == this.inviteType() ? SpaceRole.ADMIN : role;
+        SpaceRole role = state.roleOf(account);
+        SpaceRole offered = invitedAdmin ? SpaceRole.ADMIN : role == SpaceRole.VISITOR ? SpaceRole.MEMBER : role;
         SpaceSecrets held = session.current();
-        List<SpaceSecrets> secrets = List.of(admin && held.admin() != null ? held : new SpaceSecrets(held.epoch(), held.member(), null));
+        List<SpaceSecrets> secrets = List.of(managesMembers(state, account) && held.admin() != null ? held : new SpaceSecrets(held.epoch(), held.member(), null));
         Object invite = this.invite(space, session.getNonce(), secrets, session.getClient().getServer().information().keys(), state.getHead(), offered,
-                ownerSecret, invitedAdmin ? List.copyOf(invitation.permissions()) : null);
+                null, invitedAdmin ? List.copyOf(invitation.permissions()) : null);
         String title = state.getSettings() == null ? null : state.getSettings().title();
-        return this.client.inbox().send(new MailDraft(type, List.of(account), null, null, title, null, Codec.toMap(invite), null, null, null,
+        return this.client.inbox().send(new MailDraft(this.inviteType(), List.of(account), null, null, title, null, Codec.toMap(invite), null, null, null,
                 space.alertThread(), null).withPasses(pass == null ? null : List.of(new SharedPass(account, pass))));
     }
 
@@ -1435,12 +1599,14 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      * (core section 5.2). The log names addresses, and a freed address may belong to a stranger now. When the
      * account cannot be checked, nothing is sent, because a secret once sent cannot be taken back.
      *
+     * @param space The space.
      * @param state The space's state.
      * @param account The recipient.
      * @throws SocialboxException With FORBIDDEN if the address belongs to another account now, or cannot be checked.
      */
-    private void requireCurrentHolder(SpaceState<?, ?, ?> state, PeerAddress account)
+    private void requireCurrentHolder(A space, SpaceState<?, ?, ?> state, PeerAddress account)
     {
+        this.client.contacts().lend(account, this.passTo(space, account));
         Long since = state.getSince(account);
         if(since == null)
         {
@@ -1685,15 +1851,11 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
         }
 
         boolean held = SpaceRoles.has(this.privateState(space), account, SpacePermission.MEMBERS);
-        SpaceState<?, ?, ?> state = this.appendGovernance(space, "ROLE", account, role, permissions, 0);
-        boolean holds = SpaceRoles.has(state, account, SpacePermission.MEMBERS);
-        if(held && !holds)
+        boolean gains = !held && role == SpaceRole.ADMIN && permissions != null && permissions.contains(SpacePermission.MEMBERS);
+        SpaceState<?, ?, ?> state = this.appendGovernance(space, "ROLE", account, role, permissions, 0, gains ? this.privateSession(space).current().admin() : null);
+        if(held && !SpaceRoles.has(state, account, SpacePermission.MEMBERS))
         {
             this.rekeyPrivate(space, null);
-        }
-        else if(holds && !held)
-        {
-            this.sendSecrets(space, account, role, state, this.rekeyType(), null);
         }
     }
 
@@ -1721,8 +1883,7 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             throw new SocialboxException(StandardError.FORBIDDEN, "Only the owner hands a space on");
         }
 
-        SpaceState<?, ?, ?> state = this.appendGovernance(space, "TRANSFER", account, null, null, 0);
-        this.sendSecrets(space, account, SpaceRole.OWNER, state, this.rekeyType(), ownerSecret);
+        SpaceState<?, ?, ?> state = this.appendGovernance(space, "TRANSFER", account, null, null, 0, ownerSecret);
         session.dropOwnerSecret();
         this.putSubscription((S) this.getSubscription(space).withKeys(state.getHead(), session.getSecrets(), null), true);
     }
@@ -1756,52 +1917,237 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
     }
 
     /**
-     * Moves a private space to new keys. The secrets of the next epoch are sent to every remaining member, and the
-     * invitations still pending are sent again with them, so the invitees read what is written from now on.
+     * Moves a private space to new keys. Every remaining member, every account still invited and this account's other devices
+     * find the secrets of the next epoch in a key slot at the origin, which cannot tell whose is whose.
      *
      * @param space The private space.
      * @param removed The account that must not get the new keys, null if none.
-     * @return The accounts the new keys did not reach, which a member who manages members sends them to again (the
-     *         space's log names them, so {@link #invitePrivate} and a later rekey still cover them).
+     * @return The accounts that got no slot, because they are gone or could not be checked. They ask for the keys with a request,
+     *         which {@link #invitePrivate} answers.
      */
     @SuppressWarnings("unchecked")
     public List<PeerAddress> rekeyPrivate(A space, PeerAddress removed)
     {
         PrivateSpaceSession<R> session = this.privateSession(space);
-        session.rekey(new SpaceSecrets(session.current().epoch() + 1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret()),
-                this.keepsHistory(this.privateState(space)));
-        SpaceState<?, ?, ?> state = this.appendGovernance(space, "REKEY", null, null, null, 0);
-        this.putSubscription((S) this.getSubscription(space).withKeys(state.getHead(), session.getSecrets(), session.getOwnerSecret()));
-
-        List<PeerAddress> remaining = new ArrayList<>();
-        remaining.add(state.getOwner());
-        remaining.addAll(state.getAdmins().keySet());
-        remaining.addAll(state.getMembers());
-        // One recipient that cannot be reached (or belongs to another account now) never keeps the keys from the rest
-        List<PeerAddress> missed = new ArrayList<>();
-        for(PeerAddress member : remaining)
+        for(int attempt = 1; ; attempt++)
         {
-            if(member != null && !member.equals(this.self()) && !member.equals(removed))
+            this.privateState(space);
+            // Read again after the position, so nothing the state lacks lies before it
+            long seen = session.getPosition();
+            SpaceState<?, ?, ?> state = this.privateState(space);
+            SpaceSecrets held = session.current();
+            SpaceSecrets next = new SpaceSecrets(held.epoch() + 1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
+            List<PeerAddress> missed = new ArrayList<>();
+            List<SpaceKeySlot> slots = this.slotsOf(space, session.getNonce(), state, held, next, removed, missed);
+            try
             {
-                this.sendSecretsTo(missed, space, member, state.roleOf(member), state, this.rekeyType());
+                session.rekey(next, slots, this.rekeyRecord(space, state, SpaceCryptography.epochKeys(space.spaceType(), session.getNonce(), next)),
+                        this.keepsHistory(state), seen);
+            }
+            catch(SocialboxException e)
+            {
+                if(e.getError() == StandardError.CONFLICT && attempt < REKEY_ATTEMPTS)
+                {
+                    continue;
+                }
+
+                throw e;
+            }
+
+            this.putSubscription((S) this.getSubscription(space).withKeys(this.privateState(space).getHead(), session.getSecrets(), session.getOwnerSecret()));
+            return missed;
+        }
+    }
+
+    /**
+     * Makes the key slots of a rekey, one for each account that is to have the secrets, and enough others that nobody can open to
+     * hide how many are real. An account that is gone or cannot be checked is passed over and keeps the keys from nobody else.
+     *
+     * @param space The private space.
+     * @param nonce Its nonce.
+     * @param state Its state.
+     * @param held The secrets of the epoch it moves on from.
+     * @param next The secrets of the next epoch.
+     * @param removed The account that gets no slot, null if none.
+     * @param missed Collects the accounts passed over.
+     * @return The slots, in random order.
+     */
+    private List<SpaceKeySlot> slotsOf(A space, byte[] nonce, SpaceState<?, ?, ?> state, SpaceSecrets held, SpaceSecrets next, PeerAddress removed, List<PeerAddress> missed)
+    {
+        Set<PeerAddress> accounts = new HashSet<>();
+        accounts.add(state.getOwner());
+        accounts.addAll(state.getAdmins().keySet());
+        accounts.addAll(state.getMembers());
+        accounts.addAll(state.getInvited());
+        accounts.remove(removed);
+        accounts.remove(null);
+        List<SpaceKeySlot> slots = new ArrayList<>();
+        for(PeerAddress account : accounts)
+        {
+            try
+            {
+                if(!account.equals(this.self()))
+                {
+                    this.requireCurrentHolder(space, state, account);
+                }
+
+                Generation generation = this.newestGeneration(account);
+                byte[] tag = SpaceCryptography.slotTag(space.spaceType(), nonce, next.epoch(), held.member(), account, generation.number());
+                slots.add(SpaceCryptography.sealSlot(space, tag, account, generation.encryptionKey(), managesMembers(state, account) ? next :
+                        new SpaceSecrets(next.epoch(), next.member(), null)));
+            }
+            catch(SocialboxException | CryptographyException | VerificationException e)
+            {
+                missed.add(account);
             }
         }
 
-        for(PeerAddress invited : state.getInvited())
+        int size = MIN_SLOTS;
+        while(size < slots.size())
         {
-            if(!invited.equals(removed) && state.roleOf(invited) == SpaceRole.VISITOR)
+            size *= 2;
+        }
+
+        TypedKey nobody = Cryptography.generateKeyExchangeKeyPair().publicKey();
+        while(slots.size() < size)
+        {
+            slots.add(SpaceCryptography.sealSlot(space, Cryptography.randomBytes(SpaceKeySlot.TAG_LENGTH), this.self(), nobody, new SpaceSecrets(next.epoch(),
+                    SpaceCryptography.generateSecret(), null)));
+        }
+
+        Collections.shuffle(slots, new SecureRandom());
+        return slots;
+    }
+
+    /**
+     * Returns whether an account holds the administrator secret, as the owner, as an administrator who manages members or as
+     * one invited to.
+     */
+    private static boolean managesMembers(SpaceState<?, ?, ?> state, PeerAddress account)
+    {
+        SpaceInvitation invitation = state.getInvitation(account);
+        return account.equals(state.getOwner()) || SpaceRoles.has(state, account, SpacePermission.MEMBERS) || (invitation != null && invitation.isAdmin() &&
+                state.roleOf(account) == SpaceRole.VISITOR && invitation.permissions().contains(SpacePermission.MEMBERS));
+    }
+
+    /**
+     * Returns the newest generation of an account's encryption key.
+     */
+    private Generation newestGeneration(PeerAddress account)
+    {
+        return account.equals(this.self()) ? this.client.resolveOwnState().getCurrentGeneration() : this.client.contacts().resolve(account).getCurrentGeneration();
+    }
+
+    /**
+     * Seals a secret to the account a log entry gives a role or the space to, to be put beside the entry.
+     *
+     * @param space The private space.
+     * @param state Its state.
+     * @param epoch The epoch of the record.
+     * @param recordUuid The record.
+     * @param account The account.
+     * @param secret The secret, null for none.
+     * @return The sealed secret, null for none.
+     */
+    protected SealedKey sealBeside(A space, SpaceState<?, ?, ?> state, long epoch, UUID recordUuid, PeerAddress account, byte[] secret)
+    {
+        if(secret == null)
+        {
+            return null;
+        }
+
+        this.requireCurrentHolder(space, state, account);
+        return SpaceCryptography.sealBeside(space, epoch, recordUuid, account, this.newestGeneration(account).encryptionKey(), secret);
+    }
+
+    /**
+     * Keeps what this account was given in the space once its log was replayed. Secrets of key slots stay only when the log names
+     * their keys. A new administrator who manages members takes the administrator secret beside its entry, and a new
+     * owner takes the owner secret and replaces the owner key, so the previous owner's secret stops working.
+     *
+     * @param space The private space.
+     * @param session Its session.
+     * @param state The state just replayed.
+     */
+    @SuppressWarnings("unchecked")
+    protected void settle(A space, PrivateSpaceSession<R> session, SpaceState<?, ?, ?> state)
+    {
+        boolean changed = session.prove(state::getEpochKeys);
+        S subscription = this.getSubscription(space);
+        if(session.getOwnerSecret() == null && subscription != null && subscription.ownerSecret() != null && this.self().equals(state.getOwner()))
+        {
+            // Another device of this account took the space over
+            session.adoptOwnerSecret(subscription.ownerSecret());
+        }
+
+        if(!session.getGiven().isEmpty())
+        {
+            SpaceSecrets held = session.current();
+            if(held.admin() == null && managesMembers(state, this.self()))
             {
-                this.sendSecretsTo(missed, space, invited, SpaceRole.MEMBER, state, this.inviteType());
+                for(PrivateSpaceSession.Given given : session.getGiven())
+                {
+                    SpaceSecrets full = new SpaceSecrets(held.epoch(), held.member(), given.secret());
+                    if(given.epoch() == held.epoch() && SpaceCryptography.matches(space.spaceType(), session.getNonce(), full, state.getEpochKeys(held.epoch())))
+                    {
+                        session.addSecrets(full);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+
+            if(session.getOwnerSecret() == null && this.self().equals(state.getOwner()) && !session.isOffline())
+            {
+                try
+                {
+                    session.setOwnerKey(session.getGiven().getLast().secret(), SpaceCryptography.generateSecret());
+                    changed = true;
+                }
+                catch(SocialboxException e)
+                {
+                    // Another device of this account replaced it already, or the origin is out of reach. The next read tries again
+                }
             }
         }
 
-        return missed;
+        if(changed && subscription != null)
+        {
+            this.putSubscription((S) subscription.withKeys(subscription.logHead(), session.getSecrets(), session.getOwnerSecret()));
+        }
+    }
+
+    /**
+     * Appends content to a private space. When the space moved to new keys since it was last read, it is read again, so the content
+     * is only ever sealed under keys its log names.
+     *
+     * @param space The private space.
+     * @param record The record.
+     */
+    protected void putContent(A space, R record)
+    {
+        PrivateSpaceSession<R> session = this.privateSession(space);
+        try
+        {
+            session.put(List.of(record));
+        }
+        catch(SocialboxException e)
+        {
+            if(e.getError() != StandardError.ACCESS_INVALID && e.getError() != StandardError.CONFLICT)
+            {
+                throw e;
+            }
+
+            this.privateState(space);
+            session.put(List.of(record));
+        }
     }
 
     /**
      * Moves the private spaces this account manages the members of to new keys once their keys are 14 days old, so a copied
-     * key does not follow a space whose members never change. If two administrators do it at once, the origin takes one and
-     * the other gets its keys. {@link SocialboxClient#maintainSessions()} calls it.
+     * key does not follow a space whose members never change. A new owner who was a plain member does it at once, as it holds no
+     * administrator secret to give on. If two administrators do it at once, the origin takes one and the other gets its keys.
+     * {@link SocialboxClient#maintainSessions()} calls it.
      */
     public void rekeyOldSpaces()
     {
@@ -1816,9 +2162,9 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
             try
             {
                 SpaceState<?, ?, ?> state = this.privateState(space);
-                // Every member is sent the new keys, so a large space only changes them when somebody leaves
-                if(SpaceRoles.has(state, this.self(), SpacePermission.MEMBERS) && System.currentTimeMillis() - state.getRekeyed() > EPOCH_LIFETIME &&
-                        state.getAdmins().size() + state.getMembers().size() < MAX_REGULAR_REKEY)
+                PrivateSpaceSession<R> session = this.privateSession(space);
+                if(SpaceRoles.has(state, this.self(), SpacePermission.MEMBERS) && (System.currentTimeMillis() - state.getRekeyed() > EPOCH_LIFETIME ||
+                        (session.getOwnerSecret() != null && session.current().admin() == null)))
                 {
                     this.rekeyPrivate(space, null);
                 }
@@ -1828,77 +2174,6 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
                 // Out of reach, or another administrator was first; the next maintenance tries again
             }
         }
-    }
-
-    /**
-     * Sends secrets as {@link #sendSecrets} does, noting the account when they do not reach it.
-     */
-    private void sendSecretsTo(List<PeerAddress> missed, A space, PeerAddress account, SpaceRole role, SpaceState<?, ?, ?> state, InboxMessageType type)
-    {
-        try
-        {
-            if(failure(this.sendSecrets(space, account, role, state, type, null), account) != null)
-            {
-                missed.add(account);
-            }
-        }
-        catch(SocialboxException e)
-        {
-            missed.add(account);
-        }
-    }
-
-    /**
-     * Applies the new keys of a private space, which a member sent after a rekey, a role change or a handover.
-     *
-     * @param message The opened message with the new keys.
-     * @return The space.
-     * @throws SocialboxException With NOT_FOUND if this account does not follow the space, FORBIDDEN if the keys hand
-     *                            over a space the log does not give this account.
-     */
-    @SuppressWarnings("unchecked")
-    public A acceptRekey(OpenedMessage message)
-    {
-        SpaceInviteInterface invite = this.openInvite(message, this.rekeyType());
-        A space = (A) invite.space();
-        S current = space == null ? null : this.getSubscription(space);
-        if(current == null)
-        {
-            throw new SocialboxException(StandardError.NOT_FOUND, "This account does not follow the space");
-        }
-
-        PrivateSpaceSession<R> session = this.privateSession(space);
-        boolean taken = false;
-        for(SpaceSecrets next : invite.secrets())
-        {
-            taken |= this.takeSecrets(space, session, next);
-        }
-
-        // An owner secret is taken once, from the handover; a later one could only replace the owner key with junk
-        boolean handover = invite.ownerSecret() != null && session.getOwnerSecret() == null;
-        if(!taken && !handover)
-        {
-            throw new SocialboxException(StandardError.FORBIDDEN, "The space's log names none of these keys");
-        }
-
-        if(!SpaceRoles.has(this.privateState(space), message.message().from(), SpacePermission.MEMBERS))
-        {
-            throw new SocialboxException(StandardError.FORBIDDEN, "The sender does not manage this space's members");
-        }
-
-        if(handover)
-        {
-            // The space was handed to this account. Replace the owner key so the previous owner's secret stops working
-            if(!this.self().equals(this.privateState(space).getOwner()))
-            {
-                throw new SocialboxException(StandardError.FORBIDDEN, "The space's log does not hand the space to this account");
-            }
-
-            session.setOwnerKey(invite.ownerSecret(), SpaceCryptography.generateSecret());
-        }
-
-        this.putSubscription((S) current.withKeys(current.logHead(), session.getSecrets(), session.getOwnerSecret()));
-        return space;
     }
 
     /**
@@ -1975,13 +2250,22 @@ public abstract class AbstractSpaceMethods<A extends SpaceAddressInterface, R ex
      * Returns the status of an invitation to a private space that was not declined.
      *
      * @param space The private space.
+     * @param invite The invitation.
      * @param answer The answer this account's devices recorded, may be null.
      * @return The status.
      */
-    protected InvitationStatus privateInvitationStatus(A space, String answer)
+    protected InvitationStatus privateInvitationStatus(A space, SpaceInviteInterface invite, String answer)
     {
-        if(this.getSubscription(space) != null)
+        S subscription = this.getSubscription(space);
+        if(subscription != null)
         {
+            if(answer == null && subscription.secrets() != null && invite.secrets() != null && invite.secrets().stream().anyMatch(offered ->
+                    subscription.secrets().stream().allMatch(held -> held.epoch() < offered.epoch())))
+            {
+                // A member without a key slot asked for the keys, and cannot read the space before it takes them
+                return InvitationStatus.PENDING;
+            }
+
             return status(this.privateState(space), this.self(), answer);
         }
 
