@@ -91,6 +91,8 @@ import net.nosial.socialbox.server.methods.p2p.P2pGetCall;
 import net.nosial.socialbox.server.methods.p2p.P2pGetIceServers;
 import net.nosial.socialbox.server.methods.p2p.P2pSignal;
 import net.nosial.socialbox.server.methods.pictures.PicturesGet;
+import net.nosial.socialbox.server.methods.provisioning.ProvisioningGet;
+import net.nosial.socialbox.server.methods.provisioning.ProvisioningPut;
 import net.nosial.socialbox.server.methods.settings.SettingsDeletePicture;
 import net.nosial.socialbox.server.methods.settings.SettingsGetReach;
 import net.nosial.socialbox.server.methods.settings.SettingsEraseAccount;
@@ -164,6 +166,7 @@ import net.nosial.socialbox.server.methods.inbox.InboxListDeliveries;
 import net.nosial.socialbox.server.methods.inbox.InboxGetSettings;
 import net.nosial.socialbox.server.methods.inbox.InboxList;
 import net.nosial.socialbox.server.methods.inbox.InboxSend;
+import net.nosial.socialbox.server.methods.inbox.InboxSendAlert;
 import net.nosial.socialbox.server.methods.inbox.InboxSetSettings;
 import net.nosial.socialbox.server.methods.settings.SettingsAddInformationField;
 import net.nosial.socialbox.server.methods.settings.SettingsDeleteInformationField;
@@ -184,6 +187,8 @@ import net.nosial.socialbox.server.methods.spaces.SpacesGetRecords;
 import net.nosial.socialbox.server.methods.spaces.SpacesGetStandings;
 import net.nosial.socialbox.server.methods.spaces.SpacesDeleteRecords;
 import net.nosial.socialbox.server.methods.spaces.SpacesPutRecords;
+import net.nosial.socialbox.server.methods.spaces.SpacesGetKeys;
+import net.nosial.socialbox.server.methods.spaces.SpacesPutKeys;
 import net.nosial.socialbox.server.methods.spaces.SpacesRekey;
 import net.nosial.socialbox.server.methods.spaces.SpacesSetOwnerKey;
 import net.nosial.socialbox.server.methods.sync.SyncGetKeyBox;
@@ -266,6 +271,8 @@ public enum ServerMethod
     SPACES_CREATE(SpacesCreate.class),
     SPACES_PUT_RECORDS(SpacesPutRecords.class),
     SPACES_GET_RECORDS(SpacesGetRecords.class),
+    SPACES_PUT_KEYS(SpacesPutKeys.class),
+    SPACES_GET_KEYS(SpacesGetKeys.class),
     SPACES_REKEY(SpacesRekey.class),
     SPACES_DELETE_RECORDS(SpacesDeleteRecords.class),
     SPACES_SET_OWNER_KEY(SpacesSetOwnerKey.class),
@@ -275,6 +282,8 @@ public enum ServerMethod
     SPACES_GET_STANDINGS(SpacesGetStandings.class),
     ACCOUNTS_GET_USAGE(AccountsGetUsage.class),
     ACCOUNTS_REQUEST_CLEANUP(AccountsRequestCleanup.class),
+    PROVISIONING_PUT(ProvisioningPut.class),
+    PROVISIONING_GET(ProvisioningGet.class),
     UPDATES_POLL(UpdatesPoll.class),
     UPDATES_SET(UpdatesSet.class),
     UPDATES_SUBSCRIBE(UpdatesSubscribe.class),
@@ -294,6 +303,7 @@ public enum ServerMethod
     INBOX_DELIVER(InboxDeliver.class),
     INBOX_REQUEST(InboxRequest.class),
     INBOX_DISMISS_ALERTS(InboxDismissAlerts.class),
+    INBOX_SEND_ALERT(InboxSendAlert.class),
     INBOX_LIST(InboxList.class),
     INBOX_GET(InboxGet.class),
     INBOX_DELETE(InboxDelete.class),
