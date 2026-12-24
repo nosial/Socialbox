@@ -29,11 +29,6 @@ public enum InboxMessageType implements NamedEnumInterface
     BOARD_INVITE("boards.invite", FunctionSet.BOARDS, InboxCategory.INVITATION),
 
     /**
-     * The new secrets of a private board after members were removed, for the remaining members.
-     */
-    BOARD_REKEY("boards.rekey", FunctionSet.BOARDS, InboxCategory.SYSTEM),
-
-    /**
      * A notification from a host or a bot: a title, an excerpt, the people it is about, a link and actions. Messages
      * of one thread stack together, and the recipient can unsubscribe from the thread.
      */
@@ -48,11 +43,6 @@ public enum InboxMessageType implements NamedEnumInterface
      * An invitation to a chat: a direct chat's id and key, or a private group's secrets, or a public group's address.
      */
     CHAT_INVITE("chats.invite", FunctionSet.CHATS, InboxCategory.INVITATION),
-
-    /**
-     * New secrets of a private group chat for its remaining members, or its owner secret for a new owner.
-     */
-    CHAT_REKEY("chats.rekey", FunctionSet.CHATS, InboxCategory.SYSTEM),
 
     /**
      * The refusal of a direct chat invitation.
