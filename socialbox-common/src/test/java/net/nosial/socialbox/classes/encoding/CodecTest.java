@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.encoding;
 
+import net.nosial.socialbox.classes.TestLogs;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.TransportType;
@@ -41,7 +42,7 @@ public class CodecTest
             ServerInfo decodedInformation = Codec.decode(encoding, Codec.encode(encoding, information), ServerInfo.class);
             assertTrue(decodedInformation.verifySignature(), encoding.name());
             assertEquals(information.keys(), decodedInformation.keys());
-            assertTrue(Picture.same(information.picture(), decodedInformation.picture()), encoding.name());
+            assertEquals(information.picture(), decodedInformation.picture(), encoding.name());
 
             AccountLogEntry decodedEntry = Codec.decode(encoding, Codec.encode(encoding, entry), AccountLogEntry.class);
             assertTrue(decodedEntry.verifySignature(), encoding.name());
@@ -73,8 +74,7 @@ public class CodecTest
     {
         PeerAddress address = PeerAddress.parse("john@example.com");
         SigningKeyPair account = SigningKeyPair.generate();
-        AccountState state = AccountState.replay(address, List.of(AccountLogEntry.genesis(address, account,
-                KeyExchangeKeyPair.generate().publicKey())));
+        AccountState state = TestLogs.registered(address, account);
         return AccountLogEntry.create(state, address, AccountLogEntryType.SESSION_ADD, SigningKeyPair.generate().publicKey(),
                 KeyExchangeKeyPair.generate().publicKey(), null, account);
     }
