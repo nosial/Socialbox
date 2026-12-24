@@ -15,6 +15,7 @@ import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
+import net.nosial.socialbox.classes.cryptography.Transparency;
 import net.nosial.socialbox.enums.EventType;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
@@ -22,16 +23,19 @@ import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountLogPage;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.sync.RootLink;
+import net.nosial.socialbox.objects.transparency.TransparencyProof;
 import net.nosial.socialbox.server.classes.Caches;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
 import net.nosial.socialbox.server.classes.EventJournal;
+import net.nosial.socialbox.server.classes.Federation;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.AccountRow;
@@ -141,11 +145,12 @@ public final class AccountLogManager
             checkDailyLimits(peer.uuid(), entries.stream().filter(entry -> !entry.signer().equals(current.getAccountKey()) &&
                     !entry.signer().equals(updated.getAccountKey()) && !entry.signer().equals(current.getRecoveryKey())).toList());
             policy.accept(current, updated);
+            warnOwner(peer, current, updated, entries);
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
             {
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created) VALUES (?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
+                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
+                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now, now}).toList());
 
                 recordKeys(peer.uuid(), current, entries);
                 if(!boxes.isEmpty())
@@ -168,7 +173,6 @@ public final class AccountLogManager
                 AccountManager.updateAccountKey(peer.uuid(), updated.getAccountKey());
             }
 
-            warnOwner(peer, current, updated, entries);
             settle(peer, updated);
             return updated;
         });
@@ -193,13 +197,15 @@ public final class AccountLogManager
      * @param entries The overriding branch, starting at the seq of the first entry it replaces.
      * @param boxes The key boxes of the generation the branch starts.
      * @param link The root chain link, null when no generation after the first starts.
+     * @param receipts The override receipts that came with the branch, for one that is late here.
      * @return The new state.
      * @throws SocialboxException With ACCOUNT_LOG_INVALID unless the branch is a valid override within the window.
      */
-    public static AccountState override(AccountRow peer, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link)
+    public static AccountState override(AccountRow peer, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link, List<TransparencyProof> receipts)
     {
         List<TypedKey> voidSessions = new ArrayList<>();
         AtomicReference<PeerAddress> replacedHome = new AtomicReference<>();
+        List<TransparencyProof> handed = new ArrayList<>();
         AccountState state = DatabaseConnection.withPeerLock(peer.uuid(), () ->
         {
             AccountState current = getState(peer);
@@ -218,10 +224,16 @@ public final class AccountLogManager
 
             if(!leaves(peer, updated) || !Objects.equals(prefix.getRecoveryKey(), current.getRecoveryKey()))
             {
-                long stored = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork);
-                if(stored > 0 && System.currentTimeMillis() - stored > ProtocolConstant.OVERRIDE_WINDOW.getValue())
+                long since = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork);
+                if(since > 0 && System.currentTimeMillis() - since > ProtocolConstant.OVERRIDE_WINDOW.getValue())
                 {
-                    throw invalid("The replaced entry was stored here longer ago than the override window");
+                    TransparencyProof receipt = findReceipt(peer, prefix, updated, receipts);
+                    if(receipt == null)
+                    {
+                        throw invalid("The replaced entry is older than the override window, and no receipt shows that the recovery came in time");
+                    }
+
+                    handed.add(receipt);
                 }
             }
 
@@ -244,16 +256,18 @@ public final class AccountLogManager
 
             List<AccountLogEntry> replaced = getEntries(peer.uuid(), fork - 1, Integer.MAX_VALUE);
             replaced.stream().filter(entry -> entry.type() == AccountLogEntryType.SESSION_ADD).forEach(entry -> voidSessions.add(entry.key()));
+            warnOwner(peer, current, updated, entries);
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
             {
                 DatabaseConnection.batch("INSERT INTO account_log_void (account_uuid, seq, entry, voided) VALUES (?, ?, ?, ?)", replaced.stream()
                         .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
                 DatabaseConnection.update("DELETE FROM account_log WHERE account_uuid=? AND seq>=?", peer.uuid().toString(), fork);
-                // The links of void generations would break the chain sessions unwind
+                DatabaseConnection.update("DELETE FROM account_receipts WHERE account_uuid=? AND seq>=?", peer.uuid().toString(), fork);
+                storeReceipts(peer.uuid(), handed);
                 DatabaseConnection.update("DELETE FROM root_chain WHERE account_uuid=? AND generation>?", peer.uuid().toString(), prefix.getGenerations().size());
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created) VALUES (?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
+                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
+                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now, now}).toList());
                 SessionKeyManager.recordKeys(peer.uuid(), List.of(), voidSessions);
                 recordKeys(peer.uuid(), prefix, entries);
                 if(!boxes.isEmpty())
@@ -269,6 +283,10 @@ public final class AccountLogManager
             {
                 CACHE.put(peer.uuid(), updated);
                 TransparencyLog.update(peer.getAddress(), updated.getHead());
+                if(prefix.getAddress().equals(peer.getAddress()))
+                {
+                    handed.add(makeReceipt(peer));
+                }
             });
             if(!Objects.equals(updated.getAccountKey(), peer.accountKey()))
             {
@@ -286,7 +304,7 @@ public final class AccountLogManager
         closeIfLeft(peer, state);
         if(replacedHome.get() != null)
         {
-            MoveDelivery.queue(replacedHome.get(), entries);
+            MoveDelivery.queue(replacedHome.get(), entries, handed);
         }
 
         return state;
@@ -300,11 +318,12 @@ public final class AccountLogManager
      * @param entries The entries, ending in a move away from here or starting with one the recovery key signed.
      * @param boxes The key boxes of the generation they start, when the account stays here.
      * @param link Its root chain link, may be null.
+     * @param receipts The override receipts of the log.
      * @return The head of the last entry, never a later one, which would show the caller that the account is in use.
      * @throws SocialboxException With PEER_NOT_FOUND unless the entries follow an entry of the account's log, so nobody
      *                            learns of an account this way; with ACCOUNT_LOG_INVALID if they are refused.
      */
-    public static AccountLogHead prove(PeerAddress address, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link)
+    public static AccountLogHead prove(PeerAddress address, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link, List<TransparencyProof> receipts)
     {
         AccountRow peer = ServerIdentity.isLocal(address) ? AccountManager.getAccountByUsername(address.username()) : null;
         if(peer == null || entries.isEmpty() || entries.stream().anyMatch(entry -> entry == null || !entry.isWellFormed()))
@@ -339,7 +358,7 @@ public final class AccountLogManager
 
         if(first.seq() <= current.getSeq())
         {
-            return override(peer, added, boxes, link).getHead();
+            return override(peer, added, boxes, link, receipts).getHead();
         }
 
         if(!first.signer().equals(current.getRecoveryKey()) && added.getLast().type() != AccountLogEntryType.MOVE)
@@ -367,24 +386,27 @@ public final class AccountLogManager
     }
 
     /**
-     * Warns the owner of the account about an account recovery event based on the provided states
-     * and log entries. Sends a notification to the account owner if specific conditions are met.
+     * Warns the owner of an account before entries take effect that the recovery key signed, or that change who controls the account.
+     * What the recovery key signed, or what takes the account away, is put into the mailbox at once, since sessions may close right after.
      *
-     * @param peer The account row associated with the account.
-     * @param before The account state before the change.
-     * @param after The account state after the change.
-     * @param entries A list of account log entries used to determine whether the warning should be issued.
+     * @param peer The account.
+     * @param before The state before the change.
+     * @param after The state after it.
+     * @param entries The entries.
      */
     private static void warnOwner(AccountRow peer, AccountState before, AccountState after, List<AccountLogEntry> entries)
     {
-        if(entries.stream().noneMatch(entry -> (entry.type() == AccountLogEntryType.RECOVERY_KEY_SET || entry.type() == AccountLogEntryType.MOVE) &&
-                !after.getMarks().get((int) entry.seq()).recovery()))
+        boolean recovery = entries.stream().anyMatch(entry -> after.getMarks().get((int) entry.seq()).recovery());
+        // The recovery key can undo what the account key changed, except for the first recovery key, which belongs to the registration
+        boolean undoable = entries.stream().anyMatch(entry -> entry.seq() > 1 && (entry.type() == AccountLogEntryType.RECOVERY_KEY_SET ||
+                entry.type() == AccountLogEntryType.MOVE) && !after.getMarks().get((int) entry.seq()).recovery());
+        if(!recovery && !undoable)
         {
             return;
         }
 
-        NotificationDetails details = NotificationDetails.until(System.currentTimeMillis() + ProtocolConstant.OVERRIDE_WINDOW.getValue());
-        if(leaves(peer, after) && !leaves(peer, before))
+        NotificationDetails details = NotificationDetails.until(undoable ? System.currentTimeMillis() + ProtocolConstant.OVERRIDE_WINDOW.getValue() : 0);
+        if(!leaves(peer, before) && (recovery || leaves(peer, after)))
         {
             Notifier.warn(peer.getAddress(), NotificationCategory.ACCOUNT_RECOVERY, details);
             return;
@@ -392,6 +414,108 @@ public final class AccountLogManager
 
         DatabaseConnection.afterCommit(() -> Notifications.notify(peer.getAddress(), List.of(), NotificationCategory.ACCOUNT_RECOVERY.getName(),
                 NotificationCategory.ACCOUNT_RECOVERY, null, null, null, null, details));
+    }
+
+    /**
+     * Returns the override receipts that name entries of a page of an account's log.
+     *
+     * @param accountUuid The account.
+     * @param entries The page.
+     * @return The newest receipts, oldest first.
+     */
+    public static List<TransparencyProof> getReceipts(UUID accountUuid, List<AccountLogEntry> entries)
+    {
+        return entries.isEmpty() ? List.of() : DatabaseConnection.query("SELECT receipt FROM account_receipts WHERE account_uuid=? AND seq BETWEEN ? AND ? ORDER BY seq DESC LIMIT ?",
+                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("receipt"), TransparencyProof.class), accountUuid.toString(), entries.getFirst().seq(),
+                entries.getLast().seq(), AccountLogPage.MAX_RECEIPTS).reversed();
+    }
+
+    /**
+     * Makes the receipts this server owes. It makes one right after it takes an override, so one is missing only
+     * when the server stopped in between.
+     */
+    public static void completeReceipts()
+    {
+        record Fork(String account, long seq)
+        {
+        }
+
+        for(Fork fork : DatabaseConnection.query("SELECT v.account_uuid, MIN(v.seq) AS fork FROM account_log_void v WHERE v.voided=(SELECT MAX(w.voided) FROM account_log_void w " +
+                "WHERE w.account_uuid=v.account_uuid) GROUP BY v.account_uuid", resultSet -> new Fork(resultSet.getString("account_uuid"), resultSet.getLong("fork"))))
+        {
+            AccountRow peer = AccountManager.getAccount(UUID.fromString(fork.account()));
+            if(peer != null && peer.getAddress().equals(getState(peer).getAddressAt(fork.seq() - 1)) &&
+                    DatabaseConnection.count("SELECT COUNT(*) FROM account_receipts WHERE account_uuid=? AND seq>=?", fork.account(), fork.seq()) == 0)
+            {
+                makeReceipt(peer);
+            }
+        }
+    }
+
+    /**
+     * Creates a transparency proof receipt for the given peer and stores it.
+     *
+     * @param peer the account row representing the peer for which the receipt is created
+     * @return the transparency proof receipt generated for the given peer
+     */
+    private static TransparencyProof makeReceipt(AccountRow peer)
+    {
+        TransparencyProof receipt = TransparencyLog.prove(peer.getAddress(), 0);
+        storeReceipts(peer.uuid(), List.of(receipt));
+        return receipt;
+    }
+
+    /**
+     * Stores a list of transparency proof receipts associated with a specific account UUID in the database.
+     * This method ensures that duplicate entries are ignored during the insertion process.
+     *
+     * @param accountUuid the unique identifier of the account to which the receipts are associated
+     * @param receipts the list of transparency proof receipts to be stored in the database
+     */
+    private static void storeReceipts(UUID accountUuid, List<TransparencyProof> receipts)
+    {
+        for(TransparencyProof receipt : receipts)
+        {
+            DatabaseConnection.update("INSERT IGNORE INTO account_receipts (account_uuid, seq, receipt) VALUES (?, ?, ?)", accountUuid.toString(), receipt.seq(),
+                    Codec.encode(Encoding.MSGPACK, receipt));
+        }
+    }
+
+    /**
+     * Determines whether the given receipt is associated with the provided account state.
+     *
+     * @param state The account state to be evaluated against the receipt.
+     * @param receipt The transparency proof receipt to be checked.
+     * @return {@code true} if the receipt is valid for the given account state, {@code false} otherwise.
+     */
+    private static boolean isReceiptOf(AccountState state, TransparencyProof receipt)
+    {
+        return receipt != null && receipt.head() != null && state.extendsHead(receipt.seq(), receipt.hash()) && state.getAddresses().stream().anyMatch(held ->
+                held.address().domain().equals(receipt.head().domain()) && Transparency.verify(receipt, held.address(), 0, null));
+    }
+
+    /**
+     * Finds and returns a transparency proof receipt for a given account update.
+     *
+     * @param peer the account row representing the account for which the receipt is being searched.
+     * @param prefix the account state before the update.
+     * @param updated the account state after the update.
+     * @param receipts the list of available transparency proof receipts to search through.
+     * @return the first valid transparency proof receipt that matches the criteria, or null if none is found.
+     */
+    private static TransparencyProof findReceipt(AccountRow peer, AccountState prefix, AccountState updated, List<TransparencyProof> receipts)
+    {
+        String home = prefix.getAddress().domain();
+        if(receipts.isEmpty() || home.equals(ServerIdentity.getDomain()))
+        {
+            return null;
+        }
+
+        long fork = prefix.getSeq() + 1;
+        long latest = DatabaseConnection.count("SELECT arrived FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork) +
+                ProtocolConstant.OVERRIDE_WINDOW.getValue();
+        return receipts.stream().filter(receipt -> Transparency.verifyReceipt(receipt, updated, fork, latest) &&
+                Federation.getResolver().wasTrustedKey(home, receipt.head().hostKey(), receipt.head().time())).findFirst().orElse(null);
     }
 
     /**
@@ -414,10 +538,12 @@ public final class AccountLogManager
      * @param entries The entries, following what was taken in so far.
      * @param boxes The key boxes of the generation the page ends with, may be empty.
      * @param link Its root chain link, may be null.
+     * @param receipts The override receipts of the log. Whoever reads the log checks who signed them.
      * @param policy Checks the state before it is stored, given the states before and after; throws to refuse it.
      * @return The new state.
      */
-    public static AccountState importLog(AccountRow peer, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link, BiConsumer<AccountState, AccountState> policy)
+    public static AccountState importLog(AccountRow peer, List<AccountLogEntry> entries, List<KeyBox> boxes, RootLink link, List<TransparencyProof> receipts,
+                                          BiConsumer<AccountState, AccountState> policy)
     {
         return DatabaseConnection.withPeerLock(peer.uuid(), () ->
         {
@@ -435,8 +561,9 @@ public final class AccountLogManager
             DatabaseConnection.transaction(() ->
             {
                 // History keeps its signed times, so moving here does not let a recovery key that was replaced long ago undo it
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created) VALUES (?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), Math.min(now, entry.time())}).toList());
+                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
+                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), Math.min(now, entry.time()), now}).toList());
+                storeReceipts(peer.uuid(), receipts.stream().filter(receipt -> isReceiptOf(updated, receipt)).toList());
                 recordKeys(peer.uuid(), current, entries);
                 if(!boxes.isEmpty())
                 {
