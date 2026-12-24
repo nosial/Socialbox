@@ -27,6 +27,31 @@ public final class ReplayWindow
     }
 
     /**
+     * Restores a window that was stored.
+     *
+     * @param highest The highest number taken, 0 for none.
+     * @param seen What {@link #seen()} returned.
+     * @param size The window size it was stored with.
+     */
+    public ReplayWindow(long highest, byte[] seen, int size)
+    {
+        this.size = size;
+        this.seen = BitSet.valueOf(seen);
+        this.floor = 0;
+        this.highest = highest;
+    }
+
+    /**
+     * Returns which numbers of the window were received, to store them with {@link #getHighest()}.
+     *
+     * @return The bits.
+     */
+    public synchronized byte[] seen()
+    {
+        return this.seen.toByteArray();
+    }
+
+    /**
      * Accepts a sequence number if it was not received before.
      *
      * @param seq The sequence number.
