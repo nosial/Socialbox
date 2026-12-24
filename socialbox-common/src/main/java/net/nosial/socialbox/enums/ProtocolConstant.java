@@ -31,6 +31,21 @@ public enum ProtocolConstant implements LimitInterface
     HANDSHAKE_TIMEOUT(30_000),
 
     /**
+     * How old a session's transport keys are when its client renews them, in milliseconds.
+     */
+    SESSION_RENEWAL(86_400_000),
+
+    /**
+     * How old transport keys may be before the server deletes them, in milliseconds. The session can still be renewed.
+     */
+    TRANSPORT_KEY_LIFETIME(7L * 86_400_000),
+
+    /**
+     * How long the visit of a session lets a server of another domain ask about its key, in milliseconds.
+     */
+    VISIT_LIFETIME(7L * 86_400_000),
+
+    /**
      * The replay window of a session's sequence numbers.
      */
     REPLAY_WINDOW(1024),
@@ -131,6 +146,16 @@ public enum ProtocolConstant implements LimitInterface
      * Entries one space's governance log may hold, for the same reason.
      */
     SPACE_LOG_MAX_ENTRIES(1_000_000),
+
+    /**
+     * Key slots of one {@code spacesPutKeys} call.
+     */
+    SPACE_KEYS_MAX_SLOTS(1_024),
+
+    /**
+     * How long the origin of a private space keeps the key slots of an epoch, in milliseconds.
+     */
+    SPACE_KEYS_RETENTION(90L * 86_400_000),
 
     /**
      * Refills a client works for at one server in 12 hours. Servers offer no more, and a client refuses past it, so a
