@@ -60,10 +60,24 @@ public enum HttpHeader implements NamedEnumInterface
     CONTENT_TYPE("Content-Type"),
 
     /**
-     * The transfer ticket of a data plane request (base64url). Carried in a header, never the path, so it stays out
-     * of access logs.
+     * The identifier of the transfer ticket of a data plane request (base64url). The ticket itself is never sent.
      */
     TICKET("Socialbox-Ticket"),
+
+    /**
+     * The number of a data plane request, which the server takes once for its ticket.
+     */
+    REQUEST("Socialbox-Request"),
+
+    /**
+     * The hash of an uploaded chunk (base64url).
+     */
+    BODY_HASH("Socialbox-Body-Hash"),
+
+    /**
+     * The proof that a data plane request comes from the holder of its ticket (base64url).
+     */
+    PROOF("Socialbox-Proof"),
 
     /**
      * The chunk index of a data plane request.
@@ -71,9 +85,24 @@ public enum HttpHeader implements NamedEnumInterface
     CHUNK("Socialbox-Chunk"),
 
     /**
-     * The proxy ticket a tunneled request travels with (proxy).
+     * The identifier of the proxy ticket a tunneled request travels with (proxy).
      */
     PROXY_TICKET("Socialbox-Proxy-Ticket"),
+
+    /**
+     * The number of a tunneled request, which the home server takes once for its ticket (proxy).
+     */
+    PROXY_REQUEST("Socialbox-Proxy-Request"),
+
+    /**
+     * The hash of a tunneled request's body (proxy).
+     */
+    PROXY_BODY_HASH("Socialbox-Proxy-Body-Hash"),
+
+    /**
+     * The proof that a tunneled request comes from the holder of its ticket (proxy).
+     */
+    PROXY_PROOF("Socialbox-Proxy-Proof"),
 
     /**
      * The target server's path a tunneled request is for (proxy).
