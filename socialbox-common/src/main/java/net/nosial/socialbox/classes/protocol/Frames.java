@@ -1,6 +1,6 @@
 package net.nosial.socialbox.classes.protocol;
 
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.enums.FrameType;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
@@ -9,7 +9,7 @@ import java.util.Arrays;
 
 public final class Frames
 {
-    private static final int MAX_PAYLOAD = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum();
+    private static final int MAX_PAYLOAD = ProtocolConstant.MAX_FRAME_SIZE.getInt();
 
     /**
      * Builds a frame.
