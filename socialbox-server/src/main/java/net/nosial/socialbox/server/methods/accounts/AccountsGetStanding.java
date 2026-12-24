@@ -22,6 +22,7 @@ import net.nosial.socialbox.server.interfaces.MethodInterface;
 public final class AccountsGetStanding implements MethodInterface<CoreMethods.AccountsGetStanding, Standing>
 {
     private static final String ERROR_NOT_LOCAL = "This server only vouches for its own accounts";
+    private static final String ERROR_SESSION_KEY = "Only the account itself and a server the session visited may ask about a session key";
 
     @Override
     public Standing execute(RequestContext context, CoreMethods.AccountsGetStanding parameters)
@@ -29,6 +30,13 @@ public final class AccountsGetStanding implements MethodInterface<CoreMethods.Ac
         if(!ServerIdentity.isLocal(parameters.peer()))
         {
             throw new SocialboxException(StandardError.NOT_FOUND, ERROR_NOT_LOCAL);
+        }
+
+        boolean owner = parameters.peer().equals(context.getAddress()) && !context.isHost();
+        if(parameters.sessionKey() != null && !owner && (!context.isHost() || parameters.visit() == null || !parameters.visit().admits(parameters.peer(),
+                parameters.sessionKey(), context.getAddress().domain(), System.currentTimeMillis())))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, ERROR_SESSION_KEY);
         }
 
         AccountRow peer = parameters.peer().isHost() ? null : AccountManager.getAccountByUsername(parameters.peer().username());
