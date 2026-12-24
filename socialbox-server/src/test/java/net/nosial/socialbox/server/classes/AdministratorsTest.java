@@ -179,7 +179,7 @@ public class AdministratorsTest
     {
         SigningKeyPair hostKey = SigningKeyPair.generate();
         Path file = directory.resolve("socialbox.yml");
-        Files.writeString(file, "instance:\n  domain: example.org\ncryptography:\n  host_private_key: \"" + hostKey.toPrivateString() + "\"\n");
+        Files.writeString(file, "instance:\n  domain: example.org\ncryptography:\n  host_private_key: \"" + hostKey.toPrivateString() + "\"\nmanagement:\n  host_sign_in: true\n");
         Configuration.initialize(file);
 
         SessionRow operator = hostSession("example.org", hostKey);
@@ -206,7 +206,7 @@ public class AdministratorsTest
     {
         SigningKeyPair hostKey = SigningKeyPair.generate();
         SessionRow operator = hostSession("example.org", hostKey);
-        this.configure(directory, hostKey, "host_management: false");
+        this.configure(directory, hostKey, "host_sign_in: true\n  host_management: false");
         assertTrue(Administrators.isOperator(operator));
         assertFalse(Administrators.isAdministrator(operator));
         assertFalse(ServerMethod.MANAGEMENT_GET_SERVER.getDefinition().allowsSession(operator));
@@ -214,11 +214,11 @@ public class AdministratorsTest
         assertTrue(Administrators.list().isEmpty());
         assertTrue(ServerMethod.BOTS_CREATE.getDefinition().allowsSession(operator), "bots are not management");
 
-        this.configure(directory, hostKey, "host_bots: false");
+        this.configure(directory, hostKey, "host_sign_in: true\n  host_bots: false");
         assertFalse(ServerMethod.BOTS_CREATE.getDefinition().allowsSession(operator));
         assertTrue(Administrators.isAdministrator(operator));
 
-        this.configure(directory, hostKey, "host_sign_in: false");
+        this.configure(directory, hostKey, "host_management: true");
         assertFalse(Administrators.isOperator(operator), "an open session outlives the switch");
         assertFalse(ServerMethod.BOTS_CREATE.getDefinition().allowsSession(operator));
         assertFalse(ServerMethod.INVITATIONS_CREATE.getDefinition().allowsSession(operator));
