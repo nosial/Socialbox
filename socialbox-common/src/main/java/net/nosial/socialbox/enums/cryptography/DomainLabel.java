@@ -8,6 +8,11 @@ public enum DomainLabel
     STANDING("standing"),
 
     /**
+     * A session's statement that it came to another domain.
+     */
+    VISIT("visit"),
+
+    /**
      * A transparency tree head signed by a host key.
      */
     TRANSPARENCY_HEAD("transparency-head"),
@@ -36,6 +41,11 @@ public enum DomainLabel
      * What a compromised session's revocation names a space's log head by, which tells nothing without the space's address.
      */
     SPACE_HEAD("space-head"),
+
+    /**
+     * Chains what a member read of a private space's log.
+     */
+    SPACE_STREAM("space-stream"),
 
     /**
      * An account's identity, the hash of its genesis entry's hash, which never changes when the account moves.
@@ -114,14 +124,9 @@ public enum DomainLabel
     SESSION_KEYS("session-keys"),
 
     /**
-     * The additional data binding a stored push endpoint to its session.
+     * The additional data binding a stored push endpoint to its device.
      */
     PUSH_ENDPOINT("push-endpoint"),
-
-    /**
-     * The signing input of a request envelope.
-     */
-    REQUEST("request"),
 
     /**
      * The handshake transcript.
@@ -180,7 +185,7 @@ public enum DomainLabel
     SYNC_KEY("sync-key"),
 
     /**
-     * The key that names sync records, derived from the first root secret.
+     * The key that names the head records of the sync store, derived from the first root secret.
      */
     SYNC_INDEX("sync-index"),
 
@@ -211,7 +216,7 @@ public enum DomainLabel
     SYNC_RECORD("sync-record"),
 
     /**
-     * A term of a collection's integrity digest.
+     * A generation's key for the digests of collections, and a term of such a digest.
      */
     SYNC_DIGEST("sync-digest"),
 
@@ -352,6 +357,26 @@ public enum DomainLabel
     BOARD_CONTENT("board-content"),
 
     /**
+     * The key one record of a private board is sealed under, derived from the content key.
+     */
+    BOARD_RECORD("board-record"),
+
+    /**
+     * The key typing and call signals of a private board are sealed under, which seals no content.
+     */
+    BOARD_SIGNAL_KEY("board-signal-key"),
+
+    /**
+     * The key the slots of a private board's rekey get their tags from, and those tags.
+     */
+    BOARD_SLOT("board-slot"),
+
+    /**
+     * Secrets of a private board sealed to one account, in a slot or beside a log entry.
+     */
+    BOARD_SEAL("board-seal"),
+
+    /**
      * The thread id notifications about one topic of one sender stack under.
      */
     NOTIFICATION_THREAD("notification-thread"),
@@ -405,6 +430,26 @@ public enum DomainLabel
      * The key private group chat records are sealed under.
      */
     CHAT_CONTENT("chat-content"),
+
+    /**
+     * The key one record of a private group chat is sealed under, derived from the content key.
+     */
+    CHAT_RECORD("chat-record"),
+
+    /**
+     * The key typing and call signals of a private group chat are sealed under, which seals no content.
+     */
+    CHAT_SIGNAL_KEY("chat-signal-key"),
+
+    /**
+     * The key the slots of a private group chat's rekey get their tags from, and those tags.
+     */
+    CHAT_SLOT("chat-slot"),
+
+    /**
+     * Secrets of a private group chat sealed to one account, in a slot or beside a log entry.
+     */
+    CHAT_SEAL("chat-seal"),
 
     /**
      * An event of a direct chat, sealed under the chat's key.
@@ -499,7 +544,12 @@ public enum DomainLabel
     /**
      * The hash of an invitation code, the only form a server stores it in
      */
-    INVITATION("invitation");
+    INVITATION("invitation"),
+
+    /**
+     * Seals what a linking device answers a new install.
+     */
+    LINK("link");
 
     public static final String PREFIX = "SB ";
 
