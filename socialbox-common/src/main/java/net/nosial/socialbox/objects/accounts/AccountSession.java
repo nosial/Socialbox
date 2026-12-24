@@ -5,6 +5,8 @@ import net.nosial.socialbox.enums.accounts.SessionStatus;
 import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
+import java.util.List;
+
 /**
  * A session of an account as its account log describes it. Whether a session is still alive by use is not in the
  * log: sessions prove their activity to each other with sealed heartbeats, and exclude inactive ones from the next
@@ -19,10 +21,19 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  *                   signed are valid only up to there.
  * @param revocationsHead The grant revocation list head its revocation named, likewise.
  * @param compromised Whether its revocation said the session was taken.
+ * @param spaceHeads The space log heads its revocation vouched for, empty unless it was taken.
  */
 public record AccountSession(TypedKey signingKey, TypedKey kexKey, long added, long revoked, SessionStatus status, RelationshipHead blocksHead,
-                             RelationshipHead revocationsHead, boolean compromised)
+                             RelationshipHead revocationsHead, boolean compromised, List<byte[]> spaceHeads)
 {
+    /**
+     * Normalizes a missing list to an empty one.
+     */
+    public AccountSession
+    {
+        spaceHeads = spaceHeads == null ? List.of() : List.copyOf(spaceHeads);
+    }
+
     /**
      * Returns whether the session is active (added and not revoked).
      *
