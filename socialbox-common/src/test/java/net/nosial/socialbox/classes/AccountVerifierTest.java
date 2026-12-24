@@ -9,6 +9,7 @@ import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
@@ -56,17 +57,19 @@ public class AccountVerifierTest
     public void testPinnedHead()
     {
         SigningKeyPair account = SigningKeyPair.generate();
-        List<AccountLogEntry> log = log(account, 3);
-        AccountState pinned = AccountState.replay(ADDRESS, log.subList(0, 2));
+        List<AccountLogEntry> log = log(account, 4);
+        AccountState pinned = AccountState.replay(ADDRESS, log.subList(0, 3));
         AccountState grown = AccountState.replay(ADDRESS, log);
-        assertDoesNotThrow(() -> AccountVerifier.requireExtends(grown, pinned.getSeq(), pinned.getHash()));
+        long now = System.currentTimeMillis();
+        AccountPins pins = AccountPins.of(pinned, now);
+        assertDoesNotThrow(() -> AccountVerifier.requireExtends(grown, pins, now, List::of, head -> false));
 
-        AccountState forked = AccountState.replay(ADDRESS, log.subList(0, 1));
+        AccountState forked = AccountState.replay(ADDRESS, log.subList(0, 2));
         forked = forked.apply(add(forked, account));
         AccountState fork = forked;
-        VerificationException e = assertThrows(VerificationException.class, () -> AccountVerifier.requireExtends(fork, pinned.getSeq(), pinned.getHash()));
+        VerificationException e = assertThrows(VerificationException.class, () -> AccountVerifier.requireExtends(fork, pins, now, List::of, head -> false));
         assertEquals(VerificationException.Reason.LOG_FORKED, e.getReason());
-        assertThrows(VerificationException.class, () -> AccountVerifier.requireExtends(pinned, grown.getSeq(), grown.getHash()));
+        assertThrows(VerificationException.class, () -> AccountVerifier.requireExtends(pinned, AccountPins.of(grown, now), now, List::of, head -> false));
     }
 
     @Test
@@ -115,7 +118,7 @@ public class AccountVerifierTest
     private static List<AccountLogEntry> log(SigningKeyPair account, int entries)
     {
         List<AccountLogEntry> log = new ArrayList<>();
-        log.add(AccountLogEntry.genesis(ADDRESS, account, SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey()));
+        log.addAll(TestLogs.start(ADDRESS, account, SigningKeyPair.generate()));
         AccountState state = AccountState.replay(ADDRESS, log);
         while(log.size() < entries)
         {
@@ -150,13 +153,13 @@ public class AccountVerifierTest
         Standing newest = signed(host, session, head, now - 5 * day, now - 5 * day + 60_000L);
         List<Standing> both = List.of(newest, first);
 
-        assertTrue(AccountVerifier.wasSession(both, ADDRESS, session, now - 7 * day, host.publicKey()::equals), "active before and after is active in between");
-        assertTrue(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 10 * day - 5_000L, host.publicKey()::equals), "signed just before it was asked for");
-        assertFalse(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 7 * day, host.publicKey()::equals));
-        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now - 12 * day, host.publicKey()::equals));
-        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now, host.publicKey()::equals));
-        assertFalse(AccountVerifier.wasSession(both, ADDRESS, SigningKeyPair.generate().publicKey(), now - 7 * day, host.publicKey()::equals));
-        assertFalse(AccountVerifier.wasSession(both, PeerAddress.parse("jane@example.com"), session, now - 7 * day, host.publicKey()::equals));
+        assertTrue(AccountVerifier.wasSession(both, ADDRESS, session, now - 7 * day, standing -> host.publicKey().equals(standing.hostKey())), "active before and after is active in between");
+        assertTrue(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 10 * day - 5_000L, standing -> host.publicKey().equals(standing.hostKey())), "signed just before it was asked for");
+        assertFalse(AccountVerifier.wasSession(List.of(first), ADDRESS, session, now - 7 * day, standing -> host.publicKey().equals(standing.hostKey())));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now - 12 * day, standing -> host.publicKey().equals(standing.hostKey())));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now, standing -> host.publicKey().equals(standing.hostKey())));
+        assertFalse(AccountVerifier.wasSession(both, ADDRESS, SigningKeyPair.generate().publicKey(), now - 7 * day, standing -> host.publicKey().equals(standing.hostKey())));
+        assertFalse(AccountVerifier.wasSession(both, PeerAddress.parse("jane@example.com"), session, now - 7 * day, standing -> host.publicKey().equals(standing.hostKey())));
         assertFalse(AccountVerifier.wasSession(both, ADDRESS, session, now - 7 * day, key -> false), "a host key the reader does not trust");
         assertFalse(AccountVerifier.wasSession(List.of(), ADDRESS, session, now, key -> true));
 
