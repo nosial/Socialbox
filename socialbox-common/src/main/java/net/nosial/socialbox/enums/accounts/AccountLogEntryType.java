@@ -37,8 +37,8 @@ public enum AccountLogEntryType implements NamedEnumInterface
     ACCOUNT_KEY_ROTATE,
 
     /**
-     * Sets the recovery key to {@code key}, or removes it when {@code key} is absent, signed by the account key or by
-     * the recovery key. The recovery key outranks the account key within the override window.
+     * Sets the recovery key to {@code key}, signed by the account key or by the recovery key. The entry at {@code seq} 1 is
+     * always one, and none removes the key. The recovery key outranks the account key within the override window.
      */
     RECOVERY_KEY_SET,
 
