@@ -358,7 +358,7 @@ public final class BoardRules
                     yield "The board does not take comments";
                 }
 
-                if(target == null || target.deleted() || state.isRemoved(item.parentUuid()))
+                if(target == null || target.deleted() || state.isRemoved(item.parentUuid()) || state.isRemoved(item.rootUuid()))
                 {
                     yield "The answered item does not exist";
                 }
