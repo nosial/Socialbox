@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.abstracts;
 
+import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.client.classes.SpaceVouchers;
 import net.nosial.socialbox.interfaces.SpaceEntryInterface;
@@ -11,6 +12,7 @@ import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.objects.Standing;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
@@ -26,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E extends SpaceEntryInterface, S>
@@ -107,7 +110,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
     private final Map<TypedKey, List<Standing>> signerStandings = new HashMap<>();
     private final Map<E, ReachPass> entryPasses = new IdentityHashMap<>();
     private final Map<PeerAddress, Passed> passes = new HashMap<>();
-    private final Map<Long, byte[]> hashes = new HashMap<>();
+    private final Map<Long, E> applied = new HashMap<>();
     private boolean pinnedFallback;
     private SpaceVouchers vouchers;
     private TransportException unreachable;
@@ -128,6 +131,8 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
     private S state;
 
     private final List<Mark<R>> genuine = new ArrayList<>();
+    private final Map<String, Set<PeerAddress>> disagreeing = new HashMap<>();
+    private Predicate<SpaceLogHead> heads = head -> true;
     private final Map<PeerAddress, Long> timelyMax = new HashMap<>();
     private long futureAt = Long.MAX_VALUE;
 
@@ -153,7 +158,8 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
      */
     public final byte[] getHash(long seq)
     {
-        return this.hashes.get(seq);
+        E entry = this.applied.get(seq);
+        return entry == null ? null : entry.hash();
     }
 
     /**
@@ -194,6 +200,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
         synchronized(session)
         {
             session.fetch();
+            this.compareHeads(session::agrees);
             this.advance(session.getGeneration(), session.size(), session::opened, System.currentTimeMillis());
         }
     }
@@ -243,7 +250,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
         this.signerStandings.clear();
         this.entryPasses.clear();
         this.passes.clear();
-        this.hashes.clear();
+        this.applied.clear();
         this.pinnedFallback = false;
         this.unreachable = null;
         this.written.clear();
@@ -251,6 +258,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
         this.entryMarks.clear();
         this.entryMax.clear();
         this.genuine.clear();
+        this.disagreeing.clear();
         this.nextSeq = 0;
         this.state = this.empty();
         this.lastModseq = Long.MIN_VALUE;
@@ -464,6 +472,50 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
     }
 
     /**
+     * Sets what the heads members name in their content are weighed against.
+     *
+     * @param heads Returns whether this device was served the log a head names.
+     */
+    public void compareHeads(Predicate<SpaceLogHead> heads)
+    {
+        this.heads = heads;
+    }
+
+    /**
+     * Weighs the log head an author named in its content against the log this device was served.
+     *
+     * @param author The author.
+     * @param status What is known of the author, may be null.
+     * @param head The head, null if the content names none.
+     * @return The status, null for content without a head.
+     */
+    protected final AuthorStatus witnessed(PeerAddress author, AuthorStatus status, SpaceLogHead head)
+    {
+        if(status == null || head == null || !head.isWellFormed())
+        {
+            return null;
+        }
+
+        if(!status.isProven() || this.heads.test(head))
+        {
+            return status;
+        }
+
+        this.disagreeing.computeIfAbsent(head.position() + ":" + Base64Url.encode(head.hash()), key -> new HashSet<>()).add(author);
+        return AuthorStatus.WITNESS_INVALID;
+    }
+
+    /**
+     * Returns whether two members read the same log and this device another one, which shows that the origin serves two.
+     *
+     * @return True if the space is forked.
+     */
+    public final boolean isForked()
+    {
+        return this.disagreeing.values().stream().anyMatch(authors -> authors.size() > 1);
+    }
+
+    /**
      * Returns the standings the space holds of a signing key.
      *
      * @param signer The key.
@@ -529,7 +581,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
 
                 if(next != null)
                 {
-                    this.hashes.put(this.nextSeq, entry.hash());
+                    this.applied.put(this.nextSeq, entry);
                     this.applied(entry, this.entryModseqs.getOrDefault(entry, 0L), this.state);
                     this.keepPass(entry.actor(), this.time(entry), this.entryPasses.get(entry));
                     PeerAddress account = this.target(entry);
@@ -590,8 +642,7 @@ public abstract class AbstractSpaceReplay<R extends SpaceRecordInterface, E exte
         List<E> log = new ArrayList<>();
         for(long seq = 0; seq < this.nextSeq; seq++)
         {
-            byte[] hash = this.hashes.get(seq);
-            this.entries.getOrDefault(seq, List.of()).stream().filter(entry -> Arrays.equals(entry.hash(), hash)).findFirst().ifPresent(log::add);
+            log.add(this.applied.get(seq));
         }
 
         return log;
