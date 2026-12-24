@@ -26,6 +26,11 @@ public enum ServerLimit implements LimitInterface
     MAX_GENERATIONS_PER_DAY("accounts.max_generations_per_day", SettingType.NUMBER, 2, 1_000, 16),
 
     /**
+     * How long a mailbox that links a new device to an account is kept, in milliseconds.
+     */
+    PROVISIONING_TTL("accounts.provisioning_ttl", SettingType.TIME, 60_000L, 3_600_000L, 600_000L),
+
+    /**
      * The most sealed file bytes of one account, unfinished uploads included.
      */
     FILES_MAX_BYTES("files.max_bytes", SettingType.SIZE, 1024L * 1024, 1024L * 1024 * 1024 * 1024 * 1024, 32L * 1024 * 1024 * 1024),
