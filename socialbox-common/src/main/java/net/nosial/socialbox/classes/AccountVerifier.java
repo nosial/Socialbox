@@ -4,17 +4,24 @@ import net.nosial.socialbox.exceptions.VerificationException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Standing;
+import net.nosial.socialbox.classes.cryptography.Transparency;
 import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.transparency.TransparencyHead;
+import net.nosial.socialbox.objects.transparency.TransparencyProof;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 public final class AccountVerifier
 {
@@ -110,16 +117,19 @@ public final class AccountVerifier
     }
 
     /**
-     * Requires a verified state to extend a pinned head (the same log, only grown).
+     * Requires a verified state to extend the head this verifier pinned, or to override it as core section 5.3 allows.
      *
      * @param state The state.
-     * @param pinSeq The pinned sequence number.
-     * @param pinHash The pinned hash.
+     * @param pins What the verifier kept of the log.
+     * @param now The verifier's time (ms).
+     * @param receipts Fetches the override receipts of the log, asked only when a final entry was replaced.
+     * @param trusted Whether a receipt's head is signed by a host key of its domain and agrees with the other heads the
+     *                verifier holds of it.
      * @throws SocialboxException With ACCOUNT_LOG_FORKED otherwise.
      */
-    public static void requireExtends(AccountState state, long pinSeq, byte[] pinHash)
+    public static void requireExtends(AccountState state, AccountPins pins, long now, Supplier<List<TransparencyProof>> receipts, Predicate<TransparencyHead> trusted)
     {
-        if(!state.extendsHead(pinSeq, pinHash) && !overridesPin(state, pinSeq, 0))
+        if(!isAccepted(state, pins, now, receipts, trusted))
         {
             throw new VerificationException(VerificationException.Reason.LOG_FORKED, String.format("The account log of %s does not extend the head seen before", state.getAddress()));
         }
@@ -132,7 +142,7 @@ public final class AccountVerifier
     {
         /** The same log, only grown. */
         EXTENDS,
-        /** The recovery key replaced entries the account key signed, within the override window. */
+        /** The recovery key replaced entries the account key signed. */
         RECOVERED,
         /** Any other fork: the account is shown compromised. */
         EQUIVOCATION
@@ -140,8 +150,8 @@ public final class AccountVerifier
 
     /**
      * Decides between the log a verifier held and a newly fetched one, both verified, by the override rule: an entry
-     * signed by the recovery key replaces one signed by the account key at the same seq when it is later and within
-     * {@link ProtocolConstant#OVERRIDE_WINDOW} of it.
+     * signed by the recovery key replaces one signed by the account key at the same seq. Signed times are the signers' word, so
+     * they decide nothing here. The home server measures {@link ProtocolConstant#OVERRIDE_WINDOW} by when it stored the entry.
      *
      * @param held The state the verifier held.
      * @param fetched The newly fetched state.
@@ -169,46 +179,70 @@ public final class AccountVerifier
 
         AccountState.Mark replaced = old.get(n);
         AccountState.Mark replacing = now.get(n);
-        boolean inWindow = replacing.time() > replaced.time() && replacing.time() - replaced.time() <= ProtocolConstant.OVERRIDE_WINDOW.getValue();
-        return replacing.recovery() && !replaced.recovery() && inWindow ? Fork.RECOVERED : Fork.EQUIVOCATION;
+        return replacing.recovery() && !replaced.recovery() ? Fork.RECOVERED : Fork.EQUIVOCATION;
     }
 
     /**
-     * Returns whether a log overrides a pin a verifier kept without the entries it named. Such a verifier cannot check
-     * the window against the replaced entry, so it takes a branch with an entry the recovery key signed at or before the
-     * pinned seq. Only the recovery key, the one loss an account cannot undo, makes one. A verifier that
-     * kept when it pinned the head, by its own clock, also needs that entry signed no earlier than the override window
-     * before then, so a backdated branch cannot replace what it pinned long ago.
+     * Returns whether a verified log extends the pinned head, or replaces it with a branch the recovery key was allowed to
+     * start. What the verifier held for less than the override window can still be replaced. An older entry is final
+     * unless a receipt shows that the recovery came in time, or the recovery key it pinned moved the account, which that key can do at
+     * any time. Signed times decide nothing, since an old recovery key could date a branch back.
      *
-     * @param state The verified state.
-     * @param pinSeq The pinned seq.
-     * @param pinned When the verifier pinned the head (ms), 0 if it did not keep it.
-     * @return True if the state overrides the pin.
+     * @param state The state.
+     * @param pins What the verifier kept of the log.
+     * @param now The verifier's time (ms).
+     * @param receipts Fetches the override receipts of the log, asked only when a final entry was replaced.
+     * @param trusted Whether a receipt's head is signed by a host key of its domain and agrees with the other heads the
+     *                verifier holds of it.
+     * @return True if the log is accepted.
      */
-    public static boolean overridesPin(AccountState state, long pinSeq, long pinned)
+    public static boolean isAccepted(AccountState state, AccountPins pins, long now, Supplier<List<TransparencyProof>> receipts, Predicate<TransparencyHead> trusted)
     {
-        List<AccountState.Mark> marks = state.getMarks();
-        for(int seq = 1; seq <= pinSeq && seq < marks.size(); seq++)
+        AccountLogHead pinned = pins.head();
+        if(state.extendsHead(pinned.seq(), pinned.hash()))
         {
-            if(marks.get(seq).recovery() && marks.get(seq).time() >= pinned - ProtocolConstant.OVERRIDE_WINDOW.getValue())
-            {
-                return true;
-            }
+            return true;
         }
 
-        return false;
+        // The branch starts after the newest head both logs hold
+        List<AccountState.Mark> marks = state.getMarks();
+        int start = 1 + (int) pins.heads().reversed().stream().filter(held -> state.extendsHead(held.seq(), held.hash())).mapToLong(AccountPins.Held::seq).findFirst().orElse(0);
+        while(start < marks.size() && start <= pinned.seq() && !marks.get(start).recovery())
+        {
+            start++;
+        }
+
+        if(start >= marks.size() || start > pinned.seq())
+        {
+            return false;
+        }
+
+        AccountPins.Held settled = pins.settled(now);
+        if(settled == null || state.extendsHead(settled.seq(), settled.hash()) || marks.subList(start, marks.size()).stream().anyMatch(mark ->
+                mark.type() == AccountLogEntryType.MOVE && mark.recovery() && Arrays.equals(AccountPins.hash(mark.recoveryKey()), pins.recoveryKey())))
+        {
+            return true;
+        }
+
+        int from = start;
+        long latest = settled.since() + ProtocolConstant.OVERRIDE_WINDOW.getValue();
+        return receipts.get().stream().anyMatch(receipt -> Transparency.verifyReceipt(receipt, state, from, latest) && trusted.test(receipt.head()));
     }
 
     /**
-     * Verifies a standing statement: about the account (and session key, when one was asked for), current, and signed
-     * by a key the caller trusts for the account's domain.
+     * Verifies the validity of a standing statement for a given account, session, and host key.
+     * Ensures that the standing statement corresponds to the correct account and session,
+     * and that it is signed by a trusted host key. Additionally, ensures that the statement
+     * respects the maximum allowed clock skew.
      *
-     * @param standing The statement.
-     * @param address The account it must be about.
-     * @param sessionKey The session key it must be about, may be null.
-     * @param maxClockSkew The allowed clock skew in milliseconds.
-     * @param trustedHostKey Whether a key is a trusted host key of the account's domain.
-     * @throws SocialboxException With STANDING_INVALID otherwise.
+     * @param standing The standing statement to verify.
+     * @param address The expected account's address the standing statement should belong to.
+     * @param sessionKey The session key associated with the standing statement.
+     * @param maxClockSkew The maximum allowed clock skew, in milliseconds, for verifying the statement's timestamp.
+     * @param trustedHostKey A predicate determining if the host key signing the statement is trusted.
+     * @throws VerificationException If the standing statement does not belong to the expected account, is for an
+     *                                incorrect session key, is signed using an untrusted host key, or if the timestamp
+     *                                is invalid based on the maximum clock skew.
      */
     public static void verifyStanding(Standing standing, PeerAddress address, TypedKey sessionKey, long maxClockSkew, Predicate<TypedKey> trustedHostKey)
     {
@@ -226,6 +260,36 @@ public final class AccountVerifier
         {
             throw new VerificationException(VerificationException.Reason.STANDING_INVALID, "The standing statement is not signed by a host key of " + address.domain());
         }
+    }
+
+    /**
+     * Returns whether standing statements show that a key was a session of an account at a time, for objects whose author's
+     * account log is gone. A revoked session never comes back, so a key that was active in two statements was active in between.
+     *
+     * @param standings The statements, those of others ignored.
+     * @param address The account.
+     * @param sessionKey The key that signed.
+     * @param time The signed time (ms).
+     * @param trusted Whether the host key that signed a statement was a trusted one of the account's domain at the time.
+     * @return True if they do.
+     */
+    public static boolean wasSession(List<Standing> standings, PeerAddress address, TypedKey sessionKey, long time, Predicate<Standing> trusted)
+    {
+        long now = System.currentTimeMillis();
+        long margin = ProtocolConstant.MAX_STANDING_LIFETIME.getMaximum();
+        long from = Long.MAX_VALUE;
+        long to = Long.MIN_VALUE;
+        for(Standing standing : standings)
+        {
+            if(standing != null && standing.isGood() && address.equals(standing.address()) && sessionKey.equals(standing.sessionKey()) &&
+                    standing.issued() <= now + margin && standing.verifySignature() && trusted.test(standing))
+            {
+                from = Math.min(from, standing.issued());
+                to = Math.max(to, standing.issued());
+            }
+        }
+
+        return from != Long.MAX_VALUE && time >= from - margin && time <= to + margin;
     }
 
     /**
