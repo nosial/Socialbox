@@ -1,12 +1,15 @@
 package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.SessionIdentity;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -42,9 +45,11 @@ public class SecurityTest extends SocialboxTestCase
     {
         TestUser jane = this.register("jane", this.home);
         SocialboxClient stolen = this.track(SocialboxClient.restore(jane.client().exportSession(false), null));
-        assertError(StandardError.FORBIDDEN, () -> stolen.settings().setPassword("attacker password"));
+        TypedKey attacker = SigningKeyPair.generate().publicKey();
+        assertError(StandardError.FORBIDDEN, () -> stolen.call("settingsSetPassword", AbstractMethods.parameters("password", attacker), 0));
+        assertError(StandardError.UNAUTHORIZED, () -> stolen.settings().setPassword("attacker password"));
         assertError(StandardError.FORBIDDEN, () -> stolen.settings().setOtp(null));
 
-        assertTrue(jane.client().settings().setPassword("owner password"));
+        assertTrue(this.signIn(jane.identity()).settings().setPassword("owner password"));
     }
 }

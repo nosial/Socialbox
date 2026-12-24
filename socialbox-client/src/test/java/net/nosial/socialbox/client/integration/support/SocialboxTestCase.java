@@ -7,6 +7,7 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.interfaces.ChallengeHandlerInterface;
 import net.nosial.socialbox.client.methods.NotificationsMethods;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
@@ -148,17 +149,20 @@ public abstract class SocialboxTestCase
     protected TestUser registerHidden(String prefix, String domain, TransportType transport)
     {
         IdentityFile identity = IdentityFile.generate(randomAddress(prefix, domain));
+        RecoveryCode code = RecoveryCode.generate();
         SocialboxClient client = this.track(SocialboxClient.builder()
                 .identity(identity)
+                .recoveryKey(code.publicKey())
                 .transport(transport)
                 .challengeHandler(registrationHandler(domain))
                 .connect());
-        return new TestUser(identity, client);
+        return new TestUser(identity, client, code.format());
     }
 
     protected SocialboxClient signIn(IdentityFile identity)
     {
-        return this.track(SocialboxClient.builder().identity(identity).connect());
+        // Used only when the account is new
+        return this.track(SocialboxClient.builder().identity(identity).recoveryKey(RecoveryCode.generate().publicKey()).connect());
     }
 
     protected SocialboxClient malicious(IdentityFile identity, String... behaviours)

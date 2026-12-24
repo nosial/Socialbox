@@ -10,6 +10,10 @@ import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.enums.spaces.RecordClass;
+import net.nosial.socialbox.objects.chats.ChatSignal;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
+import net.nosial.socialbox.objects.spaces.SpaceKeys;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.objects.updates.UpdatePage;
@@ -18,8 +22,10 @@ import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,8 +40,7 @@ public class SpacesKeysTest extends SocialboxTestCase
         space.create(session);
         SpaceSecrets first = space.secrets;
         SpaceSecrets second = space.next();
-        assertError(StandardError.ACCESS_INVALID, () -> space.rekey(session, second, space.proof(session, StandardMethod.SPACES_REKEY,
-                SpaceCryptography.digestRekey(2, space.accessKey(second), space.adminKey(second)), false)));
+        assertError(StandardError.ACCESS_INVALID, () -> space.rekey(session, second, false, 0, space.slot()));
         SpaceSecrets skipping = new SpaceSecrets(3, second.member(), second.admin());
         assertError(StandardError.CONFLICT, () -> space.rekey(session, skipping));
         SealedRecord old = space.record();
@@ -48,6 +53,40 @@ public class SpacesKeysTest extends SocialboxTestCase
         space.secrets = second;
         assertEquals(1, space.put(session, List.of(space.record())).size());
         assertError(StandardError.CONFLICT, () -> space.rekey(session, second));
+    }
+
+    @Test
+    public void testMembersFindTheirSlots()
+    {
+        SocialboxClient session = this.anonymous(this.home, TransportType.TCP);
+        SpaceFixture space = SpaceFixture.of(this.home);
+        space.create(session);
+        SpaceSecrets first = space.secrets;
+        SpaceSecrets second = space.next();
+        SpaceKeySlot mine = space.slot();
+        SpaceKeySlot unnamed = space.slot();
+        UUID keysUuid = UUID.randomUUID();
+        space.putKeys(session, keysUuid, 2, true, List.of(mine, space.slot()));
+        space.putKeys(session, UUID.randomUUID(), 2, true, List.of(unnamed));
+        assertEquals(new SpaceKeys(1, 0, 1, List.of()), space.getKeys(session, first, List.of(mine.tag())), "slots wait for their rekey");
+
+        // An entry the caller did not see would take the place of the rekey's, so nothing happens
+        space.put(session, List.of(new SealedRecord(UUID.randomUUID(), 1, RecordClass.LOG, space.record().sealed(), 0, 0)));
+        assertError(StandardError.CONFLICT, () -> space.rekey(session, second, keysUuid, 0));
+        assertError(StandardError.NOT_FOUND, () -> space.rekey(session, second, UUID.randomUUID(), 1));
+        assertTrue(space.rekey(session, second, keysUuid, 1));
+        space.secrets = second;
+        SpaceSecrets third = space.next();
+        assertTrue(space.rekey(session, third));
+
+        SpaceKeys found = space.getKeys(session, first, List.of(space.slot().tag(), mine.tag()));
+        assertEquals(2, found.epoch());
+        assertEquals(1, found.base());
+        assertEquals(3, found.current());
+        assertArrayEquals(mine.wrappedKey(), found.slots().getFirst().wrappedKey());
+        assertEquals(new SpaceKeys(2, 1, 3, List.of()), space.getKeys(session, first, List.of(unnamed.tag())), "a set no rekey named is never served");
+        SpaceSecrets forged = new SpaceSecrets(1, SpaceCryptography.generateSecret(), null);
+        assertError(StandardError.ACCESS_INVALID, () -> space.getKeys(session, forged, List.of(mine.tag())));
     }
 
     @Test
@@ -73,10 +112,11 @@ public class SpacesKeysTest extends SocialboxTestCase
         assertError(StandardError.ACCESS_INVALID, () -> removed.updates().subscribe(List.of(stale), null));
 
         member.updates().subscribe(List.of(this.cursor(space, member, position)), null);
-        eventually(() -> toMember, pages -> pages.stream().mapToInt(page -> page.items().size()).sum() == 1);
-        space.put(admin, List.of(space.record()));
         eventually(() -> toMember, pages -> pages.stream().mapToInt(page -> page.items().size()).sum() == 2);
-        assertEquals(1, toRemoved.size(), "a removed member hears nothing after the rekey");
+        space.put(admin, List.of(space.record()));
+        eventually(() -> toMember, pages -> pages.stream().mapToInt(page -> page.items().size()).sum() == 3);
+        assertEquals(2, toRemoved.size(), "a removed member hears that its stream ended and nothing after it");
+        assertEquals(ChatSignal.ENDED, toRemoved.getLast().signal().type());
     }
 
     private UpdateCursor cursor(SpaceFixture space, SocialboxClient client, Long after)

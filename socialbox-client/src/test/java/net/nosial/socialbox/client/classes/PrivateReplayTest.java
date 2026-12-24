@@ -24,6 +24,7 @@ import net.nosial.socialbox.objects.boards.BoardSettings;
 import net.nosial.socialbox.objects.boards.BoardState;
 import net.nosial.socialbox.objects.boards.BoardVote;
 import net.nosial.socialbox.objects.chats.ChatContent;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
@@ -50,10 +51,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class PrivateReplayTest
 {
+    private static final SpaceLogHead HEAD = new SpaceLogHead(0, new byte[32]);
     private static final ChatAddress CHAT = ChatAddress.parse("#" + "ab".repeat(32) + "@coffee.com");
     private static final BoardAddress BOARD = BoardAddress.parse("!" + "cd".repeat(32) + "@coffee.com");
     private static final PeerAddress OWNER = PeerAddress.parse("alice@coffee.com");
@@ -282,7 +285,7 @@ public class PrivateReplayTest
     {
         PeerAddress gone = MEMBERS.getFirst();
         SigningKeyPair key = this.keys.get(gone);
-        ChatContent content = new ChatContent("Hello", List.of(OWNER), null, null, null, null, 0, null);
+        ChatContent content = new ChatContent("Hello", List.of(OWNER), null, null, null, null, 0, null).withLogHead(HEAD);
 
         // Proven by the standing beside another of its messages, whichever comes first
         ChatStream proven = new ChatStream(new Random(11));
@@ -311,12 +314,48 @@ public class PrivateReplayTest
     }
 
     @Test
+    public void testTwoMembersNamingAnotherLogShowAFork()
+    {
+        SpaceLogHead other = new SpaceLogHead(0, Cryptography.hash(new byte[]{1}));
+        ChatContent same = ChatContent.text("Same log").withLogHead(HEAD);
+        ChatContent differs = ChatContent.text("Other log").withLogHead(other);
+        ChatContent silent = ChatContent.text("No log");
+        ChatStream stream = new ChatStream(new Random(15));
+        stream.generate(0);
+        List<ChatMessage> sent = new ArrayList<>();
+        for(ChatContent content : List.of(same, differs, silent))
+        {
+            sent.add(stream.sign(OWNER, ChatMessageType.MESSAGE, null, stream.clock, this.keys.get(OWNER), false, content));
+            stream.emit(new ChatRecord(null, sent.getLast(), content));
+        }
+
+        PrivateChatReplay replay = this.replayAgainst(stream, HEAD);
+        assertEquals(AuthorStatus.VERIFIED, viewOf(replay, sent.get(0)).author());
+        assertEquals(AuthorStatus.WITNESS_INVALID, viewOf(replay, sent.get(1)).author());
+        assertNull(viewOf(replay, sent.get(2)));
+        // One member alone may be the one that lies
+        assertFalse(replay.isForked());
+
+        PeerAddress member = MEMBERS.getFirst();
+        stream.emit(new ChatRecord(null, stream.sign(member, ChatMessageType.MESSAGE, null, stream.clock, this.keys.get(member), false, differs), differs));
+        assertTrue(this.replayAgainst(stream, HEAD).isForked());
+    }
+
+    private PrivateChatReplay replayAgainst(ChatStream stream, SpaceLogHead served)
+    {
+        PrivateChatReplay replay = new PrivateChatReplay(CHAT, this.withGone(MEMBERS.getLast()), null, 10_000);
+        replay.compareHeads(head -> head.is(served.position(), served.hash()));
+        replay.advance(1, stream.records.size(), from -> new ArrayList<>(stream.records.subList(from, stream.records.size())), stream.clock);
+        return replay;
+    }
+
+    @Test
     public void testUnprovenAuthorsChangeNothing()
     {
         PeerAddress gone = MEMBERS.getFirst();
         SigningKeyPair key = this.keys.get(gone);
-        ChatContent content = ChatContent.text("Mine");
-        ChatContent changed = ChatContent.text("Changed");
+        ChatContent content = ChatContent.text("Mine").withLogHead(HEAD);
+        ChatContent changed = ChatContent.text("Changed").withLogHead(HEAD);
         ChatStream stream = new ChatStream(new Random(13));
         stream.generate(0);
         ChatMessage mine = stream.sign(gone, ChatMessageType.MESSAGE, null, stream.clock, key, false, content);
@@ -325,8 +364,8 @@ public class PrivateReplayTest
         // Written in the same name with a key nothing vouches for, and dated far back to make the real message look late
         ChatMessage forged = stream.sign(gone, ChatMessageType.MESSAGE, null, T0 - SKEW * 10, FORGER, false, content);
         stream.emit(new ChatRecord(null, stream.sign(gone, ChatMessageType.EDIT, mine.messageUuid(), stream.clock, FORGER, false, changed), changed));
-        stream.emit(new ChatRecord(null, stream.sign(gone, ChatMessageType.REACTION, mine.messageUuid(), stream.clock, FORGER, false, ChatContent.reaction("👍")),
-                ChatContent.reaction("👍")));
+        stream.emit(new ChatRecord(null, stream.sign(gone, ChatMessageType.REACTION, mine.messageUuid(), stream.clock, FORGER, false, ChatContent.reaction("👍").withLogHead(HEAD)),
+                ChatContent.reaction("👍").withLogHead(HEAD)));
         stream.emit(new ChatRecord(null, stream.sign(gone, ChatMessageType.DELETE, mine.messageUuid(), stream.clock, FORGER, false, null), null));
         stream.emit(new ChatRecord(null, forged, content));
         ChatMessageView view = viewOf(this.replayChat(stream, gone), mine);
@@ -511,20 +550,20 @@ public class PrivateReplayTest
                 else if(roll < 78)
                 {
                     // An entry acting on a message the origin places only later
-                    ChatMessage later = this.sign(author, ChatMessageType.MESSAGE, null, this.clock, this.keys(author), false, ChatContent.text("later"));
+                    ChatMessage later = this.sign(author, ChatMessageType.MESSAGE, null, this.clock, this.keys(author), false, ChatContent.text("later").withLogHead(HEAD));
                     this.entry(ChatEntryType.REMOVE_MESSAGE, OWNER, author, later.messageUuid(), 0, null);
-                    this.deferred.add(new ChatRecord(null, later, ChatContent.text("later")));
+                    this.deferred.add(new ChatRecord(null, later, ChatContent.text("later").withLogHead(HEAD)));
                 }
                 else if(roll < 80)
                 {
                     // Two entries racing for the next seq, the first acting on a message the origin places only later. Once it
                     // arrives, the first wins
-                    ChatMessage later = this.sign(author, ChatMessageType.MESSAGE, null, this.clock, this.keys(author), false, ChatContent.text("raced"));
+                    ChatMessage later = this.sign(author, ChatMessageType.MESSAGE, null, this.clock, this.keys(author), false, ChatContent.text("raced").withLogHead(HEAD));
                     ChatEntry first = this.signEntry(ChatEntryType.REMOVE_MESSAGE, OWNER, author, later.messageUuid(), 0, null, this.keys(OWNER));
                     ChatEntry second = this.signEntry(ChatEntryType.MUTE, OWNER, MEMBERS.getFirst(), null, 0, null, this.keys(OWNER));
                     this.emit(new ChatRecord(first, null, null));
                     this.emit(new ChatRecord(second, null, null));
-                    this.deferred.add(new ChatRecord(null, later, ChatContent.text("raced")));
+                    this.deferred.add(new ChatRecord(null, later, ChatContent.text("raced").withLogHead(HEAD)));
                     try
                     {
                         this.head = this.head.apply(first);
@@ -586,11 +625,11 @@ public class PrivateReplayTest
 
         private void message(PeerAddress author, ChatMessageType type, UUID target, long time, SigningKeyPair key, boolean tamper)
         {
-            ChatContent content = type == ChatMessageType.REACTION ? ChatContent.reaction("👍") : type == ChatMessageType.DELETE ? null :
-                    ChatContent.text("m" + this.random.nextInt(1_000));
+            ChatContent content = type == ChatMessageType.REACTION ? ChatContent.reaction("👍").withLogHead(HEAD) : type == ChatMessageType.DELETE ? null :
+                    ChatContent.text("m" + this.random.nextInt(1_000)).withLogHead(HEAD);
             ChatMessage message = this.sign(author, type, target, time, key, tamper, content);
             // The content carried is the one signed for, except for the odd mismatch
-            this.emit(new ChatRecord(null, message, this.random.nextInt(20) == 0 ? ChatContent.text("other") : content));
+            this.emit(new ChatRecord(null, message, this.random.nextInt(20) == 0 ? ChatContent.text("other").withLogHead(HEAD) : content));
             if(type == ChatMessageType.MESSAGE)
             {
                 this.messages.add(message);
@@ -711,7 +750,7 @@ public class PrivateReplayTest
 
         private void item(PeerAddress author, BoardItemType type, UUID parent, UUID root, long time, SigningKeyPair key)
         {
-            BoardContent content = type == BoardItemType.DELETE ? null : BoardContent.of("t", "x" + this.random.nextInt(100), List.of());
+            BoardContent content = type == BoardItemType.DELETE ? null : BoardContent.of("t", "x" + this.random.nextInt(100), List.of()).withLogHead(HEAD);
             byte[] hash = Cryptography.hash(BoardItem.encode(content));
             BoardItem unsigned = new BoardItem(BOARD, Uuids.generate(), type, parent, root, author, hash, time, key.publicKey(), new byte[0]);
             BoardItem item = new BoardItem(BOARD, unsigned.itemUuid(), type, parent, root, author, hash, time, key.publicKey(), key.sign(unsigned.tbs()));

@@ -35,9 +35,8 @@ public class TransportRestrictionTest extends SocialboxTestCase
         SessionFile session = user.client().exportSession(false);
         user.client().close();
 
-        SessionFile overHttp = new SessionFile(session.address(), session.domain(), TransportType.HTTP, session.sessionUuid(),
-                session.clientToServerKey(), session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(),
-                session.rootSecrets(), session.syncHeads(), session.logHead(), session.clientName(), session.clientVersion(), null);
+        SessionFile overHttp = new SessionFile(session.address(), session.domain(), TransportType.HTTP, session.sessionUuid(), session.identityKey(), session.encryptionKey(),
+                session.rootSecrets(), session.syncHeads(), session.logPins(), session.clientName(), session.clientVersion(), null);
         SocialboxClient restored = this.track(SocialboxClient.restore(overHttp, null));
         assertTrue(restored.getSessionInfo().authenticated());
         assertTrue(restored.ping());

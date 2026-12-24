@@ -127,6 +127,13 @@ public class P2pCryptographyTest
         assertFalse(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), new P2pMediaSeal(7, 100, new byte[5], seal.signature())));
 
         assertEquals(103, seal.next());
+
+        byte[] sealedList = new byte[]{4, 4};
+        assertFalse(P2pCryptography.isListed(seal, 103, sealedList));
+        P2pMediaSeal last = P2pCryptography.sealMedia(SCOPE, call, 7, seal.next(), List.of(sealedList, new byte[]{5}), alice);
+        assertTrue(P2pCryptography.verifyMedia(SCOPE, call, alice.publicKey(), last));
+        assertTrue(P2pCryptography.isListed(last, 103, sealedList));
+        assertEquals(105, last.next());
     }
 
     @Test

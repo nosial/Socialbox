@@ -4,6 +4,7 @@ import net.nosial.socialbox.classes.cryptography.ProofOfWork;
 import net.nosial.socialbox.classes.cryptography.Totp;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -103,7 +104,7 @@ public class VerificationMethodsTest extends SocialboxTestCase
 
     private SocialboxClient pending(String domain)
     {
-        return this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress("work", domain))).connect());
+        return this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress("work", domain))).recoveryKey(RecoveryCode.generate().publicKey()).connect());
     }
 
     private static int bits(SocialboxClient client)

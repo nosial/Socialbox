@@ -8,6 +8,7 @@ import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestServers;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.FunctionSet;
 import org.junit.jupiter.api.Test;
@@ -53,7 +54,7 @@ public class ClientOptionsTest extends SocialboxTestCase
         TestServers.invitationCode(this.remote);
         ServerResolver shared = ServerResolver.getDefault();
         shared.getHostKeyStore().setPinnedKeys(this.remote, List.of());
-        this.track(SocialboxClient.builder().identity(identity).hostKeyStore(own).challengeHandler(registrationHandler(this.remote)).connect());
+        this.track(SocialboxClient.builder().identity(identity).recoveryKey(RecoveryCode.generate().publicKey()).hostKeyStore(own).challengeHandler(registrationHandler(this.remote)).connect());
         assertFalse(own.getPinnedKeys(this.remote).isEmpty());
         assertEquals(List.of(), shared.getHostKeyStore().getPinnedKeys(this.remote));
     }

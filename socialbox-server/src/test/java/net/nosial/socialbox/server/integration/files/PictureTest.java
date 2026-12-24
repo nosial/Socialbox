@@ -58,9 +58,9 @@ public class PictureTest extends SocialboxTestCase
         byte[] image = fixture("valid-64.jxl");
 
         Picture picture = alice.client().pictures().set(this.write("valid-64.jxl"));
-        assertTrue(Picture.same(picture, alice.client().getSelf().picture()));
+        assertEquals(picture, alice.client().getSelf().picture());
         Peer seen = john.client().resolvePeer(alice.address());
-        assertTrue(Picture.same(picture, seen.picture()));
+        assertEquals(picture, seen.picture());
         assertArrayEquals(image, john.client().pictures().of(seen));
 
         carol.client().setProxyRemote(true);
@@ -140,7 +140,7 @@ public class PictureTest extends SocialboxTestCase
 
         Picture picture = bot.pictures().set(this.write("valid-64.jxl"));
         Peer seen = john.client().resolvePeer(created.bot().address());
-        assertTrue(Picture.same(picture, seen.picture()));
+        assertEquals(picture, seen.picture());
         assertArrayEquals(fixture("valid-64.jxl"), john.client().pictures().of(seen));
     }
 
@@ -153,7 +153,7 @@ public class PictureTest extends SocialboxTestCase
         BoardAddress board = alice.client().boards().create(uniqueName("pics"), BoardSettings.community("Pictures", null)).board();
         Picture boardPicture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
         Picture named = john.client().boards().resolve(board).settings().picture();
-        assertTrue(Picture.same(boardPicture, named));
+        assertEquals(boardPicture, named);
         assertArrayEquals(fixture("valid-64.jxl"), john.client().boards().downloadPicture(board, named));
         // It is no file of the board
         assertTrue(alice.client().files().list(board.container(), 1, null).items().isEmpty());
@@ -189,7 +189,7 @@ public class PictureTest extends SocialboxTestCase
         Picture reused = new Picture(picture.pictureUuid(), Pictures.describe(fixture("valid-1024.jxl"), null).hash(), picture.size(), null);
         assertProblem(PictureProblem.HASH, () -> alice.client().boards().setSettings(board, current.withPicture(reused)));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().boards().create(uniqueName("perm"), current));
-        assertTrue(Picture.same(picture, john.client().boards().resolve(board).settings().picture()));
+        assertEquals(picture, john.client().boards().resolve(board).settings().picture());
     }
 
     @Test
@@ -198,7 +198,7 @@ public class PictureTest extends SocialboxTestCase
         TestUser alice = this.register("alice", this.home);
         BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Hidden", null));
         Picture picture = alice.client().boards().setPicture(board, this.write("valid-64.jxl"));
-        assertTrue(Picture.same(picture, alice.client().boards().readPrivate(board).state().getSettings().picture()));
+        assertEquals(picture, alice.client().boards().readPrivate(board).state().getSettings().picture());
 
         SocialboxClient laptop = this.signIn(alice.identity());
         assertArrayEquals(fixture("valid-64.jxl"), laptop.boards().downloadPicture(board, laptop.boards().readPrivate(board).state().getSettings().picture()));

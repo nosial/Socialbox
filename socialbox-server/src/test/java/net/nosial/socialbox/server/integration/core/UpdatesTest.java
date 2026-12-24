@@ -108,7 +108,7 @@ public class UpdatesTest extends SocialboxTestCase
             sync = UpdateStreams.SYNC.equals(page.stream()) && !page.items().isEmpty() ? page : null;
         }
 
-        byte[] expected = SyncCryptography.recordId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS, "settings");
+        byte[] expected = SyncCryptography.headId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS);
         assertTrue(sync.items().stream().anyMatch(item -> Arrays.equals(expected, Codec.convert(item, SyncRecord.class).recordId())));
 
         UpdatePage empty = bob.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.SYNC, sync.cursor())), null, null).streams()
@@ -136,7 +136,7 @@ public class UpdatesTest extends SocialboxTestCase
 
         laptop.sync().put(SyncMethods.SETTINGS, "settings", "value".getBytes(StandardCharsets.UTF_8));
         UpdatePage page = pushed.get(10, TimeUnit.SECONDS);
-        byte[] expected = SyncCryptography.recordId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS, "settings");
+        byte[] expected = SyncCryptography.headId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS);
         assertTrue(page.items().stream().anyMatch(item -> Arrays.equals(expected, Codec.convert(item, SyncRecord.class).recordId())));
 
         UpdatePage polled = bob.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.SYNC, page.after())), null, null).streams()
@@ -195,7 +195,7 @@ public class UpdatesTest extends SocialboxTestCase
         assertTrue(bob.client().updates().unsubscribe(null));
 
         laptop.sync().put(SyncMethods.SETTINGS, "settings", new byte[]{1});
-        byte[] expected = SyncCryptography.recordId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS, "settings");
+        byte[] expected = SyncCryptography.headId(laptop.requireKeyRing().indexKey(), SyncMethods.SETTINGS);
         Thread.sleep(1_500);
         assertFalse(carries(pushed, expected));
 
@@ -230,11 +230,6 @@ public class UpdatesTest extends SocialboxTestCase
         assertTrue(bob.client().updates().poll(null, null, null).streams().size() >= 3);
     }
 
-    /**
-     * A selection names each stream once and only event types that exist. A refused selection leaves the previous
-     * one in place, unsubscribing from a stream nobody has is answered cleanly, and only accounts keep a selection
-     * (core section 13).
-     */
     @Test
     public void testSelectionValidation()
     {

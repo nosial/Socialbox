@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.enums.contacts.ReachPassType;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.contacts.ReachPass;
@@ -11,11 +12,15 @@ import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import net.nosial.socialbox.objects.chats.ChatRekeySeal;
 import net.nosial.socialbox.objects.cryptography.CryptographyParameters;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SealedKey;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.management.ManagementLogEntry;
+import net.nosial.socialbox.objects.protocol.ClientFinish;
 import net.nosial.socialbox.objects.protocol.ClientHello;
 import net.nosial.socialbox.objects.protocol.SessionKeys;
 import net.nosial.socialbox.objects.server.ServerHello;
@@ -29,6 +34,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SpecVectorsTest
 {
@@ -67,7 +74,7 @@ public class SpecVectorsTest
         AccountLogEntry genesis = new AccountLogEntry(ALICE, 0, new byte[0], AccountLogEntryType.GENESIS, SIGN, KEX, List.of(), null, null, 0, null, false, null, 1, SIGN,
                 new byte[3309]);
         assertVector("5028544e134a5f4cddbf9d1d5ee702a90896216a145eecb0b94902d3b04e17c6", Cryptography.hash(genesis.tbs()));
-        assertVector("a9399695bf4285d639a42deaa4dc6cae80889b9f66dbbf10327c79899910f7c3", genesis.hash());
+        assertVector("3cd20483e04b56d8d31879bfe14a27bb079df51bdf7a3cf718a829b9ee3d1b81", genesis.hash());
     }
 
     @Test
@@ -80,6 +87,14 @@ public class SpecVectorsTest
     }
 
     @Test
+    public void testSyncStore()
+    {
+        assertVector("10d5852557876659e844b30092541f3d8859d7959defc25ea7e82b0a38557660", SyncCryptography.digestKey(ALICE, 1, Cryptography.sequence(0)));
+        assertVector("d5fe0b893d21b2f1d91dbe97bfc8097c9e113646bbeca4953b2ac12dfb17f41e",
+                SyncCryptography.headId(SyncCryptography.indexKey(ALICE, Cryptography.sequence(0)), "core.contacts"));
+    }
+
+    @Test
     public void testFileKey()
     {
         assertVector("def6fd068289b9a0cf1114f8e978a2c4dab6faef377d895b9c2d59fc93fc5653",
@@ -89,12 +104,13 @@ public class SpecVectorsTest
     @Test
     public void testHandshake()
     {
-        ClientHello client = new ClientHello("1.0", CryptographyParameters.DEFAULT, KEX, ALICE, SIGN, null, "example.com", "test", "1.0");
+        ClientHello client = new ClientHello("1.0", CryptographyParameters.DEFAULT, KEX, "example.com");
         byte[] transcript = Transcript.compute(client, new ServerHello("1.0", U, new byte[1120], SIGN, null));
-        assertVector("74af8d57afc6881661399c1b1d2f2d5670d04f7896630016d119ed4eaf4566df", transcript);
+        assertVector("aba2a9390773786b627f59c26df419840ebb01c095f689472db59283c1e72cf2", transcript);
         SessionKeys keys = SessionKeys.derive(transcript, Cryptography.sequence(0));
-        assertVector("3b000c457b613d9593b3dde55945ffb622f1ffa407f65ec3dbe4c122e04635c6", keys.clientToServer());
-        assertVector("4d062c8b7db0f66ea116c61ae651ca69ef32dbd230f05aa70ba694c88f6945d1", keys.serverToClient());
+        assertVector("abf610cb34c49669c5491bb64a1ff8446d1922812eb3739216b5062a2f50ca6b", keys.clientToServer());
+        assertVector("23ff4da07251a52ea1a01bedf8e9500c28868009a65d90ed123ababa9da50b34", keys.serverToClient());
+        assertVector("0195a400e2fecdb67fa552ee230879d13b73fe08fa2788bb911308c18290d997", new ClientFinish(ALICE, SIGN, null, null, null, "test", "1.0", null, null).hash());
     }
 
     @Test
@@ -102,6 +118,13 @@ public class SpecVectorsTest
     {
         byte[] nonce = Arrays.copyOf(Cryptography.sequence(0), SpaceCryptography.NONCE_LENGTH);
         assertVector("829da1fcdd39a90e787cf98c00626ab0a989346b7a163805f8c5e5e656c026a7", SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 1, Cryptography.sequence(0)));
+        SpaceSecrets first = new SpaceSecrets(1, Cryptography.sequence(0), Cryptography.sequence(32));
+        assertVector("b999e59990b28f957497c617c3707958e55370c189c46d290dd3816f5992f269", SpaceCryptography.recordKey(SpaceType.CHAT,
+                SpaceCryptography.contentKey(SpaceType.CHAT, nonce, 1, first.member()), U));
+        assertVector("4eef2a1b1385b29c947adb839e39bde4f7c323c48fc75effd0935857d7f2677a", SpaceCryptography.signalKey(SpaceType.CHAT, nonce, first));
+        assertVector("528029c525414ce8376fe223b17a5279", SpaceCryptography.slotTag(SpaceType.CHAT, nonce, 2, first.member(), ALICE, 1));
+        assertVector("f15e2fc80012251a351d120da876f6b469909d177c5d1c510e5915306f66e81f", SpaceCryptography.streamNext(SpaceCryptography.streamStart(
+                ChatAddress.parse("#group@example.com")), U, Cryptography.sequence(0)));
         assertVector("18b49cc61826e5b161746c9483ad6084405974eec46108f550268c9a217761b2",
                 Cryptography.hash(SpaceCryptography.accessKey(SpaceType.CHAT, nonce, 1, Cryptography.sequence(0)).publicKey().raw()));
         assertVector("a4d04c1a0a536e0e4760a1858df72ecc5756afb5f3017b25de431fda8e9ac65f",
@@ -119,6 +142,82 @@ public class SpecVectorsTest
         ReachPass scoped = new ReachPass(U, ReachPassType.LINK, Cryptography.sequence(0), null).scoped(U);
         assertEquals("9615579a-9eb5-8c5a-0b66-2251290e9c5d", scoped.scope().toString());
         assertVector("50e36cba98b526f51523190fa8cf2d5666f45011f4a073b2abc829ef8c15b719", scoped.token());
+    }
+
+    @Test
+    public void testPassword()
+    {
+        SigningKeyPair account = Cryptography.signingKeyPairFromSeed(Cryptography.sequence(0));
+        byte[] passwordKey = PasswordAuthenticator.passwordKey(ALICE, account);
+        assertVector("898e7265feb6c8943711b694d17bed8ccb27f573b38c8a4153f2b8372c7255c1", passwordKey);
+        assertVector("19cb68ba0dc840e81d22064f4c6d1358b792a4d338375188c2d8d6dd1a815431", PasswordAuthenticator.seed(ALICE, passwordKey, "example.com", "password"));
+        assertVector("6456a6e7de2687480987f3cbc433562fb00bf68fbcb4cf8dfec962f30b9d6c58",
+                Cryptography.hash(PasswordAuthenticator.derive(ALICE, passwordKey, "example.com", "password").publicKey().raw()));
+        assertVector("e1680426d4577b4ad6c5bab7768aa80c91399408469f234a73f2ae0b93ab1b51",
+                Cryptography.hash(PasswordAuthenticator.tbs("example.com", "verificationAuthenticatePassword", U, SIGN)));
+    }
+
+    @Test
+    public void testTicketProof()
+    {
+        byte[] ticket = Cryptography.sequence(0);
+        assertVector("93c3de5a82e27e11ecc0931cba0f8bf5", TicketProof.id(ticket));
+        assertVector("9ece2652a3e5773eb6d628d283d57a166cc887e5911d5b336c014095e033799e",
+                TicketProof.compute(ticket, "GET", "data", "/", 1, 0, null, 0, TicketProof.emptyHash()));
+        assertVector("924ac25699f718d36a748475c4a78e7d52c731dcf4a4ffb910c49196ffb97928",
+                TicketProof.compute(ticket, "PUT", "data", "/", 2, 3, "", 5, Cryptography.hash("hello".getBytes(StandardCharsets.UTF_8))));
+    }
+
+    @Test
+    public void testManagementLogEntry()
+    {
+        ManagementLogEntry entry = ManagementLogEntry.create("example.com", 1, new byte[32], U, ALICE, "managementBlock", "host@example.org", null, "spam", 1);
+        assertVector("4e03f05cd2f89aabb8c8c10abb0e087037b83532559eaeaf5084598cc4bcde36", entry.hash());
+        assertTrue(entry.isIntact("example.com"));
+        assertFalse(entry.isIntact("example.org"));
+
+        ManagementLogEntry next = ManagementLogEntry.create("example.com", 2, entry.hash(), U, ALICE, "managementUnblock", "host@example.org", null, null, 2);
+        assertTrue(next.follows(entry));
+        assertFalse(entry.follows(next));
+        ManagementLogEntry changed = new ManagementLogEntry(U, ALICE, "managementBlock", "host@example.net", null, 1, "spam", 1, entry.previous(), entry.hash());
+        assertFalse(changed.isIntact("example.com"), "a changed entry kept its hash");
+        ManagementLogEntry rewritten = ManagementLogEntry.create("example.com", 1, new byte[32], U, ALICE, "managementBlock", "host@example.net", null, "spam", 1);
+        assertFalse(next.follows(rewritten), "a rewritten entry kept its place");
+    }
+
+    @Test
+    public void testEncapsulation()
+    {
+        KeyExchangeKeyPair keys = Cryptography.keyExchangeKeyPairFromSeed(Cryptography.sequence(32));
+        byte[] ciphertext = Cryptography.encapsulate(keys.publicKey(), Cryptography.sequence(64), Cryptography.sequence(96)).ciphertext();
+        assertVector("04c24a6e2d503ed4e173933691249e4673f2b0bca81c65a3fab9778035b0fdee", Cryptography.hash(ciphertext));
+        ciphertext[0] ^= 1;
+        assertVector("904799b8b0726f58ef68c40efe8d17ca4ffb5b6d00f8499017ac9ee47f5f84f0", keys.decapsulate(ciphertext));
+        ciphertext[0] ^= 1;
+        ciphertext[1088] ^= 1;
+        assertVector("754b57c5f4f335657bb1adfb9f67eecfdc8fa979a2007c2a63227c54cbe22cce", keys.decapsulate(ciphertext));
+    }
+
+    @Test
+    public void testTransparencyMap()
+    {
+        SparseMerkleMap map = new SparseMerkleMap();
+        map.put(Cryptography.sequence(0), Cryptography.sequence(64));
+        assertVector("53994689c182a5194d7454dd58882ff6a2d189ed46b6fd51db106d11e59836c0", map.root());
+        assertEquals(List.of(), map.prove(Cryptography.sequence(0)));
+        map.put(Cryptography.sequence(32), Cryptography.sequence(96));
+        assertVector("c194149eab0ed91421da3b2d5e2319b1712173c3c9b90c0c5bd4ce9eccc901cb", map.root());
+        List<byte[]> proof = map.prove(Cryptography.sequence(0));
+        assertEquals(3, proof.size());
+        assertVector("00".repeat(32), proof.get(0));
+        assertVector("00".repeat(32), proof.get(1));
+        assertVector("5e3887940dca922ce651df4b3cf91a5b5d61bea3da6f9bc9075add68613dd590", proof.get(2));
+    }
+
+    @Test
+    public void testFilePrefix()
+    {
+        assertVector("3b6d6f2100368662", Uuids.fileOwner(Cryptography.sequence(0), Cryptography.sequence(32)));
     }
 
     private static void assertVector(String expected, byte[] actual)

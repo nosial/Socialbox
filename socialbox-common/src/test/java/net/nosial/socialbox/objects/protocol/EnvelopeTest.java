@@ -24,22 +24,18 @@ public class EnvelopeTest
     {
         byte[] key = Cryptography.randomBytes(32);
         EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 7);
-        byte[] envelope = Envelope.seal(header, key, "body".getBytes(StandardCharsets.UTF_8), new byte[]{9}).toBytes();
+        byte[] envelope = Envelope.seal(header, key, "body".getBytes(StandardCharsets.UTF_8)).toBytes();
         assertEquals(EnvelopeHeader.SIZE, header.encode().length);
 
         Envelope opened = Envelope.open(SealedEnvelope.fromBytes(envelope), key);
         assertEquals(header, opened.header());
         assertEquals("body", new String(opened.body(), StandardCharsets.UTF_8));
-        assertArrayEquals(new byte[]{9}, opened.signature());
 
         byte[] tampered = envelope.clone();
         tampered[20] ^= 1;
         assertCryptography(() -> Envelope.open(SealedEnvelope.fromBytes(tampered), key));
     }
 
-    /**
-     * Envelopes are padded to Padmé lengths (the same lengths as rsocialbox's test), and other lengths are refused.
-     */
     @Test
     public void testPadding()
     {
@@ -53,16 +49,14 @@ public class EnvelopeTest
         EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 7);
         for(int size = 0; size < 600; size++)
         {
-            SealedEnvelope sealed = Envelope.seal(header, key, new byte[size], null);
-            assertEquals(Envelope.paddedLength(12 + size) + Cryptography.SEAL_OVERHEAD, sealed.payload().length);
+            SealedEnvelope sealed = Envelope.seal(header, key, new byte[size]);
+            assertEquals(Envelope.paddedLength(4 + size) + Cryptography.SEAL_OVERHEAD, sealed.payload().length);
             assertEquals(size, Envelope.open(sealed, key).body().length);
         }
 
-        // An unpadded plaintext, a length that is not the sender's, and padding that is not zero
         byte[] dirty = new byte[104];
         dirty[3] = 96;
-        dirty[7] = 88;
-        assertEquals(88, Envelope.open(new SealedEnvelope(header, Cryptography.seal(key, dirty, header.encode())), key).body().length);
+        assertEquals(96, Envelope.open(new SealedEnvelope(header, Cryptography.seal(key, dirty, header.encode())), key).body().length);
         dirty[103] = 1;
         for(byte[] plaintext : new byte[][]{new byte[8], Arrays.copyOf(dirty, 112), dirty})
         {
@@ -103,7 +97,7 @@ public class EnvelopeTest
 
         // Moving an envelope into another epoch selects another key
         EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 2 * length);
-        SealedEnvelope sealed = Envelope.seal(header, second, new byte[0], null);
+        SealedEnvelope sealed = Envelope.seal(header, second, new byte[0]);
         EnvelopeHeader moved = new EnvelopeHeader(header.version(), header.type(), header.sessionUuid(), 2 * length - 1, header.time());
         assertCryptography(() -> Envelope.open(new SealedEnvelope(moved, sealed.payload()), key.at(moved.seq())));
     }

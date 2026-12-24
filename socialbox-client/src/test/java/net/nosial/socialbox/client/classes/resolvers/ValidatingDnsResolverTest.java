@@ -30,17 +30,21 @@ import org.xbill.DNS.TXTRecord;
 import org.xbill.DNS.Type;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static net.nosial.socialbox.client.support.ErrorAssert.assertVerification;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,8 +76,37 @@ public class ValidatingDnsResolverTest
         ValidatingDnsResolver silent = new ValidatingDnsResolver(name -> List.of("v=test"), () ->
         {
             throw new IOException("No network");
-        }, anchors());
+        }, List.of(anchor(zoneKey)), ValidatingDnsResolverTest::unused);
         assertEquals(new DnsAnswer(List.of("v=test"), DnsSecurity.UNCHECKED), silent.resolveSigned(SIGNED));
+    }
+
+    @Test
+    public void testOutdatedKeysAreLoadedAgain()
+    {
+        Instant now = Instant.now();
+        byte[] current = list(now.minus(1, ChronoUnit.DAYS), null);
+        assertEquals(DnsSecurity.SIGNED, outdated(new Zone("v=test", "v=test", true), () -> current).resolveSigned(SIGNED).security());
+        assertEquals(DnsSecurity.BOGUS, outdated(new Zone("v=forged", "v=test", true), () -> current).resolveSigned(SIGNED).security());
+
+        // keys that expired or are not valid yet, and what is no list at all
+        for(byte[] useless : List.of(list(now.minus(2, ChronoUnit.DAYS), now.minus(1, ChronoUnit.DAYS)), list(now.plus(1, ChronoUnit.DAYS), null), new byte[] {'<'}))
+        {
+            assertEquals(DnsSecurity.UNCHECKED, outdated(new Zone("v=test", "v=test", true), () -> useless).resolveSigned(SIGNED).security());
+        }
+    }
+
+    @Test
+    public void testOutdatedKeysRefuseNoDomain()
+    {
+        AtomicInteger loads = new AtomicInteger();
+        ValidatingDnsResolver resolver = outdated(new Zone("v=test", "v=test", true), () ->
+        {
+            loads.incrementAndGet();
+            throw new IOException("No network");
+        });
+        assertEquals(new DnsAnswer(List.of("v=test"), DnsSecurity.UNCHECKED), resolver.resolveSigned(SIGNED));
+        assertEquals(new DnsAnswer(List.of("v=test"), DnsSecurity.UNCHECKED), resolver.resolveSigned(SIGNED));
+        assertEquals(1, loads.get());
     }
 
     @Test
@@ -107,12 +140,41 @@ public class ValidatingDnsResolverTest
 
     private static ValidatingDnsResolver resolver(Zone zone)
     {
-        return new ValidatingDnsResolver(name -> List.of(zone.shown), () -> zone, anchors());
+        return new ValidatingDnsResolver(name -> List.of(zone.shown), () -> zone, List.of(anchor(zoneKey)), ValidatingDnsResolverTest::unused);
     }
 
-    private static String anchors()
+    private static ValidatingDnsResolver outdated(Zone zone, ValidatingDnsResolver.AnchorSource source)
     {
-        return new DSRecord(zoneKey.getName(), DClass.IN, 3600, DNSSEC.Digest.SHA256, zoneKey) + "\n";
+        DNSKEYRecord former = new DNSKEYRecord(zoneKey.getName(), DClass.IN, 3600, 257, 3, DNSSEC.Algorithm.ECDSAP256SHA256, new byte[64]);
+        return new ValidatingDnsResolver(name -> List.of(zone.shown), () -> zone, List.of(anchor(former)), source);
+    }
+
+    private static byte[] unused()
+    {
+        throw new AssertionError("The keys are not outdated");
+    }
+
+    private static DSRecord anchor(DNSKEYRecord key)
+    {
+        return new DSRecord(key.getName(), DClass.IN, 3600, DNSSEC.Digest.SHA256, key);
+    }
+
+    private static byte[] list(Instant from, Instant until)
+    {
+        DSRecord anchor = anchor(zoneKey);
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <TrustAnchor id="test" source="test">
+                    <Zone>%s</Zone>
+                    <KeyDigest id="test" validFrom="%s"%s>
+                        <KeyTag>%d</KeyTag>
+                        <Algorithm>%d</Algorithm>
+                        <DigestType>%d</DigestType>
+                        <Digest>%s</Digest>
+                    </KeyDigest>
+                </TrustAnchor>
+                """.formatted(anchor.getName(), from.atOffset(ZoneOffset.UTC), until == null ? "" : " validUntil=\"" + until.atOffset(ZoneOffset.UTC) + "\"",
+                anchor.getFootprint(), anchor.getAlgorithm(), anchor.getDigestID(), HexFormat.of().formatHex(anchor.getDigest())).getBytes(StandardCharsets.UTF_8);
     }
 
     private record Zone(String shown, String signed, boolean signatures) implements Resolver

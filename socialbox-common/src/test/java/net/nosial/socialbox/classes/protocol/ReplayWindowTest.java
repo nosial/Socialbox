@@ -61,4 +61,18 @@ public class ReplayWindowTest
         assertTrue(window.wasSeen(Long.MAX_VALUE));
         assertEquals(Long.MAX_VALUE, window.getHighest());
     }
+
+    @Test
+    public void testAStoredWindowGoesOn()
+    {
+        ReplayWindow window = new ReplayWindow(0, 16);
+        assertTrue(window.accept(3));
+        assertTrue(window.accept(20));
+        ReplayWindow restored = new ReplayWindow(window.getHighest(), window.seen(), 16);
+        assertFalse(restored.accept(20));
+        assertFalse(restored.accept(4), "older than the window");
+        assertTrue(restored.accept(19));
+        assertTrue(restored.accept(21));
+        assertFalse(restored.accept(19));
+    }
 }

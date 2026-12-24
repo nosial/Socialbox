@@ -3,8 +3,11 @@ package net.nosial.socialbox.classes.encoding;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpSchema;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpStruct;
+import net.nosial.socialbox.classes.encoding.capnp.EnumSchema;
+import net.nosial.socialbox.classes.encoding.capnp.FieldSchema;
 import net.nosial.socialbox.classes.encoding.capnp.StructSchema;
 import net.nosial.socialbox.classes.rpc.RpcMethods;
+import net.nosial.socialbox.enums.AuthorStatus;
 import net.nosial.socialbox.enums.EventType;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
@@ -26,10 +29,16 @@ import org.capnproto.MessageBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,6 +46,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class CapnpMapperTest
 {
     private static final int MAX = 1 << 20;
+
+    @Test
+    public void testEnumsMatchTheSchemas() throws ClassNotFoundException
+    {
+        Set<EnumSchema> enums = CapnpSchema.get().structs().values().stream().flatMap(struct -> struct.fields().values().stream())
+                .map(FieldSchema::enumSchema).filter(Objects::nonNull).filter(schema -> schema.name().startsWith("enums")).collect(Collectors.toSet());
+        assertFalse(enums.isEmpty());
+        for(EnumSchema schema : enums)
+        {
+            Class<?> type = Class.forName("net.nosial.socialbox." + schema.name().replace(".capnp:", ".").replace('/', '.'));
+            List<String> constants = Stream.of(type.getEnumConstants()).map(constant -> ((Enum<?>) constant).name().replace("_", "").toLowerCase(Locale.ROOT)).toList();
+            assertEquals(constants, schema.enumerants().stream().map(name -> name.toLowerCase(Locale.ROOT)).toList(), schema.name());
+        }
+    }
 
     @Test
     public void testEnumsAndPresence()
@@ -97,6 +120,10 @@ public class CapnpMapperTest
         CapnpMapper.write(view, message.initRoot(struct.factory()));
         ChatMessageView read = CapnpMapper.read(message.getRoot(struct.factory()).asReader(), ChatMessageView.class);
         assertEquals(view, read);
+
+        MessageBuilder claimed = new MessageBuilder();
+        CapnpMapper.write(view.withAuthor(AuthorStatus.VERIFIED), claimed.initRoot(struct.factory()));
+        assertEquals(view, CapnpMapper.read(claimed.getRoot(struct.factory()).asReader(), ChatMessageView.class));
     }
 
     @Test
@@ -169,12 +196,6 @@ public class CapnpMapperTest
         assertTrue(bound > 50, "Only " + bound + " records bound");
     }
 
-    /**
-     * Encodes an UpdatePage object into a CapnpStruct.Reader using the Cap'n Proto schema.
-     *
-     * @param page the UpdatePage object containing the data to be encoded
-     * @return a CapnpStruct.Reader representing the encoded object
-     */
     private static CapnpStruct.Reader encodePush(UpdatePage page)
     {
         StructSchema struct = CapnpMapper.structOf(UpdatePush.class);

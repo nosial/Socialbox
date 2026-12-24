@@ -44,7 +44,7 @@ public class ServerMethodsTest
                 ServerMethod.TRANSPARENCY_GET_PROOF, ServerMethod.TRANSPARENCY_GET_CONSISTENCY, ServerMethod.TRANSPARENCY_GET_HEAD, ServerMethod.SIGNATURES_VERIFY, ServerMethod.ACCOUNTS_GET_STANDING,
                 ServerMethod.DOCUMENTS_GET_TERMS_OF_SERVICE, ServerMethod.DOCUMENTS_GET_PRIVACY_POLICY, ServerMethod.DOCUMENTS_GET_COMMUNITY_GUIDELINES,
                 ServerMethod.RELATIONSHIPS_CHECK, ServerMethod.SPACES_CREATE, ServerMethod.SPACES_PUT_RECORDS, ServerMethod.SPACES_GET_RECORDS,
-                ServerMethod.SPACES_REKEY, ServerMethod.SPACES_DELETE_RECORDS, ServerMethod.SPACES_SET_OWNER_KEY, ServerMethod.SPACES_SET_POLICY,
+                ServerMethod.INBOX_SEND_ALERT, ServerMethod.PROVISIONING_PUT, ServerMethod.PROVISIONING_GET, ServerMethod.SPACES_PUT_KEYS, ServerMethod.SPACES_GET_KEYS, ServerMethod.SPACES_REKEY, ServerMethod.SPACES_DELETE_RECORDS, ServerMethod.SPACES_SET_OWNER_KEY, ServerMethod.SPACES_SET_POLICY,
                 ServerMethod.SPACES_GET_USAGE, ServerMethod.SPACES_DELETE, ServerMethod.SPACES_GET_STANDINGS, ServerMethod.UPDATES_POLL, ServerMethod.UPDATES_SUBSCRIBE,
                 ServerMethod.UPDATES_UNSUBSCRIBE, ServerMethod.FILES_CREATE, ServerMethod.FILES_GET_UPLOAD, ServerMethod.FILES_COMPLETE,
                 ServerMethod.FILES_OPEN, ServerMethod.FILES_GET_INFO, ServerMethod.BOARDS_RESOLVE, ServerMethod.BOARDS_GET_LOG,

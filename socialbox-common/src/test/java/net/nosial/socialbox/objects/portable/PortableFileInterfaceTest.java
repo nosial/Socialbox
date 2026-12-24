@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.portable;
 
+import net.nosial.socialbox.classes.TestLogs;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -39,10 +40,8 @@ public class PortableFileInterfaceTest
         static Author create()
         {
             SigningKeyPair account = SigningKeyPair.generate();
-            KeyExchangeKeyPair kex = SyncCryptography.accountKexKeyPair(ALICE, account);
             SigningKeyPair session = SigningKeyPair.generate();
-            List<AccountLogEntry> log = new ArrayList<>();
-            log.add(AccountLogEntry.genesis(ALICE, account, kex.publicKey()));
+            List<AccountLogEntry> log = new ArrayList<>(TestLogs.start(ALICE, account, SigningKeyPair.generate()));
             AccountState state = AccountState.replay(ALICE, log);
             log.add(AccountLogEntry.create(state, ALICE, AccountLogEntryType.SESSION_ADD, session.publicKey(), KeyExchangeKeyPair.generate().publicKey(),
                     null, account));

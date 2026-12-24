@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.integration.chats;
 
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import java.util.ArrayList;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
@@ -187,6 +188,7 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
         NotificationEntry mention = this.awaitAlert(bob, "chats.mention");
         assertEquals(alice.address(), mention.sender());
         assertEquals(chat, mention.content().link().target());
+        assertEquals("", mention.entry().item().origin(), "nobody told the server who sent it");
         alice.client().inbox().sync();
         assertTrue(alice.client().inbox().listEntries().stream().noneMatch(entry -> entry.summary() != null && entry.summary().type() == InboxMessageType.ALERT),
                 "An alert leaves no copy with its sender");
@@ -238,8 +240,7 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
                 ChatRecord.class, record -> RecordClass.CONTENT))
         {
             var current = session.current();
-            byte[] key = SpaceCryptography.contentKey(SpaceType.CHAT,
-                    session.getNonce(), current.epoch(), current.member());
+            byte[] key = SpaceCryptography.signalKey(SpaceType.CHAT, session.getNonce(), current);
             SigningKeyPair bobKey = bob.client().getIdentityKeyPair();
             eventually(() ->
             {
@@ -267,7 +268,7 @@ public class PrivateChatFeaturesTest extends ChatTestSupport
 
     private static ChatRecord dated(TestUser user, ChatAddress chat, String text, long time)
     {
-        ChatContent content = ChatContent.text(text);
+        ChatContent content = ChatContent.text(text).withLogHead(new SpaceLogHead(0, new byte[32]));
         SigningKeyPair key = user.client().getIdentityKeyPair();
         byte[] hash = Cryptography.hash(ChatMessage.encode(content));
         UUID id = Uuids.generate();

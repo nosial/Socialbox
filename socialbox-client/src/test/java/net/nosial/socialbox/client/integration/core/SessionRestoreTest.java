@@ -1,28 +1,27 @@
 package net.nosial.socialbox.client.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
-import net.nosial.socialbox.client.classes.Session;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.integration.support.TestUser;
 import net.nosial.socialbox.client.methods.SyncMethods;
 import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.objects.SessionFile;
-import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.StandardError;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SessionRestoreTest extends SocialboxTestCase
 {
-    private static final long WINDOW = ProtocolConstant.REPLAY_WINDOW.getValue();
-
     @Test
     public void testRestoreSession()
     {
@@ -55,34 +54,73 @@ public class SessionRestoreTest extends SocialboxTestCase
         assertTrue(this.signIn(loaded).getSessionInfo().authenticated());
     }
 
+    /**
+     * The session a file names or the one renewed from it can be renewed, because the answer of a renewal may have been lost.
+     */
     @Test
-    public void testRestoreFromOldSessionFile() throws ReflectiveOperationException
+    public void testRestoreTwice()
     {
-        TestUser user = this.register("old", this.home);
-        // A long-lived session's counter is well past two replay windows
-        Field field = SocialboxClient.class.getDeclaredField("session");
-        field.setAccessible(true);
-        Field counter = Session.class.getDeclaredField("seq");
-        counter.setAccessible(true);
-        ((AtomicLong) counter.get(field.get(user.client()))).addAndGet(4L * WINDOW);
-        for(int i = 0; i < 300; i++)
-        {
-            assertTrue(user.client().ping());
-        }
+        TestUser user = this.register("twice", this.home);
+        SessionFile file = user.client().exportSession(true);
+        SocialboxClient first = this.track(SocialboxClient.restore(file, null));
+        assertEquals(user.client().getSessionInfo().created(), first.getSessionInfo().created());
+        assertNotEquals(file.sessionUuid(), first.getSessionUuid());
 
-        SessionFile now = user.client().exportSession(true);
-        SessionFile old = new SessionFile(now.address(), now.domain(), now.transport(), now.sessionUuid(), now.clientToServerKey(),
-                now.serverToClientKey(), now.seq() - 2L * WINDOW - 150, now.identityKey(), now.encryptionKey(), now.rootSecrets(), now.syncHeads(),
-                now.logHead(), now.clientName(), now.clientVersion(), now.archiveKeys(),
-                now.origin(), now.clientKeyEpoch(), now.serverKeyEpoch(), now.boxKeys(), now.vaults());
+        // The first use of the new session ended the old one, whose client renews with its next call
+        assertError(StandardError.SESSION_EXPIRED, user.client()::ping);
+        assertTrue(user.client().ping());
+        assertError(StandardError.SESSION_EXPIRED, first::ping);
+
+        first.close();
         user.client().close();
+        assertTrue(this.track(SocialboxClient.restore(user.client().exportSession(true), null)).ping());
+    }
 
-        SocialboxClient restored = this.track(SocialboxClient.restore(old, null));
-        for(int i = 0; i < 200; i++)
-        {
-            assertTrue(restored.ping());
-        }
+    /**
+     * The new session was made, but its client never learned its identifier.
+     */
+    @Test
+    public void testLostAnswerOfARenewal() throws ReflectiveOperationException
+    {
+        TestUser user = this.register("lost", this.home);
+        SessionFile file = user.client().exportSession(true);
+        Method handshake = SocialboxClient.class.getDeclaredMethod("handshake", UUID.class);
+        handshake.setAccessible(true);
+        handshake.invoke(user.client(), file.sessionUuid());
+        UUID unused = user.client().getSessionUuid();
+        assertNotEquals(file.sessionUuid(), unused);
 
-        assertTrue(restored.exportSession(false).seq() > now.seq());
+        SocialboxClient restored = this.track(SocialboxClient.restore(file, null));
+        assertTrue(restored.ping());
+        assertNotEquals(unused, restored.getSessionUuid());
+        assertError(StandardError.SESSION_EXPIRED, user.client()::ping);
+    }
+
+    @Test
+    public void testRenewalAfterTheKeysExpired() throws InterruptedException
+    {
+        TestUser user = this.register("expired", this.home);
+        SocialboxClient client = this.malicious(user.identity(), "keys-expire");
+        UUID before = client.getSessionUuid();
+        assertTrue(client.ping());
+        Thread.sleep(1_000);
+
+        assertError(StandardError.SESSION_EXPIRED, client::getSessionState);
+        assertTrue(client.getSessionState().authenticated());
+        assertNotEquals(before, client.getSessionUuid());
+    }
+
+    @Test
+    public void testRenewalKeepsWhatTheDeviceLeft()
+    {
+        TestUser user = this.register("kept", this.home);
+        SocialboxClient client = this.malicious(user.identity(), "device-forgotten");
+        assertFalse(client.ping(), "nothing is stored for the device yet");
+        client.updates().setPush("https://" + this.home + "/wake");
+        client.sync().put(SyncMethods.SETTINGS, "note", new byte[]{1});
+        client.sync().list(client.sync().list(0, null).items().getLast().modseq(), null);
+        assertTrue(client.ping());
+
+        assertTrue(this.track(SocialboxClient.restore(client.exportSession(true), null)).ping());
     }
 }

@@ -1,5 +1,16 @@
 package net.nosial.socialbox.server.integration.core;
 
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.function.Function;
+import net.nosial.socialbox.classes.cryptography.SyncCryptography;
+import net.nosial.socialbox.objects.transparency.TransparencyProof;
+import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.client.objects.SessionIdentity;
+import net.nosial.socialbox.client.objects.RecoveryCode;
+import net.nosial.socialbox.classes.cryptography.Transparency;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
@@ -41,7 +52,7 @@ public class RecoveryTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.home);
         alice.client().sync().put(NOTES, "diary", DIARY);
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         long fork = alice.client().resolveOwnState().getSeq() + 1;
 
         SocialboxClient thief = this.signIn(alice.identity());
@@ -69,6 +80,23 @@ public class RecoveryTest extends SocialboxTestCase
     }
 
     @Test
+    public void testRecoveryRemovesAPasswordNobodyCanAnswerFor()
+    {
+        TestUser alice = this.register("alice", this.home);
+        String code = alice.recoveryCode();
+        assertTrue(alice.client().settings().setPassword("correct horse"));
+        SocialboxClient waiting = this.signIn(alice.identity());
+        assertError(StandardError.FORBIDDEN, () -> waiting.settings().deletePassword(alice.identity().accountKeyPair()));
+        assertFalse(waiting.getSessionState().authenticated());
+
+        MovingMethods.Recovered recovered = alice.client().moving().recover(code, alice.identity(), -1, List.of(), challengeHandler(null, null));
+        SocialboxClient owner = this.track(recovered.client());
+        assertTrue(owner.getSessionState().authenticated());
+        assertTrue(owner.settings().setPassword("battery staple"));
+        assertTrue(this.signIn(recovered.identity()).verification().passwordAuthentication("battery staple"));
+    }
+
+    @Test
     public void testRecoveryRepairsWhatTheThiefWrote()
     {
         TestUser alice = this.register("alice", this.home);
@@ -76,7 +104,7 @@ public class RecoveryTest extends SocialboxTestCase
         alice.client().sync().put(NOTES, "letter", DIARY);
         alice.client().sync().put(NOTES, "untouched", DIARY);
         alice.client().sync().pull();
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         long fork = alice.client().resolveOwnState().getSeq() + 1;
 
         SocialboxClient thief = this.signIn(alice.identity());
@@ -104,7 +132,7 @@ public class RecoveryTest extends SocialboxTestCase
         TestUser alice = this.register("alice", this.home);
         TestUser bob = this.register("bob", this.third);
         alice.client().sync().put(NOTES, "diary", DIARY);
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         long fork = alice.client().resolveOwnState().getSeq() + 1;
         bob.client().contacts().pin(bob.client().contacts().resolve(alice.address()));
 
@@ -131,7 +159,7 @@ public class RecoveryTest extends SocialboxTestCase
     {
         TestUser alice = this.registerHidden("alice", this.home);
         TestUser bob = this.register("bob", this.remote);
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         long fork = alice.client().resolveOwnState().getSeq() + 1;
         SocialboxClient thief = this.signIn(alice.identity());
         thief.rotateAccountKey(alice.identity());
@@ -164,7 +192,7 @@ public class RecoveryTest extends SocialboxTestCase
         assertFalse(bob.client().contacts().get(alice.address()).isGone());
         assertError(StandardError.PEER_NOT_FOUND, () -> bob.client().resolvePeer(alice.address()));
         assertError(StandardError.PEER_NOT_FOUND, () -> stranger.client().contacts().resolve(alice.address()));
-        assertEquals(StandingStatus.NOT_FOUND, stranger.client().originOf(this.home).getStanding(alice.address(), null, null, null).status());
+        assertEquals(StandingStatus.NOT_FOUND, stranger.client().originOf(this.home).getStanding(alice.address(), null, null, null, null).status());
         assertThrows(SocialboxException.class, () -> this.signIn(alice.identity()));
     }
 
@@ -173,7 +201,7 @@ public class RecoveryTest extends SocialboxTestCase
     public void testOldCodeUndoesAReplacedRecoveryKeyAndMove()
     {
         TestUser alice = this.register("alice", this.home);
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         SocialboxClient thief = this.signIn(alice.identity());
         String stolenCode = thief.moving().setRecoveryKey(alice.identity());
         this.awaitNotification(alice, NotificationCategory.ACCOUNT_RECOVERY.getName());
@@ -197,7 +225,7 @@ public class RecoveryTest extends SocialboxTestCase
     public void testRecoveryAtAnotherServerEndsTheStolenAccount()
     {
         TestUser alice = this.register("alice", this.home);
-        String code = alice.client().moving().setRecoveryKey(alice.identity());
+        String code = alice.recoveryCode();
         long fork = alice.client().resolveOwnState().getSeq() + 1;
         SocialboxClient thief = this.signIn(alice.identity());
         IdentityFile stolen = thief.rotateAccountKey(alice.identity());
@@ -217,10 +245,116 @@ public class RecoveryTest extends SocialboxTestCase
     {
         TestUser alice = this.register("alice", this.home);
         TestUser mallory = this.register("mallory", this.home);
-        alice.client().moving().setRecoveryKey(alice.identity());
-        String foreign = mallory.client().moving().setRecoveryKey(mallory.identity());
+        String foreign = mallory.recoveryCode();
         AccountState before = alice.client().resolveOwnState();
         assertError(StandardError.FORBIDDEN, () -> alice.client().moving().recover(foreign, alice.identity(), -1, List.of(), challengeHandler(null, null)));
         assertEquals(before.getAccountKey(), alice.client().resolveOwnState().getAccountKey());
+    }
+
+    @Test
+    public void testRegisteringNeedsARecoveryKey()
+    {
+        IdentityFile identity = IdentityFile.generate(randomAddress("alice", this.home));
+        assertError(StandardError.UNSUPPORTED_CHALLENGE, () -> this.track(SocialboxClient.builder().identity(identity).challengeHandler(registrationHandler(this.home)).connect()));
+
+        // A client that leaves it out on purpose fails at the server
+        PeerAddress next = randomAddress("alice", this.remote);
+        SessionIdentity session = SessionIdentity.generate(next);
+        AccountLogEntry genesis = identity.genesis();
+        List<AccountLogEntry> log = List.of(genesis, identity.addSession(AccountState.replay(identity.address(), List.of(genesis)), session));
+        assertError(StandardError.ACCOUNT_LOG_INVALID, () -> this.track(SocialboxClient.builder().identity(identity.movedTo(next)).session(session)
+                .importing(log, List.of(), List.of(), Map.of()).challengeHandler(registrationHandler(this.remote)).connect()));
+    }
+
+    @Test
+    @Servers(FunctionSet.INBOX)
+    public void testUsingTheCodeWarnsTheOwner()
+    {
+        TestUser alice = this.register("alice", this.home);
+        MovingMethods.Recovered recovered = alice.client().moving().recover(alice.recoveryCode(), alice.identity(), -1, List.of(), challengeHandler(null, null));
+        TestUser owner = new TestUser(recovered.identity(), this.track(recovered.client()), alice.recoveryCode());
+        assertEquals(0, this.awaitNotification(owner, NotificationCategory.ACCOUNT_RECOVERY.getName()).content().details().until());
+
+        String next = owner.client().moving().replaceRecoveryKey(alice.recoveryCode());
+        owner.client().invalidateOwnState();
+        AccountState state = owner.client().resolveOwnState();
+        assertEquals(RecoveryCode.parse(next).publicKey(), state.getRecoveryKey());
+        assertTrue(state.getMarks().getLast().recovery(), "the old code makes the change final");
+    }
+
+    /**
+     * A thief dates its entries back by a month, so the server it moves the account to counts the window as over. Only
+     * the receipt of the home server shows that the owner was in time.
+     */
+    @Test
+    public void testAReceiptLetsARecoveryInAtTheThiefsServer()
+    {
+        long past = System.currentTimeMillis() - 2 * ProtocolConstant.OVERRIDE_WINDOW.getValue();
+        PeerAddress origin = randomAddress("alice", this.fourth);
+        PeerAddress address = randomAddress("alice", this.home);
+        PeerAddress stolenTo = randomAddress("alice", this.remote);
+        PeerAddress next = randomAddress("alice", this.third);
+        IdentityFile identity = IdentityFile.generate(origin);
+        SigningKeyPair account = identity.accountKeyPair();
+        SigningKeyPair recovery = SigningKeyPair.generate();
+        SessionIdentity session = SessionIdentity.generate(address);
+
+        List<AccountLogEntry> log = new ArrayList<>(List.of(dated(identity.genesis(), past, account)));
+        extend(log, past, account, state -> AccountLogEntry.create(state, origin, AccountLogEntryType.RECOVERY_KEY_SET, recovery.publicKey(), null, null, account));
+        SyncCryptography.Secrets secrets = SyncCryptography.Secrets.generate();
+        extend(log, past, account, state -> identity.addSession(state, session));
+        extend(log, past, account, state -> SyncCryptography.generationEntry(state, origin, origin, secrets, List.of(session.signingKeyPair().publicKey()), 0, account));
+        extend(log, past, account, state -> AccountLogEntry.move(state, address, account));
+        this.arrive(identity, session, address, log, secrets);
+
+        List<AccountLogEntry> stolen = new ArrayList<>(log);
+        extend(stolen, past, account, state -> AccountLogEntry.create(state, address, AccountLogEntryType.RECOVERY_KEY_SET, SigningKeyPair.generate().publicKey(), null, null, account));
+        extend(stolen, past, account, state -> AccountLogEntry.move(state, stolenTo, account));
+        this.arrive(identity, session, stolenTo, stolen, secrets);
+        SocialboxClient home = this.anonymous(this.home, TransportType.TCP);
+        assertEquals(stolenTo, eventually(() -> home.resolvePeer(address).movedTo(), stolenTo::equals));
+
+        IdentityFile fresh = IdentityFile.generate(address);
+        List<AccountLogEntry> whole = new ArrayList<>(log);
+        long now = System.currentTimeMillis();
+        extend(whole, now, recovery, state -> AccountLogEntry.create(state, address, AccountLogEntryType.ACCOUNT_KEY_ROTATE, fresh.accountKeyPair().publicKey(),
+                fresh.accountKexKeyPair().publicKey(), null, recovery));
+        extend(whole, now, recovery, state -> AccountLogEntry.move(state, next, recovery));
+        List<AccountLogEntry> branch = whole.subList(log.size(), whole.size());
+        SocialboxClient thiefs = this.anonymous(this.remote, TransportType.TCP);
+        assertError(StandardError.ACCOUNT_LOG_INVALID, () -> thiefs.settings().appendAccountLog(stolenTo, branch, List.of(), null, List.of()));
+
+        home.settings().appendAccountLog(address, branch, List.of(), null, List.of());
+        List<TransparencyProof> receipts = home.getReceipts(address, null, new AccountLogHead(log.getLast().seq(), log.getLast().hash()), null);
+        AccountState state = AccountState.replay(origin, whole);
+        assertEquals(1, receipts.size());
+        assertTrue(Transparency.verifyReceipt(receipts.getFirst(), state, log.size(), System.currentTimeMillis() + ProtocolConstant.MAX_CLOCK_SKEW.getValue()));
+
+        // The home server hands the branch and its receipt over by itself
+        assertEquals(next, eventually(() -> thiefs.resolvePeer(stolenTo).movedTo(), next::equals));
+    }
+
+    private void arrive(IdentityFile identity, SessionIdentity session, PeerAddress address, List<AccountLogEntry> log, SyncCryptography.Secrets secrets)
+    {
+        SocialboxClient client = this.track(SocialboxClient.builder().identity(identity.movedTo(address))
+                .session(new SessionIdentity(address, session.signingKeyPair(), session.kexKeyPair()))
+                .importing(log, List.of(), List.of(secrets.root()), Map.of()).challengeHandler(registrationHandler(address.domain())).connect());
+        client.settings().setDiscoverable(true);
+    }
+
+    private static void extend(List<AccountLogEntry> log, long time, SigningKeyPair signer, Function<AccountState, AccountLogEntry> next)
+    {
+        log.add(dated(next.apply(AccountState.replay(log.getFirst().address(), log)), time, signer));
+    }
+
+    private static AccountLogEntry dated(AccountLogEntry entry, long time, SigningKeyPair signer)
+    {
+        return signed(entry, time, signer.sign(signed(entry, time, new byte[0]).tbs()));
+    }
+
+    private static AccountLogEntry signed(AccountLogEntry entry, long time, byte[] signature)
+    {
+        return new AccountLogEntry(entry.address(), entry.seq(), entry.prev(), entry.type(), entry.key(), entry.kexKey(), entry.members(), entry.blocksHead(),
+                entry.revocationsHead(), entry.chainFrom(), entry.rootCheck(), entry.compromised(), entry.spaceHeads(), time, entry.signer(), signature);
     }
 }

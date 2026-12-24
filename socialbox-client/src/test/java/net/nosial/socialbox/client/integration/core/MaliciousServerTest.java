@@ -23,6 +23,7 @@ import net.nosial.socialbox.client.objects.SessionIdentity;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Heartbeat;
 import net.nosial.socialbox.objects.sync.KeyBox;
@@ -59,9 +60,8 @@ public class MaliciousServerTest extends SocialboxTestCase
         SocialboxClient client = user.client();
         client.sync().put(NOTES, "real", new byte[]{1});
 
-        byte[] indexKey = client.requireKeyRing().indexKey();
         long generation = client.requireKeyRing().getGeneration();
-        byte[] id = SyncCryptography.recordId(indexKey, NOTES, "injected");
+        byte[] id = Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
         byte[] sealed = SyncCryptography.sealRecord(client.requireKeyRing().syncKey(generation), user.address(), id, 1, generation,
                 new SyncEntry(NOTES, "injected", new byte[]{2}));
         client.sync().put(List.of(new SyncWrite(id, 0, generation, sealed)));
@@ -80,9 +80,8 @@ public class MaliciousServerTest extends SocialboxTestCase
         SessionFile session = user.client().exportSession(true);
         Map<String, Long> newer = new HashMap<>(session.syncHeads());
         newer.put(NOTES, newer.get(NOTES) + 5);
-        SessionFile sawMore = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(),
-                session.clientToServerKey(), session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(),
-                session.rootSecrets(), newer, session.logHead(), session.clientName(), session.clientVersion(), null);
+        SessionFile sawMore = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), session.identityKey(), session.encryptionKey(),
+                session.rootSecrets(), newer, session.logPins(), session.clientName(), session.clientVersion(), null);
         user.client().close();
 
         SocialboxClient restored = this.track(SocialboxClient.restore(sawMore, null));
@@ -128,10 +127,9 @@ public class MaliciousServerTest extends SocialboxTestCase
     {
         TestUser user = this.register("logrollback", this.remote);
         SessionFile session = user.client().exportSession(true);
-        AccountLogHead head = session.logHead();
-        SessionFile sawMore = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(),
-                session.clientToServerKey(), session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(),
-                session.rootSecrets(), session.syncHeads(), new AccountLogHead(head.seq() + 3, new byte[32]), session.clientName(),
+        AccountLogHead head = session.logPins().head();
+        SessionFile sawMore = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), session.identityKey(), session.encryptionKey(),
+                session.rootSecrets(), session.syncHeads(), AccountPins.of(new AccountLogHead(head.seq() + 3, new byte[32]), System.currentTimeMillis()), session.clientName(),
                 session.clientVersion(), null);
         user.client().close();
 

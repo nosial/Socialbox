@@ -68,8 +68,8 @@ public class MetadataBudgetTest extends SocialboxTestCase
             {
                 assertSameRefusal(target, ghost, () -> prober.resolvePeer(target), () -> prober.resolvePeer(ghost));
                 assertSameRefusal(target, ghost, () -> prober.getAccountLog(target, 0), () -> prober.getAccountLog(ghost, 0));
-                assertSameStanding(prober.originOf(target.domain()).getStanding(target, null, null, null),
-                        prober.originOf(ghost.domain()).getStanding(ghost, null, null, null));
+                assertSameStanding(prober.originOf(target.domain()).getStanding(target, null, null, null, null),
+                        prober.originOf(ghost.domain()).getStanding(ghost, null, null, null, null));
             }
 
             assertSameRefusal(target, ghost, () -> stranger.client().inbox().send(MailDraft.mail(List.of(target), "Hi", "Guessing")),
@@ -105,7 +105,7 @@ public class MetadataBudgetTest extends SocialboxTestCase
                 {
                     if(!account.equals(asker.getAddress()))
                     {
-                        assertError(StandardError.FORBIDDEN, () -> asker.getStanding(account, key, null, null));
+                        assertError(StandardError.FORBIDDEN, () -> asker.getStanding(account, key, null, null, null));
                     }
                 }
             }
@@ -189,8 +189,8 @@ public class MetadataBudgetTest extends SocialboxTestCase
 
         alice.client().settings().setDiscoverable(false);
         assertSameRefusal(alice.address(), ghost, () -> carol.client().resolvePeer(alice.address(), null), () -> carol.client().resolvePeer(ghost, null));
-        assertSameStanding(carol.client().originOf(this.home).getStanding(alice.address(), null, null, null),
-                carol.client().originOf(this.home).getStanding(ghost, null, null, null));
+        assertSameStanding(carol.client().originOf(this.home).getStanding(alice.address(), null, null, null, null),
+                carol.client().originOf(this.home).getStanding(ghost, null, null, null, null));
     }
 
     private static void assertSameRefusal(PeerAddress target, PeerAddress ghost, Executable hidden, Executable unknown)

@@ -29,15 +29,9 @@ public class SessionExportTest extends SocialboxTestCase
         TestUser user = this.register("breach", this.remote);
         SessionFile session = user.client().exportSession(false);
 
-        SessionFile stolen = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(),
-                session.clientToServerKey(), session.serverToClientKey(), session.seq(), SigningKeyPair.generate().toPrivateString(),
+        SessionFile stolen = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), SigningKeyPair.generate().toPrivateString(),
                 session.encryptionKey(), null, null, null, session.clientName(), session.clientVersion(), null);
-        assertError(StandardError.RPC_BAD_REQUEST, () -> SocialboxClient.restore(stolen, null));
-
-        SessionFile wrongKeys = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(),
-                Cryptography.randomBytes(32), session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(),
-                null, null, null, session.clientName(), session.clientVersion(), null);
-        assertError(StandardError.RPC_BAD_REQUEST, () -> SocialboxClient.restore(wrongKeys, null));
+        assertError(StandardError.SESSION_EXPIRED, () -> SocialboxClient.restore(stolen, null));
 
         assertTrue(user.client().ping());
     }

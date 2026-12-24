@@ -21,6 +21,7 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import org.junit.jupiter.api.Test;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -99,6 +100,6 @@ public class MaliciousBoardTest extends SocialboxTestCase
 
     private void registerAs(PeerAddress address)
     {
-        this.track(SocialboxClient.builder().identity(IdentityFile.generate(address)).challengeHandler(challengeHandler(null, null)).connect());
+        this.track(SocialboxClient.builder().identity(IdentityFile.generate(address)).recoveryKey(RecoveryCode.generate().publicKey()).challengeHandler(challengeHandler(null, null)).connect());
     }
 }

@@ -60,10 +60,10 @@ public class KeyRotationTest extends SocialboxTestCase
         SessionFile offline = b.exportSession(false);
         b.close();
 
+        long unchanged = a.sync().list(0, null).items().getLast().modseq();
         long cursor = a.sync().list(0, null).cursor();
         a.revokeSession(user.identity(), cKey);
-        byte[] before = SyncCryptography.recordId(a.requireKeyRing().indexKey(), NOTES, "before");
-        assertTrue(a.sync().list(cursor, null).items().stream().noneMatch(record -> Arrays.equals(before, record.recordId())), "A rotation rewrote the store");
+        assertTrue(a.sync().list(0, null).items().stream().anyMatch(record -> record.modseq() == unchanged), "A rotation rewrote the store");
         cursor = a.sync().list(cursor, null).cursor();
 
         state = a.resolveOwnState();

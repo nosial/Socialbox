@@ -9,6 +9,8 @@ import net.nosial.socialbox.enums.PrivacyState;
 import net.nosial.socialbox.objects.InformationField;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.server.HostKeyEndorsement;
+import net.nosial.socialbox.client.classes.ServerResolver;
+import net.nosial.socialbox.enums.EndorsementRole;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -210,19 +212,35 @@ public class ConfigurationTest
         SigningKeyPair previous = SigningKeyPair.generate();
         Path file = directory.resolve("socialbox.yml");
         String keys = "cryptography:\n  host_private_key: \"%s\"\n  previous_host_private_keys: \"%s\"\n";
-        Files.writeString(file, keys.formatted(current.toPrivateString(), previous.toPrivateString()));
+        Files.writeString(file, keys.formatted(current.toPrivateString(), previous.toPrivateString() + "/1700000000"));
         Configuration.initialize(file);
         List<HostKeyEndorsement> endorsements = Configuration.getCryptographyConfiguration().endorse("example.org");
         assertEquals(2, endorsements.size());
         assertTrue(endorsements.stream().allMatch(HostKeyEndorsement::verifySignature));
-        assertTrue(endorsements.stream().anyMatch(endorsement -> endorsement.key().equals(previous.publicKey()) && endorsement.endorser().equals(current.publicKey())));
+        assertTrue(endorsements.stream().anyMatch(endorsement -> endorsement.role() == EndorsementRole.FORMER && endorsement.until() == 1_700_000_000_000L &&
+                endorsement.key().equals(previous.publicKey()) && endorsement.endorser().equals(current.publicKey())));
+        assertTrue(endorsements.stream().anyMatch(endorsement -> endorsement.role() == EndorsementRole.SUCCESSOR &&
+                endorsement.key().equals(current.publicKey()) && endorsement.endorser().equals(previous.publicKey())));
 
-        Files.writeString(file, keys.formatted(current.toPrivateString(), String.join(",", Collections.nCopies(9, previous.toPrivateString()))));
+        Files.writeString(file, keys.formatted(current.toPrivateString(), String.join(",", Collections.nCopies(9, previous.toPrivateString() + "/1700000000"))));
+        Configuration.initialize(file);
+        endorsements = Configuration.getCryptographyConfiguration().endorse("example.org");
+        assertEquals(9, endorsements.stream().filter(endorsement -> endorsement.role() == EndorsementRole.SUCCESSOR).count());
+        assertEquals(ServerResolver.MAX_ENDORSEMENTS, endorsements.size(), "the oldest former ones are left out");
+
+        Files.writeString(file, keys.formatted(current.toPrivateString(), String.join(",", Collections.nCopies(17, previous.toPrivateString() + "/1700000000"))));
         assertThrows(IllegalStateException.class, () ->
         {
             Configuration.initialize(file);
             Configuration.getCryptographyConfiguration();
         }, "clients refuse information with too many endorsements");
+
+        Files.writeString(file, keys.formatted(current.toPrivateString(), previous.toPrivateString()));
+        assertThrows(IllegalStateException.class, () ->
+        {
+            Configuration.initialize(file);
+            Configuration.getCryptographyConfiguration();
+        }, "a former key needs the time it was replaced");
     }
 
     @Test

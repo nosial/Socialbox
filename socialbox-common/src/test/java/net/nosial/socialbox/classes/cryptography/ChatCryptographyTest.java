@@ -16,6 +16,8 @@ import net.nosial.socialbox.objects.chats.ChatRekeySeal;
 import net.nosial.socialbox.objects.chats.DirectEvent;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ChatCryptographyTest
@@ -134,5 +137,30 @@ public class ChatCryptographyTest
         assertEquals(1, SpaceCryptography.openLink(next, chat, 2, record, link).epoch());
         assertCryptography(() -> SpaceCryptography.openLink(next, chat, 3, record, link));
         assertCryptography(() -> SpaceCryptography.open(next, chat, 2, record, link));
+    }
+
+    @Test
+    public void testKeySlots()
+    {
+        ChatAddress chat = ChatAddress.parse("#" + "a".repeat(64) + "@example.com");
+        PeerAddress bob = PeerAddress.parse("bob@example.org");
+        KeyExchangeKeyPair key = Cryptography.generateKeyExchangeKeyPair();
+        byte[] nonce = Cryptography.randomBytes(SpaceCryptography.NONCE_LENGTH);
+        SpaceSecrets full = new SpaceSecrets(2, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
+        byte[] tag = SpaceCryptography.slotTag(SpaceType.CHAT, nonce, 2, SpaceCryptography.generateSecret(), bob, 1);
+        SpaceKeySlot manager = SpaceCryptography.sealSlot(chat, tag, bob, key.publicKey(), full);
+        SpaceKeySlot member = SpaceCryptography.sealSlot(chat, tag, bob, key.publicKey(), new SpaceSecrets(2, full.member(), null));
+        assertTrue(manager.isWellFormed());
+        assertTrue(member.isWellFormed(), "a member's slot looks like a manager's");
+        assertArrayEquals(full.admin(), SpaceCryptography.openSlot(chat, 2, manager, bob, key).admin());
+        assertNull(SpaceCryptography.openSlot(chat, 2, member, bob, key).admin());
+        assertCryptography(() -> SpaceCryptography.openSlot(chat, 3, manager, bob, key));
+        assertCryptography(() -> SpaceCryptography.openSlot(chat, 2, manager, bob, Cryptography.generateKeyExchangeKeyPair()));
+        assertCryptography(() -> SpaceCryptography.openSlot(chat, 2, new SpaceKeySlot(new byte[SpaceKeySlot.TAG_LENGTH], manager.encapsulation(),
+                manager.wrappedKey()), bob, key));
+
+        SealedKey beside = SpaceCryptography.sealBeside(chat, 2, RECORD, bob, key.publicKey(), full.admin());
+        assertArrayEquals(full.admin(), SpaceCryptography.openBeside(chat, 2, RECORD, beside, key));
+        assertCryptography(() -> SpaceCryptography.openBeside(chat, 2, UUID.randomUUID(), beside, key));
     }
 }

@@ -13,6 +13,9 @@ import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.enums.cryptography.Algorithm;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
+import net.nosial.socialbox.objects.spaces.SpaceKeys;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 
@@ -82,18 +85,48 @@ final class SpaceFixture
 
     Boolean rekey(SocialboxClient client, SpaceSecrets next)
     {
-        TypedKey access = access(this.nonce, next).publicKey();
-        TypedKey admin = admin(this.nonce, next).publicKey();
-        Boolean answer = this.rekey(client, next, this.proof(client, StandardMethod.SPACES_REKEY, SpaceCryptography.digestRekey(next.epoch(), access,
-                admin), true));
+        Boolean answer = this.rekey(client, next, true, Long.MAX_VALUE, this.slot());
         this.secrets = next;
         return answer;
     }
 
-    Boolean rekey(SocialboxClient client, SpaceSecrets next, SpaceProof proof)
+    Boolean rekey(SocialboxClient client, SpaceSecrets next, boolean admin, long seen, SpaceKeySlot slot)
     {
-        return client.call(StandardMethod.SPACES_REKEY, AbstractMethods.parameters("space", this.space.toString(), "epoch", next.epoch(), "access_key",
-                access(this.nonce, next).publicKey(), "admin_key", admin(this.nonce, next).publicKey(), "proof", proof), Boolean.class);
+        UUID keysUuid = UUID.randomUUID();
+        this.putKeys(client, keysUuid, next.epoch(), admin, List.of(slot));
+        return this.rekey(client, next, keysUuid, seen);
+    }
+
+    Boolean putKeys(SocialboxClient client, UUID keysUuid, long epoch, boolean admin, List<SpaceKeySlot> slots)
+    {
+        return client.call(StandardMethod.SPACES_PUT_KEYS, AbstractMethods.parameters("space", this.space.toString(), "keys_uuid", keysUuid, "epoch", epoch,
+                "base", epoch - 1, "slots", slots, "proof", this.proof(client, StandardMethod.SPACES_PUT_KEYS, SpaceCryptography.digestPutKeys(keysUuid,
+                        epoch, epoch - 1, slots), admin)), Boolean.class);
+    }
+
+    Boolean rekey(SocialboxClient client, SpaceSecrets next, UUID keysUuid, long seen)
+    {
+        TypedKey access = access(this.nonce, next).publicKey();
+        TypedKey admin = admin(this.nonce, next).publicKey();
+        List<SealedRecord> records = List.of(new SealedRecord(UUID.randomUUID(), next.epoch(), RecordClass.LOG, Cryptography.randomBytes(256 +
+                Cryptography.SEAL_OVERHEAD), 0, 0));
+        return client.call(StandardMethod.SPACES_REKEY, AbstractMethods.parameters("space", this.space.toString(), "epoch", next.epoch(), "access_key", access,
+                "admin_key", admin, "keys_uuid", keysUuid, "seen", seen, "records", records, "proof", this.proof(client, StandardMethod.SPACES_REKEY,
+                        SpaceCryptography.digestRekey(next.epoch(), access, admin, keysUuid, seen, records), true)), Boolean.class);
+    }
+
+    SpaceKeys getKeys(SocialboxClient client, SpaceSecrets held, List<byte[]> tags)
+    {
+        SpaceProof proof = SpaceCryptography.prove(access(this.nonce, held), false, this.space, held.epoch(), client.getSessionInfo().sessionUuid(),
+                StandardMethod.SPACES_GET_KEYS.getName(), SpaceCryptography.digestGetKeys(held.epoch(), tags));
+        return client.call(StandardMethod.SPACES_GET_KEYS, AbstractMethods.parameters("space", this.space.toString(), "epoch", held.epoch(), "tags", tags,
+                "proof", proof), SpaceKeys.class);
+    }
+
+    SpaceKeySlot slot()
+    {
+        return new SpaceKeySlot(Cryptography.randomBytes(SpaceKeySlot.TAG_LENGTH), Cryptography.randomBytes(Algorithm.X25519_MLKEM768.getOutputLength()),
+                Cryptography.randomBytes(SpaceKeySlot.WRAPPED_LENGTH));
     }
 
     TypedKey accessKey(SpaceSecrets secrets)

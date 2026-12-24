@@ -3,6 +3,7 @@ package net.nosial.socialbox.client.objects;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
@@ -24,23 +25,21 @@ public class SessionFileTest
 
     private static SessionFile session()
     {
-        return new SessionFile(ADDRESS, "coffee.com", TransportType.TCP, UUID.randomUUID(), Cryptography.randomBytes(32), Cryptography.randomBytes(32),
-                42, SigningKeyPair.generate().toPrivateString(), KeyExchangeKeyPair.generate().toPrivateString(), List.of(Cryptography.randomBytes(32)),
-                Map.of("mailbox", 7L), new AccountLogHead(3, Cryptography.randomBytes(32)), "Test client", "1.0.0", List.of(Cryptography.randomBytes(32)));
+        return new SessionFile(ADDRESS, "coffee.com", TransportType.TCP, UUID.randomUUID(),
+                SigningKeyPair.generate().toPrivateString(), KeyExchangeKeyPair.generate().toPrivateString(), List.of(Cryptography.randomBytes(32)),
+                Map.of("mailbox", 7L), AccountPins.of(new AccountLogHead(3, Cryptography.randomBytes(32)), 1_700_000_000_000L), "Test client", "1.0.0", List.of(Cryptography.randomBytes(32)));
     }
 
     @Test
     public void testKeysOfTheNewestGeneration()
     {
         SessionFile session = session();
-        SessionFile full = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), session.clientToServerKey(),
-                session.serverToClientKey(), session.seq(), session.identityKey(), session.encryptionKey(), session.rootSecrets(), session.syncHeads(),
-                session.logHead(), session.clientName(), session.clientVersion(), null, null, 3, 2, List.of(KeyExchangeKeyPair.generate().toPrivateString()),
+        SessionFile full = new SessionFile(session.address(), session.domain(), session.transport(), session.sessionUuid(), session.identityKey(), session.encryptionKey(), session.rootSecrets(), session.syncHeads(),
+                session.logPins(), session.clientName(), session.clientVersion(), null, null, List.of(KeyExchangeKeyPair.generate().toPrivateString()),
                 Map.of(4L, Cryptography.randomBytes(32)));
         SessionFile loaded = SessionFile.fromBytes(full.export(null), null);
         assertEquals(full.boxKeys(), loaded.boxKeys());
         assertArrayEquals(full.vaults().get(4L), loaded.vaults().get(4L));
-        assertEquals(3, loaded.clientKeyEpoch());
     }
 
     @Test
@@ -51,13 +50,10 @@ public class SessionFileTest
         {
             SessionFile loaded = SessionFile.fromBytes(session.export(passphrase), passphrase);
             assertEquals(session.sessionUuid(), loaded.sessionUuid());
-            assertEquals(42, loaded.seq());
-            assertArrayEquals(session.clientToServerKey(), loaded.clientToServerKey());
-            assertArrayEquals(session.serverToClientKey(), loaded.serverToClientKey());
             assertEquals(session.identityKey(), loaded.identityKey());
             assertArrayEquals(session.rootSecrets().getFirst(), loaded.rootSecrets().getFirst());
             assertArrayEquals(session.archiveKeys().getFirst(), loaded.archiveKeys().getFirst());
-            assertEquals(3, loaded.logHead().seq());
+            assertEquals(3, loaded.logPins().head().seq());
         }
     }
 

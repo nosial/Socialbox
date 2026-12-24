@@ -5,6 +5,7 @@ import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.client.interfaces.ChallengeHandlerInterface;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.objects.Challenge;
 import org.junit.jupiter.api.Test;
@@ -69,7 +70,7 @@ public class RegistrationChallengesTest extends SocialboxTestCase
             }
         };
 
-        SocialboxClient client = this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress(CAPTCHA_PREFIX, this.home)))
+        SocialboxClient client = this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress(CAPTCHA_PREFIX, this.home))).recoveryKey(RecoveryCode.generate().publicKey())
                 .challengeHandler(handler).connect());
         assertTrue(client.getSessionState().authenticated());
         assertEquals(List.of(false, true), results);
@@ -113,7 +114,7 @@ public class RegistrationChallengesTest extends SocialboxTestCase
             }
         };
 
-        SocialboxClient client = this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress(TASK_PREFIX, this.home)))
+        SocialboxClient client = this.track(SocialboxClient.builder().identity(IdentityFile.generate(randomAddress(TASK_PREFIX, this.home))).recoveryKey(RecoveryCode.generate().publicKey())
                 .challengeHandler(handler).connect());
         assertTrue(client.getSessionState().authenticated());
         assertEquals(List.of(false, true), results);

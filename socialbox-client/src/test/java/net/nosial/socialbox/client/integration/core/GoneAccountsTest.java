@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.integration.core;
 
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
 import net.nosial.socialbox.client.integration.support.Servers;
@@ -182,7 +183,7 @@ public class GoneAccountsTest extends ChatTestSupport
         ChatAddress chat = bob.client().chats().create(uniqueName("missing"), ChatSettings.group("Missing", null)).chat();
         SocialboxClient misled = this.malicious(alice.identity(), "account-missing");
 
-        ChatContent content = ChatContent.text("Wire money");
+        ChatContent content = ChatContent.text("Wire money").withLogHead(new SpaceLogHead(0, new byte[32]));
         ChatMessage forged = ChatMessage.create(chat.toString(), bob.address(), ChatMessageType.MESSAGE, null, null, content, SigningKeyPair.generate());
         ChatMessageView view = new ChatMessageView(forged, content, null, 1, false, false, false, null, 1, false);
         assertFalse(misled.chats().verify(view));

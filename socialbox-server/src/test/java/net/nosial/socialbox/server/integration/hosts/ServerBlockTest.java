@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.integration.hosts;
 
+import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.enums.StandardError;
@@ -7,6 +8,7 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.boards.BoardSettings;
@@ -62,6 +64,20 @@ public class ServerBlockTest extends ChatTestSupport
         List<String> actions = keeper.management().listLog(1).items().stream().filter(entry -> alice.address().toString().equals(entry.target()))
                 .map(ManagementLogEntry::method).toList();
         assertEquals(List.of(StandardMethod.MANAGEMENT_UNBLOCK.getName(), StandardMethod.MANAGEMENT_BLOCK.getName()), actions);
+
+        List<ManagementLogEntry> entries = keeper.management().listLog(1).items();
+        assertTrue(entries.get(0).follows(entries.get(1)));
+        byte[] forgotten = new LpWriter().integer(entries.getFirst().seq() + 1).lp(new byte[32]).toByteArray();
+        byte[] rewritten = new LpWriter().integer(entries.getFirst().seq()).lp(new byte[32]).toByteArray();
+        byte[] known = keeper.sync().get("management.log", "newest");
+        for(byte[] seen : List.of(forgotten, rewritten))
+        {
+            keeper.sync().put("management.log", "newest", seen);
+            assertTrue(assertThrows(VerificationException.class, () -> keeper.management().listLog(1)).is(VerificationException.Reason.INTEGRITY));
+        }
+
+        keeper.sync().put("management.log", "newest", known);
+        assertEquals(entries.getFirst().seq(), keeper.management().listLog(1).items().getFirst().seq());
     }
 
     @Test

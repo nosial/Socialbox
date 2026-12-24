@@ -135,7 +135,6 @@ public final class TestServers
         SocialboxClient client = connectAdministrator(domain);
         if(!client.management().isAvailable())
         {
-            // Just registered: administering takes a password set before the session started
             client.settings().setPassword(ADMINISTRATOR_PASSWORD);
             client.close();
             client = connectAdministrator(domain);
@@ -150,7 +149,7 @@ public final class TestServers
         IdentityFile identity = new IdentityFile(address, Cryptography.signingKeyPairFromSeed(seed(domain, "account")), 1_700_000_000_000L);
         SessionIdentity session = new SessionIdentity(address, Cryptography.signingKeyPairFromSeed(seed(domain, "session")),
                 Cryptography.keyExchangeKeyPairFromSeed(seed(domain, "encryption")));
-        return SocialboxClient.builder().identity(identity).session(session)
+        return SocialboxClient.builder().identity(identity).session(session).recoveryKey(Cryptography.signingKeyPairFromSeed(seed(domain, "recovery")).publicKey())
                 .challengeHandler(SocialboxTestCase.challengeHandler(ADMINISTRATOR_PASSWORD, null)).connect();
     }
 

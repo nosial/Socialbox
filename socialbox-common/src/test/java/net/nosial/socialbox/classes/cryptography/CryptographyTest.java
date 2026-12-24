@@ -24,10 +24,12 @@ import java.security.spec.X509EncodedKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -183,10 +185,29 @@ public class CryptographyTest
     @Test
     public void testPasswordAuthenticator()
     {
-        var address = PeerAddress.parse("john@example.com");
-        var other = PeerAddress.parse("alice@example.com");
-        assertArrayEquals(PasswordAuthenticator.derive(address, "hunter2"), PasswordAuthenticator.derive(address, "hunter2"));
-        assertFalse(Arrays.equals(PasswordAuthenticator.derive(address, "hunter2"), PasswordAuthenticator.derive(other, "hunter2")));
-        assertEquals(32, PasswordAuthenticator.derive(address, "hunter2").length);
+        PeerAddress address = PeerAddress.parse("john@example.com");
+        SigningKeyPair account = SigningKeyPair.generate();
+        byte[] passwordKey = PasswordAuthenticator.passwordKey(address, account);
+        SigningKeyPair key = PasswordAuthenticator.derive(address, passwordKey, "example.com", "hunter2");
+        assertEquals(key.publicKey(), PasswordAuthenticator.derive(address, passwordKey, "example.com", "hunter2").publicKey());
+        assertNotEquals(key.publicKey(), PasswordAuthenticator.derive(address, passwordKey, "example.com", "hunter3").publicKey());
+        assertNotEquals(key.publicKey(), PasswordAuthenticator.derive(address, passwordKey, "example.org", "hunter2").publicKey());
+        assertNotEquals(key.publicKey(), PasswordAuthenticator.derive(address, PasswordAuthenticator.passwordKey(address, SigningKeyPair.generate()), "example.com",
+                "hunter2").publicKey(), "the password alone is enough to test guesses");
+    }
+
+    @Test
+    public void testPasswordProofIsBoundToItsSession()
+    {
+        SigningKeyPair key = SigningKeyPair.generate();
+        TypedKey session = SigningKeyPair.generate().publicKey();
+        UUID uuid = UUID.randomUUID();
+        byte[] proof = key.sign(PasswordAuthenticator.tbs("example.com", "verificationAuthenticatePassword", uuid, session));
+        assertTrue(Cryptography.verify(key.publicKey(), PasswordAuthenticator.tbs("example.com", "verificationAuthenticatePassword", uuid, session), proof));
+        assertFalse(Cryptography.verify(key.publicKey(), PasswordAuthenticator.tbs("example.org", "verificationAuthenticatePassword", uuid, session), proof));
+        assertFalse(Cryptography.verify(key.publicKey(), PasswordAuthenticator.tbs("example.com", "settingsDeletePassword", uuid, session), proof));
+        assertFalse(Cryptography.verify(key.publicKey(), PasswordAuthenticator.tbs("example.com", "verificationAuthenticatePassword", UUID.randomUUID(), session), proof));
+        assertFalse(Cryptography.verify(key.publicKey(), PasswordAuthenticator.tbs("example.com", "verificationAuthenticatePassword", uuid,
+                SigningKeyPair.generate().publicKey()), proof));
     }
 }

@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.integration.board;
 
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -64,7 +65,9 @@ public class PrivateBoardTest extends SocialboxTestCase
 
         john.client().boards().commentPrivate(board, view.items().getFirst(), "Glad to be here");
         alice.client().boards().removeMember(board, carol.address(), false);
-        john.client().boards().acceptRekey(this.invitation(john, InboxMessageType.BOARD_REKEY));
+        // John is away for two more rekeys and goes on from slot to slot
+        assertEquals(List.of(), alice.client().boards().rekeyPrivate(board, null));
+        assertEquals(List.of(), alice.client().boards().rekeyPrivate(board, null));
         alice.client().boards().postPrivate(board, "After the rekey", null, List.of());
         assertEquals(3, john.client().boards().readPrivate(board).items().size());
         assertError(StandardError.ACCESS_INVALID, () -> carol.client().boards().readPrivate(board));
@@ -80,11 +83,9 @@ public class PrivateBoardTest extends SocialboxTestCase
         john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
 
         alice.client().boards().setRole(board, john.address(), SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS));
-        john.client().boards().acceptRekey(this.invitation(john, InboxMessageType.BOARD_REKEY));
         assertEquals(SpaceRole.ADMIN, john.client().boards().readPrivate(board).state().roleOf(john.address()));
 
         alice.client().boards().setRole(board, john.address(), SpaceRole.MEMBER, List.of());
-        john.client().boards().acceptRekey(this.invitations(john, InboxMessageType.BOARD_REKEY).getLast());
         assertEquals(SpaceRole.MEMBER, john.client().boards().readPrivate(board).state().roleOf(john.address()));
         assertThrows(RuntimeException.class, () -> john.client().boards().rekeyPrivate(board, alice.address()));
     }
@@ -99,7 +100,7 @@ public class PrivateBoardTest extends SocialboxTestCase
         alice.client().boards().rekeyPrivate(board, null);
         alice.client().boards().postPrivate(board, "Written after the rekey", null, List.of());
 
-        assertEquals(2, this.invitations(john, InboxMessageType.BOARD_INVITE).size());
+        assertEquals(1, this.invitations(john, InboxMessageType.BOARD_INVITE).size(), "the invitee has a key slot, so nothing is mailed again");
         assertEquals(board, john.client().boards().acceptInvite(this.invitations(john, InboxMessageType.BOARD_INVITE).getFirst()));
         assertEquals("Written after the rekey", john.client().boards().readPrivate(board).items().getFirst().content().title());
     }
@@ -128,15 +129,34 @@ public class PrivateBoardTest extends SocialboxTestCase
         john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
 
         alice.client().boards().transfer(board, john.address());
-        john.client().boards().acceptRekey(this.invitation(john, InboxMessageType.BOARD_REKEY));
         PrivateBoardView view = john.client().boards().readPrivate(board);
         assertEquals(john.address(), view.state().getOwner());
         assertEquals(SpaceRole.ADMIN, view.state().roleOf(alice.address()));
 
         // The new owner moves the board on with its owner key
         john.client().boards().rekeyPrivate(board, null);
-        alice.client().boards().acceptRekey(this.invitation(alice, InboxMessageType.BOARD_REKEY));
         assertEquals(john.address(), alice.client().boards().readPrivate(board).state().getOwner());
+    }
+
+    @Test
+    public void testMemberWithoutASlotAsks()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BoardAddress board = alice.client().boards().createPrivate(this.home, BoardSettings.community("Left out", null));
+        alice.client().boards().invitePrivate(board, john.address());
+        john.client().boards().acceptInvite(this.invitation(john, InboxMessageType.BOARD_INVITE));
+
+        // Passed over like an account that could not be reached
+        alice.client().boards().rekeyPrivate(board, john.address());
+        assertError(StandardError.ACCESS_INVALID, () -> john.client().boards().readPrivate(board));
+        john.client().boards().requestJoin(board, null, alice.address());
+        alice.client().boards().invitePrivate(board, john.address());
+        john.client().boards().acceptInvite(this.invitations(john, InboxMessageType.BOARD_INVITE).getLast());
+        PrivateBoardView view = john.client().boards().readPrivate(board);
+        assertEquals(SpaceRole.MEMBER, view.state().roleOf(john.address()));
+        john.client().boards().postPrivate(board, "Back", null, List.of());
+        assertEquals("Back", alice.client().boards().readPrivate(board).items().getFirst().content().title());
     }
 
     @Test
@@ -182,7 +202,7 @@ public class PrivateBoardTest extends SocialboxTestCase
      */
     private static BoardRecord datedPost(TestUser user, BoardAddress board, SigningKeyPair key, String title, long time)
     {
-        var content = BoardContent.of(title, null, List.of());
+        var content = BoardContent.of(title, null, List.of()).withLogHead(new SpaceLogHead(0, new byte[32]));
         byte[] hash = Cryptography.hash(Codec.encode(
                 Encoding.MSGPACK, content));
         UUID id = Uuids.generate();

@@ -86,11 +86,10 @@ public class PrivateGovernanceTest extends ChatTestSupport
         assertEquals(before.getSeq(), after.getSeq());
         assertFalse(admin.client().chats().readPrivate(chat).state().isDeleted());
 
-        // The owner deletes it, so members replay the deletion and the origin takes nothing more
         owner.client().chats().deleteChat(chat);
         assertTrue(user.client().chats().readPrivate(chat).state().isDeleted());
         assertError(StandardError.FORBIDDEN, () -> owner.client().chats().send(chat, ChatContent.text("After"), null));
-        assertError(StandardError.FORBIDDEN, () -> owner.client().chats().rekeyPrivate(chat, null));
+        assertVerification(VerificationException.Reason.SPACE_LOG_INVALID, () -> owner.client().chats().rekeyPrivate(chat, null));
     }
 
     @Test

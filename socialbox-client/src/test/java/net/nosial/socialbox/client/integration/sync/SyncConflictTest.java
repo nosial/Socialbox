@@ -1,6 +1,13 @@
 package net.nosial.socialbox.client.integration.sync;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
+import net.nosial.socialbox.classes.encoding.LpReader;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.client.classes.KeyRing;
+import net.nosial.socialbox.objects.sync.SyncEntry;
+import net.nosial.socialbox.objects.sync.SyncRecord;
+import net.nosial.socialbox.objects.sync.SyncWrite;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.SocialboxTestCase;
@@ -12,6 +19,8 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -102,29 +111,59 @@ public class SyncConflictTest extends SocialboxTestCase
         user.client().sync().put(COLLECTION, "gone", new byte[]{2});
         user.client().sync().delete(COLLECTION, "gone");
 
-        // Once the server purged the tombstone, the session holds a revision the server no longer knows
-        byte[] recordId = SyncCryptography.recordId(user.client().requireKeyRing().indexKey(), COLLECTION, "gone");
         Field field = SyncMethods.class.getDeclaredField("tombstones");
         field.setAccessible(true);
         @SuppressWarnings("unchecked") Map<String, Long> tombstones = (Map<String, Long>) field.get(user.client().sync());
-        String key = HexFormat.of().formatHex(recordId);
-        byte[] reborn = "reborn".getBytes(StandardCharsets.UTF_8);
-        String fresh = "fresh";
-        byte[] freshId = SyncCryptography.recordId(user.client().requireKeyRing().indexKey(), COLLECTION, fresh);
+        String fresh = "test.fresh";
         Field lock = SyncMethods.class.getDeclaredField("lock");
         lock.setAccessible(true);
         synchronized(lock.get(user.client().sync()))
         {
-            tombstones.put(key, 7L);
-            tombstones.put(HexFormat.of().formatHex(freshId), 4L);
+            tombstones.put(HexFormat.of().formatHex(SyncCryptography.headId(user.client().requireKeyRing().indexKey(), fresh)), 7L);
         }
 
-        user.client().sync().put(COLLECTION, fresh, reborn);
-        assertArrayEquals(reborn, other.sync().get(COLLECTION, fresh));
+        byte[] reborn = "reborn".getBytes(StandardCharsets.UTF_8);
+        user.client().sync().put(fresh, "note", reborn);
+        assertArrayEquals(reborn, other.sync().get(fresh, "note"));
         user.client().sync().put(COLLECTION, "gone", reborn);
         other.sync().pull();
         assertArrayEquals(reborn, other.sync().get(COLLECTION, "gone"));
-        assertEquals(List.of("fresh", "gone", "kept"), other.sync().list(COLLECTION));
+        assertEquals(List.of("gone", "kept"), other.sync().list(COLLECTION));
+    }
+
+    @Test
+    public void testDuplicateNames()
+    {
+        TestUser user = this.register("duplicate", this.home);
+        SocialboxClient other = this.signIn(user.identity());
+        SyncMethods sync = user.client().sync();
+        sync.put(COLLECTION, "twice", new byte[]{1});
+
+        KeyRing ring = user.client().requireKeyRing();
+        long generation = ring.getGeneration();
+        byte[] headId = SyncCryptography.headId(ring.indexKey(), COLLECTION);
+        SyncRecord head = sync.get(List.of(headId)).getFirst();
+        LpReader old = new LpReader(SyncCryptography.openRecord(ring.syncKey(generation), user.address(), headId, head.revision(), generation, head.value()).value());
+        byte[] first = sync.list(0, null).items().stream().filter(item -> !Arrays.equals(headId, item.recordId())).max(Comparator.comparingLong(SyncRecord::modseq)).orElseThrow().recordId();
+        long counter = old.integer();
+        long count = old.integer();
+        byte[] id = Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
+        byte[] digest = SyncCryptography.digestAdd(old.lp(), SyncCryptography.digestTerm(ring.digestKey(generation), id, 1));
+        byte[] record = SyncCryptography.sealRecord(ring.syncKey(generation), user.address(), id, 1, generation, new SyncEntry(COLLECTION, "twice", new byte[]{2}));
+        byte[] newHead = SyncCryptography.sealRecord(ring.syncKey(generation), user.address(), headId, head.revision() + 1, generation,
+                new SyncEntry(COLLECTION, "", new LpWriter().integer(counter + 1).integer(count + 1).lp(digest).toByteArray()));
+        sync.put(List.of(new SyncWrite(id, 0, generation, record), new SyncWrite(headId, head.revision(), generation, newHead)));
+
+        other.sync().pull();
+        List<SyncRecord> live = sync.list(0, null).items().stream().filter(item -> !item.isDeleted() && !Arrays.equals(headId, item.recordId()))
+                .filter(item -> SyncCryptography.openRecord(ring.syncKey(item.generation()), user.address(), item.recordId(), item.revision(), item.generation(), item.value())
+                        .collection().equals(COLLECTION)).toList();
+        assertEquals(1, live.size());
+        boolean ours = Arrays.equals(id, live.getFirst().recordId());
+        assertEquals(Arrays.compareUnsigned(id, first) < 0, ours);
+        sync.pull();
+        assertArrayEquals(new byte[]{(byte) (ours ? 2 : 1)}, sync.get(COLLECTION, "twice"));
+        assertArrayEquals(sync.get(COLLECTION, "twice"), other.sync().get(COLLECTION, "twice"));
     }
 
 

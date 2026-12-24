@@ -99,7 +99,7 @@ public class HttpTransportTest
 
         UUID session = UUID.randomUUID();
         SealedEnvelope request = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, session, 9), this.clientToServer,
-                "[]".getBytes(StandardCharsets.UTF_8), new byte[]{3});
+                "[]".getBytes(StandardCharsets.UTF_8));
         this.transport.send(request, 0);
 
         assertEquals(1, received.size());
@@ -118,7 +118,7 @@ public class HttpTransportTest
     @Test
     public void testErrors()
     {
-        SealedEnvelope request = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 1), this.clientToServer, new byte[0], null);
+        SealedEnvelope request = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 1), this.clientToServer, new byte[0]);
 
         this.mode.set("rate-limited");
         SocialboxException limited = assertThrows(SocialboxException.class, () -> this.transport.send(request, 0));
@@ -203,7 +203,7 @@ public class HttpTransportTest
             {
                 String wait = exchange.getRequestHeaders().getFirst(HttpHeader.WAIT.getName());
                 byte[] body = ("echo:" + new String(request.body(), StandardCharsets.UTF_8) + ":" + (wait == null ? "" : wait)).getBytes(StandardCharsets.UTF_8);
-                SealedEnvelope response = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, header.sessionUuid(), 1), this.serverToClient, body, null);
+                SealedEnvelope response = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, header.sessionUuid(), 1), this.serverToClient, body);
                 Map<String, String> headers = new LinkedHashMap<>(HttpEnvelopes.toHeaders(response.header()));
                 headers.put(HttpHeader.CONTENT_TYPE.getName(), Protocol.CONTENT_TYPE_SEALED);
                 this.respond(exchange, 200, headers, response.payload());

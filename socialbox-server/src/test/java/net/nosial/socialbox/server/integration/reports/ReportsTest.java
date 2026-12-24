@@ -1,5 +1,9 @@
 package net.nosial.socialbox.server.integration.reports;
 
+import net.nosial.socialbox.server.integration.support.TestServers;
+import net.nosial.socialbox.objects.management.ManagementReportInfo;
+import net.nosial.socialbox.objects.management.ManagementReportEntry;
+import net.nosial.socialbox.client.methods.ManagementMethods;
 import net.nosial.socialbox.client.objects.SessionIdentity;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -150,12 +154,51 @@ public class ReportsTest extends SocialboxTestCase
         assertError(StandardError.FORBIDDEN, () -> report(carol.client(), this.home, Map.of("reason", "spam", "link", "https://example.com")));
     }
 
+    /**
+     * Administrators see each report with its note, a link in one form however it was written, and deleting ends it.
+     */
+    @Test
+    @Servers(value = FunctionSet.INBOX, home = {FunctionSet.REPORTS, FunctionSet.MANAGEMENT})
+    public void testAdministratorsHandleReports()
+    {
+        // The one server with both reports and an account that administers it
+        TestUser carol = this.register("carol", TestServers.MILK);
+        String path = uniqueName("scam");
+        carol.client().reports().reportLink("HTTPS://Example.com/" + path + "#one", "illegal", "Look");
+        carol.client().reports().reportLink("https://example.com/" + path, "spam", "Again");
+
+        SocialboxClient administrator = this.track(TestServers.administrator(TestServers.MILK));
+        ManagementMethods management = administrator.management();
+        // Other tests report to this server too, so the subject is found by its reporter
+        ManagementReportInfo subject = management.listReports(1).items().stream().filter(report -> management.getReports(report.subject()).stream()
+                .anyMatch(entry -> entry.reporter().equals(carol.address()))).findFirst().orElseThrow();
+        assertEquals(1, subject.reporters());
+        assertEquals(List.of("spam"), subject.reasons());
+        List<ManagementReportEntry> entries = management.getReports(subject.subject());
+        assertEquals(1, entries.size());
+        assertEquals("Again", entries.getFirst().note());
+        // Nobody else answers for a link, so its reports reach the administrators
+        assertTrue(eventually(() ->
+        {
+            administrator.notifications().sync();
+            return administrator.notifications().listEntries().stream().anyMatch(entry -> entry.content() != null &&
+                    NotificationCategory.REPORTS_RECEIVED.getName().equals(entry.content().category()) &&
+                    entry.content().title() != null && entry.content().title().contains(path));
+        }, found -> found, 20_000));
+
+        assertTrue(management.deleteReports(subject.subject()));
+        assertFalse(management.deleteReports(subject.subject()));
+        assertTrue(management.getReports(subject.subject()).isEmpty());
+    }
+
     @Test
     public void testMalformedReportsAreRefused()
     {
         TestUser carol = this.register("carol", this.remote);
         String own = this.remote;
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("ftp://example.com/file", "spam", null));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("javascript:alert(1)", "spam", null));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("https:///nohost", "spam", null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("https://user:secret@example.com/", "spam", null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("https://example.com/" + "a".repeat(2_048), "spam", null));
         assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> carol.client().reports().reportLink("https://example.com/", "annoying", null));

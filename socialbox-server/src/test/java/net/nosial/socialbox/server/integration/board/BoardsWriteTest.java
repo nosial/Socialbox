@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.board;
 
+import net.nosial.socialbox.objects.spaces.SpaceState;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import java.util.HashSet;
 import java.util.Set;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -134,8 +136,10 @@ public class BoardsWriteTest extends SocialboxTestCase
         SigningKeyPair session = alice.client().getIdentityKeyPair();
         UUID root = post.item().itemUuid();
 
-        BoardContent olderContent = BoardContent.of("Older words", null, null);
-        BoardContent newerContent = BoardContent.of("Newer words", null, null);
+        SpaceState<?, ?, ?> state = alice.client().boards().getState(board);
+        SpaceLogHead head = new SpaceLogHead(state.getSeq(), state.getHash());
+        BoardContent olderContent = BoardContent.of("Older words", null, null).withLogHead(head);
+        BoardContent newerContent = BoardContent.of("Newer words", null, null).withLogHead(head);
         BoardItem older = BoardItem.create(board, BoardItemType.EDIT, root, root, alice.address(), olderContent, session);
         BoardItem unsigned = new BoardItem(board, Uuids.generate(), BoardItemType.EDIT, root, root, alice.address(), Cryptography.hash(BoardItem.encode(newerContent)),
                 older.time() + 1, session.publicKey(), new byte[0]);
@@ -191,10 +195,12 @@ public class BoardsWriteTest extends SocialboxTestCase
         BoardAddress board = this.board(alice);
         UUID root = alice.client().boards().post(board, "Busy", null, List.of()).item().itemUuid();
         SigningKeyPair session = alice.client().getIdentityKeyPair();
+        SpaceState<?, ?, ?> state = alice.client().boards().getState(board);
+        SpaceLogHead head = new SpaceLogHead(state.getSeq(), state.getHash());
         long time = System.currentTimeMillis();
         for(int i = 0; i < 5; i++)
         {
-            BoardContent content = BoardContent.of(null, "Comment " + i, null);
+            BoardContent content = BoardContent.of(null, "Comment " + i, null).withLogHead(head);
             BoardItem unsigned = new BoardItem(board, Uuids.generate(), BoardItemType.COMMENT, root, root, alice.address(), Cryptography.hash(BoardItem.encode(content)),
                     time, session.publicKey(), new byte[0]);
             submit(alice.client(), board, new BoardItem(board, unsigned.itemUuid(), BoardItemType.COMMENT, root, root, alice.address(), unsigned.contentSha256(), time,

@@ -43,7 +43,7 @@ public class SyncStoreTest extends SocialboxTestCase
         user.client().sync().put(NOTES, "c", new byte[]{3});
         assertEquals(List.of("a", "b", "c"), laptop.sync().list(NOTES));
 
-        byte[] head = SyncCryptography.recordId(user.client().requireKeyRing().indexKey(), NOTES, "");
+        byte[] head = SyncCryptography.headId(user.client().requireKeyRing().indexKey(), NOTES);
         SyncRecord current = user.client().sync().get(List.of(head)).getFirst();
         assertError(StandardError.SYNC_CONFLICT, () -> user.client().sync().put(List.of(new SyncWrite(head, current.revision() - 1,
                 current.generation(), current.value()))));

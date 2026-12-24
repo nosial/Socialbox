@@ -3,6 +3,7 @@ package net.nosial.socialbox.server.integration.hosts;
 import net.nosial.socialbox.objects.accounts.InvitationAllowance;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
@@ -82,7 +83,7 @@ public class InvitationTest extends SocialboxTestCase
     {
         PeerAddress wanted = randomAddress("wanted", TestServers.TEAPOT);
         SocialboxClient squatter = this.pending(wanted);
-        SocialboxClient owner = this.track(SocialboxClient.builder().identity(IdentityFile.generate(wanted))
+        SocialboxClient owner = this.track(SocialboxClient.builder().identity(IdentityFile.generate(wanted)).recoveryKey(RecoveryCode.generate().publicKey())
                 .challengeHandler(registrationHandler(TestServers.TEAPOT)).connect());
         assertTrue(owner.getSessionState().authenticated());
         assertThrows(SocialboxException.class, () -> squatter.verification().answerInvitation(TestServers.invitationCode(TestServers.TEAPOT)));

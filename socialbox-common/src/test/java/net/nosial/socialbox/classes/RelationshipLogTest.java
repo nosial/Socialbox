@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -137,7 +138,11 @@ public class RelationshipLogTest
         assertTrue(resumed.isPartial());
         assertEquals(1, resumed.getSeq());
 
-        // Another account's entry at the pin is reported as a broken list, before its signature is looked at
+        RelationshipEntry forged = new RelationshipEntry(ADDRESS, second.seq(), second.prev(), second.type(), tag, null, second.time(), second.signer(),
+                SigningKeyPair.generate().sign(second.tbs()));
+        assertArrayEquals(second.hash(), forged.hash());
+        assertIntegrity(() -> RelationshipLog.resume(ADDRESS, true, state, second.head(), forged));
+
         PeerAddress other = PeerAddress.parse("jane@example.com");
         RelationshipEntry foreign = RelationshipEntry.create(other, full.getHead(), RelationshipEntryType.BLOCK, tag, null, session);
         VerificationException e = assertIntegrity(() -> RelationshipLog.resume(ADDRESS, true, state, foreign.head(), foreign));
@@ -145,42 +150,19 @@ public class RelationshipLogTest
         assertIntegrity(() -> RelationshipLog.resume(ADDRESS, true, state, second.head(), null));
     }
 
-    /**
-     * Creates an account state initialized from the genesis entry for the given account and applies a session-add entry
-     * for the given session key pair.
-     *
-     * @param account the signing key pair for the account that owns and signs the session addition
-     * @param session the signing key pair representing the session to add to the account state
-     * @return the resulting account state after the session-add entry has been applied
-     */
     private static AccountState withSession(SigningKeyPair account, SigningKeyPair session)
     {
-        AccountState state = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account,
-                SyncCryptography.accountKexKeyPair(ADDRESS, account).publicKey())));
+        AccountState state = TestLogs.registered(ADDRESS, account);
         return state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(),
                 KeyExchangeKeyPair.generate().publicKey(), null, account));
     }
 
-    /**
-     * Returns a copy of the given unsigned relationship entry with its signature set to a signature produced by the given
-     * signing key pair over the entry's to-be-signed bytes.
-     *
-     * @param unsigned the relationship entry whose fields are preserved and whose to-be-signed bytes are signed
-     * @param key the signing key pair used to produce the signature
-     * @return a relationship entry containing the same data as the unsigned entry and the generated signature
-     */
     private static RelationshipEntry sign(RelationshipEntry unsigned, SigningKeyPair key)
     {
         return new RelationshipEntry(unsigned.address(), unsigned.seq(), unsigned.prev(), unsigned.type(), unsigned.tag(), unsigned.grantUuid(),
                 unsigned.time(), unsigned.signer(), key.sign(unsigned.tbs()));
     }
 
-    /**
-     * Runs the supplied action and asserts that it fails with a verification exception caused by an integrity check.
-     *
-     * @param action the action expected to throw a verification exception with the integrity reason
-     * @return the verification exception thrown by the action
-     */
     private static VerificationException assertIntegrity(Runnable action)
     {
         VerificationException e = assertThrows(VerificationException.class, action::run);

@@ -37,7 +37,7 @@ public class DnsRecordTest
     @Test
     public void testInvalidRecords()
     {
-        String crypto = "sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=pbkdf2-sha256;";
+        String crypto = "sign=ml-dsa-65;kex=x25519-mlkem768;kdf=hkdf-sha256;aead=chacha20-poly1305;hash=sha256;mac=hmac-sha256;pbkdf=argon2id;";
         String key = "keys=" + HostKeyFingerprint.of(new HostKey(SigningKeyPair.generate().publicKey(), 0));
         assertThrows(IllegalArgumentException.class, () -> DnsRecord.parse("host=a.example:1;" + crypto + key));
         assertThrows(IllegalArgumentException.class, () -> DnsRecord.parse("v=sb;" + crypto + key));

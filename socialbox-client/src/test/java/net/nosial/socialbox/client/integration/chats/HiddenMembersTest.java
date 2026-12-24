@@ -1,5 +1,20 @@
 package net.nosial.socialbox.client.integration.chats;
 
+import java.util.Arrays;
+import java.util.Map;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.objects.inbox.Delivery;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
+import net.nosial.socialbox.objects.inbox.NotificationContent;
+import net.nosial.socialbox.objects.inbox.NotificationAction;
+import net.nosial.socialbox.objects.addresses.Hotlink;
+import net.nosial.socialbox.objects.inbox.MessageSummary;
+import net.nosial.socialbox.objects.inbox.Message;
+import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.classes.encoding.Codec;
+import net.nosial.socialbox.classes.cryptography.InboxCryptography;
+import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.integration.support.ChatTestSupport;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.client.integration.support.TestUser;
@@ -43,7 +58,6 @@ public class HiddenMembersTest extends ChatTestSupport
 
         admin.client().chats().ban(chat, leaver.address(), 0);
         admin.client().chats().send(chat, ChatContent.text("Psst " + hidden.address()), null);
-        hidden.client().chats().acceptRekey(this.awaitMessage(hidden, InboxMessageType.CHAT_REKEY));
         assertTrue(messageTexts(hidden.client().chats().readPrivate(chat).messages()).contains("Psst " + hidden.address()));
         this.awaitAlert(hidden, "chats.mention");
     }
@@ -107,6 +121,47 @@ public class HiddenMembersTest extends ChatTestSupport
         }
 
         return chat;
+    }
+
+    @Test
+    public void testAnonymousAlertsNeedTheChatsPass()
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser hidden = this.registerHidden("hidden", this.home);
+        ChatAddress chat = this.group(owner, hidden, this.register("member", this.home));
+        ReachPass scoped = hidden.client().contacts().spacePass(chat);
+        ReachPass revoked = new ReachPass(UUID.randomUUID(), scoped.type(), scoped.token(), null, scoped.scope());
+        // Mentions nobody, so the only alerts about it are the ones below
+        UUID messageUuid = owner.client().chats().send(chat, ChatContent.text("Psst"), null).messageUuid();
+        SocialboxClient stranger = this.anonymous(this.home, TransportType.TCP);
+        for(ReachPass pass : Arrays.asList(null, revoked))
+        {
+            assertTrue(stranger.call(StandardMethod.INBOX_SEND_ALERT, Map.of("delivery", this.alert(owner, hidden, chat, messageUuid).withPass(pass)), Boolean.class));
+        }
+
+        Delivery nobody = this.alert(owner, hidden, chat, messageUuid).withPass(scoped);
+        PeerAddress unknown = PeerAddress.parse("nobody" + System.nanoTime() + "@" + this.home);
+        assertTrue(stranger.call(StandardMethod.INBOX_SEND_ALERT, Map.of("delivery", new Delivery(nobody.deliveryUuid(), unknown, nobody.generation(),
+                new SealedKey(unknown, nobody.key().encapsulation(), nobody.key().wrappedKey()), nobody.summary(), nobody.body(), nobody.category(), false,
+                nobody.pass())), Boolean.class));
+        assertTrue(hidden.client().notifications().syncAlerts().isEmpty(), "what is refused gets the same answer and is dropped");
+
+        assertTrue(stranger.call(StandardMethod.INBOX_SEND_ALERT, Map.of("delivery", nobody), Boolean.class));
+        assertEquals(owner.address(), this.awaitAlert(hidden, "chats.mention").sender());
+    }
+
+    private Delivery alert(TestUser from, TestUser to, ChatAddress chat, UUID about)
+    {
+        NotificationContent content = new NotificationContent("chats.mention", "Hush", "Psst", 1, Hotlink.item(chat, about), false,
+                List.of(NotificationAction.open()));
+        long now = System.currentTimeMillis();
+        UUID messageUuid = UUID.randomUUID();
+        MessageSummary summary = new MessageSummary(InboxMessageType.ALERT, from.address(), content.title(), now, null, 0, chat.alertThread(), messageUuid, null, null);
+        Message message = new Message(InboxMessageType.ALERT, messageUuid, chat.alertThread(), from.address(), List.of(to.address()), List.of(), List.of(),
+                content.title(), now, null, List.of(), Codec.toMap(content), List.of(), List.of());
+        Generation generation = to.client().resolveOwnState().getCurrentGeneration();
+        return InboxCryptography.seal(from.address(), from.client().getIdentityKeyPair(), to.address(), generation.encryptionKey(), generation.number(), summary,
+                message, from.client().transparency().witness(to.address(), to.client().resolveOwnState()));
     }
 
     private MailDraft draft(PeerAddress to, String subject, UUID thread, ReachPass pass)

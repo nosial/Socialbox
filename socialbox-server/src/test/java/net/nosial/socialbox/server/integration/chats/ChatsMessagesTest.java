@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.integration.chats;
 
+import net.nosial.socialbox.objects.chats.ChatState;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,7 +47,7 @@ public class ChatsMessagesTest extends ChatTestSupport
         ChatSettings slow = new ChatSettings("Slow", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 60, true, true, true);
         ChatAddress chat = alice.client().chats().create(uniqueName("slow"), slow).chat();
         bob.client().chats().join(chat);
-        ChatContent content = ChatContent.text("Once");
+        ChatContent content = ChatContent.text("Once").withLogHead(headOf(bob, chat));
         ChatMessage message = ChatMessage.create(chat.toString(), bob.address(), ChatMessageType.MESSAGE, null, null, content,
                 bob.client().getSessionIdentity().signingKeyPair());
         for(int i = 0; i < 2; i++)
@@ -153,9 +156,9 @@ public class ChatsMessagesTest extends ChatTestSupport
         ChatAddress chat = alice.client().chats().create(uniqueName("edits"), ChatSettings.group("Edits", null)).chat();
         UUID sent = alice.client().chats().send(chat, ChatContent.text("First"), null).messageUuid();
         SigningKeyPair session = alice.client().getIdentityKeyPair();
-        ChatContent olderContent = ChatContent.text("Older");
+        ChatContent olderContent = ChatContent.text("Older").withLogHead(headOf(alice, chat));
         ChatMessage older = ChatMessage.create(chat.toString(), alice.address(), ChatMessageType.EDIT, sent, null, olderContent, session);
-        ChatContent newerContent = ChatContent.text("Newer");
+        ChatContent newerContent = ChatContent.text("Newer").withLogHead(headOf(alice, chat));
         ChatMessage unsigned = new ChatMessage(chat.toString(), Uuids.generate(), alice.address(), ChatMessageType.EDIT, sent, null,
                 Cryptography.hash(ChatMessage.encode(newerContent)), older.time() + 1, session.publicKey(), new byte[0]);
         ChatMessage newer = new ChatMessage(unsigned.chat(), unsigned.messageUuid(), unsigned.author(), unsigned.type(), sent, null, unsigned.contentSha256(),
@@ -167,5 +170,38 @@ public class ChatsMessagesTest extends ChatTestSupport
         }
 
         assertEquals("Newer", written(alice.client().chats().listHistory(chat, null, 10)).getFirst().content().text());
+    }
+
+    @Test
+    public void testContentNamesALogTheOriginHolds()
+    {
+        TestUser alice = this.register("alice", this.home);
+        ChatAddress chat = alice.client().chats().create(uniqueName("heads"), ChatSettings.group("Heads", null)).chat();
+        SpaceLogHead head = headOf(alice, chat);
+        for(var refused : List.of(Map.entry(StandardError.CONFLICT, new SpaceLogHead(head.position(), new byte[32])),
+                Map.entry(StandardError.CONFLICT, new SpaceLogHead(head.position() + 1, head.hash())),
+                Map.entry(StandardError.RPC_INVALID_ARGUMENTS, new SpaceLogHead(head.position(), new byte[4]))))
+        {
+            assertError(refused.getKey(), () -> submit(alice, chat, ChatContent.text("Refused").withLogHead(refused.getValue())));
+        }
+
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> submit(alice, chat, ChatContent.text("None")));
+        submit(alice, chat, ChatContent.text("Taken").withLogHead(head));
+        assertEquals(1, written(alice.client().chats().listHistory(chat, null, 10)).size());
+        assertFalse(alice.client().chats().isForked(chat));
+    }
+
+    private static void submit(TestUser author, ChatAddress chat, ChatContent content)
+    {
+        ChatMessage message = ChatMessage.create(chat.toString(), author.address(), ChatMessageType.MESSAGE, null, null, content,
+                author.client().getIdentityKeyPair());
+        author.client().call(StandardMethod.CHATS_SEND, AbstractMethods.parameters("chat", chat, "message", message, "content", ChatMessage.encode(content)),
+                ChatMessageView.class);
+    }
+
+    private static SpaceLogHead headOf(TestUser reader, ChatAddress chat)
+    {
+        ChatState state = reader.client().chats().getState(chat);
+        return new SpaceLogHead(state.getSeq(), state.getHash());
     }
 }

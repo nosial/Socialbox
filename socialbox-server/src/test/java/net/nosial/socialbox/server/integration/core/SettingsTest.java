@@ -1,6 +1,7 @@
 package net.nosial.socialbox.server.integration.core;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.objects.IdentityFile;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -85,10 +86,41 @@ public class SettingsTest extends SocialboxTestCase
         assertError(StandardError.CONFLICT, () -> client.settings().setPassword("second password"));
         assertError(StandardError.INCORRECT_ANSWER, () -> client.settings().updatePassword("second password", "wrong"));
         assertTrue(client.settings().updatePassword("second password", "first password"));
-        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> client.call("settingsDeletePassword", AbstractMethods.parameters("password", "second password"), 0));
+        assertError(StandardError.FORBIDDEN, () -> client.call("settingsDeletePassword", AbstractMethods.parameters("password",
+                client.provePassword("settingsDeletePassword", "second password")), 0));
         assertError(StandardError.INCORRECT_ANSWER, () -> client.settings().deletePassword("first password"));
         assertTrue(client.settings().deletePassword("second password"));
         assertTrue(this.signIn(user.identity()).getSessionInfo().authenticated());
+    }
+
+    @Test
+    public void testAnAnswerCountsForItsCallAndSession()
+    {
+        TestUser user = this.register("passwords", this.home);
+        assertTrue(user.client().settings().setPassword("first password"));
+        String method = "verificationAuthenticatePassword";
+        SocialboxClient first = this.signIn(user.identity());
+        SocialboxClient second = this.signIn(user.identity());
+        assertError(StandardError.INCORRECT_ANSWER, () -> second.call(method, AbstractMethods.parameters("password", first.provePassword(method, "first password")), 0));
+        assertError(StandardError.INCORRECT_ANSWER, () -> second.call(method, AbstractMethods.parameters("password",
+                second.provePassword("settingsDeletePassword", "first password")), 0));
+        assertTrue(second.verification().passwordAuthentication("first password"));
+        assertTrue(second.getSessionState().authenticated());
+    }
+
+    @Test
+    public void testPasswordFollowsANewAccountKey()
+    {
+        TestUser user = this.register("passwords", this.home);
+        SocialboxClient client = user.client();
+        assertTrue(client.settings().setPassword("first password"));
+        IdentityFile rotated = client.rotateAccountKey(user.identity());
+        assertFalse(this.signIn(rotated).verification().passwordAuthentication("first password"), "the password alone made the key");
+        assertTrue(client.settings().renewPassword("first password", user.identity()));
+        assertTrue(this.signIn(rotated).verification().passwordAuthentication("first password"));
+
+        client.rotateAccountKey(rotated);
+        assertTrue(client.settings().deletePassword((String) null), "a password nobody can answer for stayed");
     }
 
     @Test

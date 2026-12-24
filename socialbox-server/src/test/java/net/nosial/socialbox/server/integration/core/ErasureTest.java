@@ -13,6 +13,7 @@ import java.util.UUID;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.RecoveryCode;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -63,7 +64,7 @@ public class ErasureTest extends SocialboxTestCase
         SocialboxClient keeper = this.track(TestServers.administrator(TestServers.TEAPOT));
         keeper.management().deleteAccount(alice.address());
         IdentityFile identity = IdentityFile.generate(alice.address());
-        SocialboxClient newcomer = this.track(SocialboxClient.builder().identity(identity).transport(TransportType.TCP)
+        SocialboxClient newcomer = this.track(SocialboxClient.builder().identity(identity).recoveryKey(RecoveryCode.generate().publicKey()).transport(TransportType.TCP)
                 .challengeHandler(registrationHandler(TestServers.TEAPOT)).connect());
         newcomer.settings().setDiscoverable(true);
 
@@ -122,7 +123,7 @@ public class ErasureTest extends SocialboxTestCase
                 reader.client().boards().verify(view)));
 
         IdentityFile identity = IdentityFile.generate(alice.address());
-        SocialboxClient newcomer = this.track(SocialboxClient.builder().identity(identity).transport(TransportType.TCP)
+        SocialboxClient newcomer = this.track(SocialboxClient.builder().identity(identity).recoveryKey(RecoveryCode.generate().publicKey()).transport(TransportType.TCP)
                 .challengeHandler(registrationHandler(TestServers.TEAPOT)).connect());
         UUID theirs = owner.client().chats().send(chat, ChatContent.text("Mine"), null).messageUuid();
         assertThrows(SocialboxException.class, () -> newcomer.chats().append(chat, ChatEntryType.REMOVE_MESSAGE, null, null, null, null, theirs));

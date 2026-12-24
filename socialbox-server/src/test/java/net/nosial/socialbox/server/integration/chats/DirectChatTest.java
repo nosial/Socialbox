@@ -104,7 +104,9 @@ public class DirectChatTest extends ChatTestSupport
         laptop.chats().syncDirect();
         assertNull(laptop.chats().direct(chat.chatUuid()).messages().stream().filter(message -> "Remember this".equals(message.content() == null ? null :
                 message.content().text())).findFirst().orElse(null));
+        bob.client().sync().pull();
         assertEquals(1, bob.client().chats().answerHandoffs());
+        laptop.sync().pull();
         laptop.chats().completeHandoffs();
         assertEquals("Remember this", laptop.chats().direct(chat.chatUuid()).messages().getFirst().content().text());
     }

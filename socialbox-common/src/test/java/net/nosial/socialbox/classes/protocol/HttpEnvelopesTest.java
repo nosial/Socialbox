@@ -26,7 +26,7 @@ public class HttpEnvelopesTest
     {
         byte[] key = Cryptography.randomBytes(32);
         EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 42);
-        SealedEnvelope sealed = Envelope.seal(header, key, "[]".getBytes(StandardCharsets.UTF_8), new byte[]{1, 2});
+        SealedEnvelope sealed = Envelope.seal(header, key, "[]".getBytes(StandardCharsets.UTF_8));
 
         Map<String, String> headers = HttpEnvelopes.toHeaders(header);
         assertEquals("messages", headers.get(HttpHeader.ENVELOPE.getName()));
@@ -37,7 +37,6 @@ public class HttpEnvelopesTest
 
         Envelope opened = Envelope.open(new SealedEnvelope(rebuilt, sealed.payload()), key);
         assertEquals("[]", new String(opened.body(), StandardCharsets.UTF_8));
-        assertArrayEquals(new byte[]{1, 2}, opened.signature());
     }
 
     @Test
@@ -45,7 +44,7 @@ public class HttpEnvelopesTest
     {
         byte[] key = Cryptography.randomBytes(32);
         EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 7);
-        SealedEnvelope sealed = Envelope.seal(header, key, new byte[0], null);
+        SealedEnvelope sealed = Envelope.seal(header, key, new byte[0]);
 
         Map<String, String> headers = new HashMap<>(HttpEnvelopes.toHeaders(header));
         headers.put(HttpHeader.SEQUENCE.getName(), "8");
@@ -70,7 +69,7 @@ public class HttpEnvelopesTest
     public void testSealedEnvelopeBytes()
     {
         byte[] key = Cryptography.randomBytes(32);
-        SealedEnvelope sealed = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 3), key, new byte[]{5}, null);
+        SealedEnvelope sealed = Envelope.seal(EnvelopeHeader.now(EnvelopeType.MESSAGES, UUID.randomUUID(), 3), key, new byte[]{5});
         SealedEnvelope parsed = SealedEnvelope.fromBytes(sealed.toBytes());
         assertEquals(sealed.header(), parsed.header());
         assertArrayEquals(sealed.payload(), parsed.payload());

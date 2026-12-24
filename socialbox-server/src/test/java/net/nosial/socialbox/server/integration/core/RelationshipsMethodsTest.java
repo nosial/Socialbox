@@ -6,6 +6,7 @@ import net.nosial.socialbox.classes.RelationshipLog;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
@@ -18,6 +19,7 @@ import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.contacts.RelationshipPage;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
@@ -129,6 +131,7 @@ public class RelationshipsMethodsTest extends SocialboxTestCase
     }
 
     @Test
+    @Servers(FunctionSet.INBOX)
     public void testAnyoneChecksGrants()
     {
         TestUser alice = this.register("alice", this.home);

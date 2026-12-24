@@ -1,7 +1,11 @@
 package net.nosial.socialbox.server.integration.files;
 
 import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.TicketProof;
+import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.enums.HttpHeader;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
@@ -13,6 +17,10 @@ import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
 import org.junit.jupiter.api.Test;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.UUID;
 
@@ -61,6 +69,42 @@ public class FilesUploadTest extends SocialboxTestCase
         assertEquals(first.sealedSize(), again.sealedSize());
         assertEquals(first.completed(), again.completed());
         assertError(StandardError.FILE_IMMUTABLE, () -> alice.client().files().getUpload(file));
+    }
+
+    @Test
+    public void testOnlyTheProvenRequestCounts() throws Exception
+    {
+        TestUser alice = this.register("alice", this.home);
+        FileUpload upload = alice.client().files().create(chunk(), 1, FINAL, null);
+        byte[] ticket = upload.transfer().ticket();
+        String endpoint = alice.client().getServer().record().getEndpoint(TransportType.HTTP);
+        byte[] body = new byte[FINAL];
+        byte[] other = new byte[FINAL];
+        other[0] = 1;
+
+        assertEquals(400, put(endpoint, ticket, ticket, 1, body, body));
+        assertEquals(404, put(endpoint, TicketProof.id(ticket), Cryptography.randomBytes(32), 1, body, body));
+        assertEquals(400, put(endpoint, TicketProof.id(ticket), ticket, 1, body, other));
+        assertEquals(List.of(0L), alice.client().files().getUpload(upload.file().fileUuid()).missing());
+
+        assertEquals(404, put(endpoint, TicketProof.id(ticket), ticket, 1, body, body), "a number counted twice");
+        assertEquals(201, put(endpoint, TicketProof.id(ticket), ticket, 2, body, body));
+        assertEquals(404, put(endpoint, TicketProof.id(ticket), ticket, 2, body, body), "a request was repeated");
+        assertEquals(FileStatus.COMPLETE, alice.client().files().complete(upload.file().fileUuid()).status());
+    }
+
+    private static int put(String endpoint, byte[] id, byte[] key, long number, byte[] proven, byte[] sent) throws Exception
+    {
+        byte[] hash = Cryptography.hash(proven);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint + (endpoint.endsWith("/") ? "" : "/"))).header(HttpHeader.MODE.getName(), "data")
+                .header(HttpHeader.TICKET.getName(), Base64Url.encode(id)).header(HttpHeader.CHUNK.getName(), "0")
+                .header(HttpHeader.REQUEST.getName(), Long.toString(number)).header(HttpHeader.BODY_HASH.getName(), Base64Url.encode(hash))
+                .header(HttpHeader.PROOF.getName(), Base64Url.encode(TicketProof.compute(key, "PUT", "data", "/", number, 0, null, proven.length, hash)))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(sent)).build();
+        try(HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build())
+        {
+            return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
     }
 
     @Test

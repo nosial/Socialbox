@@ -1,5 +1,6 @@
 package net.nosial.socialbox.classes.cryptography;
 
+import net.nosial.socialbox.classes.TestLogs;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.enums.accounts.AccountLogEntryType;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
@@ -40,7 +41,7 @@ public class SyncCryptographyTest
         KeyExchangeKeyPair accountKex = SyncCryptography.accountKexKeyPair(ADDRESS, account);
         SigningKeyPair session = SigningKeyPair.generate();
         KeyExchangeKeyPair sessionKex = KeyExchangeKeyPair.generate();
-        AccountState state = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, accountKex.publicKey())));
+        AccountState state = TestLogs.registered(ADDRESS, account);
         state = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(), sessionKex.publicKey(), null, account));
 
         List<SyncCryptography.Secrets> secrets = new ArrayList<>();
@@ -51,7 +52,6 @@ public class SyncCryptographyTest
             state = state.apply(SyncCryptography.generationEntry(state, ADDRESS, ADDRESS, secret, List.of(session.publicKey()), 0, session));
         }
 
-        // Boxes carry only the newest secret; the chain unwinds the older ones
         List<RootLink> chain = new ArrayList<>();
         for(int i = 2; i <= 3; i++)
         {
@@ -122,7 +122,7 @@ public class SyncCryptographyTest
         KeyExchangeKeyPair accountKex = SyncCryptography.accountKexKeyPair(ADDRESS, account);
         SigningKeyPair session = SigningKeyPair.generate();
         KeyExchangeKeyPair sessionKex = KeyExchangeKeyPair.generate();
-        AccountState state = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, accountKex.publicKey())));
+        AccountState state = TestLogs.registered(ADDRESS, account);
         state = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(), sessionKex.publicKey(),
                 null, account));
         List<RootLink> chain = new ArrayList<>();
@@ -153,7 +153,7 @@ public class SyncCryptographyTest
         KeyExchangeKeyPair accountKex = SyncCryptography.accountKexKeyPair(ADDRESS, account);
         SigningKeyPair session = SigningKeyPair.generate();
         KeyExchangeKeyPair sessionKex = KeyExchangeKeyPair.generate();
-        AccountState state = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, accountKex.publicKey())));
+        AccountState state = TestLogs.registered(ADDRESS, account);
         state = state.apply(AccountLogEntry.create(state, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(), sessionKex.publicKey(), null, account));
         SyncCryptography.Secrets first = SyncCryptography.Secrets.generate();
         state = state.apply(SyncCryptography.generationEntry(state, ADDRESS, ADDRESS, first, List.of(session.publicKey()), 0, session));
@@ -183,7 +183,7 @@ public class SyncCryptographyTest
         SigningKeyPair session = SigningKeyPair.generate();
         KeyExchangeKeyPair logged = KeyExchangeKeyPair.generate();
         KeyExchangeKeyPair published = KeyExchangeKeyPair.generate();
-        AccountState empty = AccountState.replay(ADDRESS, List.of(AccountLogEntry.genesis(ADDRESS, account, accountKex.publicKey())));
+        AccountState empty = TestLogs.registered(ADDRESS, account);
         AccountState state = empty.apply(AccountLogEntry.create(empty, ADDRESS, AccountLogEntryType.SESSION_ADD, session.publicKey(), logged.publicKey(), null, account));
         SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(ADDRESS, state, List.of(), Set.of(), null, 0, session,
                 Map.of(session.publicKey(), published.publicKey()), false, Map.of());
@@ -234,8 +234,7 @@ public class SyncCryptographyTest
     public void testRecordSealing()
     {
         byte[] key = SyncCryptography.syncKey(ADDRESS, 1, SyncCryptography.generateRootSecret());
-        byte[] index = SyncCryptography.indexKey(ADDRESS, SyncCryptography.generateRootSecret());
-        byte[] id = SyncCryptography.recordId(index, "core.contacts", "jane@example.com");
+        byte[] id = Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
         assertEquals(SyncCryptography.RECORD_ID_LENGTH, id.length);
         SyncEntry entry = new SyncEntry("core.contacts", "jane@example.com", "{}".getBytes());
         byte[] sealed = SyncCryptography.sealRecord(key, ADDRESS, id, 3, 1, entry);
@@ -248,15 +247,15 @@ public class SyncCryptographyTest
 
         assertCryptography(() -> SyncCryptography.openRecord(key, ADDRESS, id, 2, 1, sealed));
         assertCryptography(() -> SyncCryptography.openRecord(key, ADDRESS, id, 3, 2, sealed));
-        assertCryptography(() -> SyncCryptography.openRecord(key, ADDRESS, SyncCryptography.recordId(index, "a", "b"), 3, 1, sealed));
+        assertCryptography(() -> SyncCryptography.openRecord(key, ADDRESS, new byte[SyncCryptography.RECORD_ID_LENGTH], 3, 1, sealed));
     }
 
     @Test
     public void testDigest()
     {
-        byte[] index = SyncCryptography.indexKey(ADDRESS, SyncCryptography.generateRootSecret());
-        byte[] a = SyncCryptography.recordId(index, "c", "a");
-        byte[] b = SyncCryptography.recordId(index, "c", "b");
+        byte[] index = SyncCryptography.digestKey(ADDRESS, 1, SyncCryptography.generateRootSecret());
+        byte[] a = Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
+        byte[] b = Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
         byte[] both = SyncCryptography.digestAdd(SyncCryptography.digestAdd(new byte[0], SyncCryptography.digestTerm(index, a, 1)), SyncCryptography.digestTerm(index, b, 1));
         byte[] reversed = SyncCryptography.digestAdd(SyncCryptography.digestAdd(new byte[0], SyncCryptography.digestTerm(index, b, 1)), SyncCryptography.digestTerm(index, a, 1));
         assertArrayEquals(both, reversed);

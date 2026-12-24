@@ -182,7 +182,6 @@ public class LocalHistoryTest extends ChatTestSupport
             bob.client().chats().syncDirect();
             return bob.client().chats().listDirectChatsWith(alice.address());
         }, chats -> chats.stream().anyMatch(candidate -> DirectChat.ACTIVE.equals(candidate.state())));
-        // Once answered, it is never applied again
         assertFalse(bob.client().chats().answersItself(invite));
     }
 
@@ -246,11 +245,6 @@ public class LocalHistoryTest extends ChatTestSupport
             history.onUpdate(eventually(() -> deceived.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, 0L)), null, null).streams().getFirst(),
                     page -> page.cursor() > 0));
             history.checkDirectArrivals();
-            // What this device could open is kept opened, since the chat's older keys are deleted
-            List<KeptDirectEvent> kept = new ArrayList<>();
-            history.archive(UpdateStreams.DIRECT).latest().forEach(item -> kept.add(Codec.decode(Encoding.MSGPACK, item.object(), KeptDirectEvent.class)));
-            assertTrue(kept.stream().allMatch(event -> (event.event() == null) != (event.envelope().sealed() == null)));
-            assertTrue(kept.stream().anyMatch(event -> event.event() != null));
             alice.client().chats().sendDirect(chat, ChatContent.text("Can you see this?"), null);
             eventually(() ->
             {
@@ -271,6 +265,10 @@ public class LocalHistoryTest extends ChatTestSupport
             deceived.sync().pull();
             assertTrue(deceived.chats().completeHandoffs().stream().anyMatch(message -> message.author().equals(alice.address())));
             assertDoesNotThrow(history::checkDirectArrivals);
+            List<KeptDirectEvent> kept = new ArrayList<>();
+            history.archive(UpdateStreams.DIRECT).latest().forEach(item -> kept.add(Codec.decode(Encoding.MSGPACK, item.object(), KeptDirectEvent.class)));
+            assertTrue(kept.stream().allMatch(event -> (event.event() == null) != (event.envelope().sealed() == null)));
+            assertTrue(kept.stream().anyMatch(event -> event.event() != null));
         }
     }
 }
