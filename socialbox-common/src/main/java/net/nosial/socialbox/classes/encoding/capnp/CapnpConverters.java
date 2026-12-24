@@ -1,8 +1,10 @@
 package net.nosial.socialbox.classes.encoding.capnp;
 
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper.Binding;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper.Key;
+import net.nosial.socialbox.interfaces.EncodedInterface;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import net.nosial.socialbox.objects.rpc.CapabilityIndex;
 import org.capnproto.DataList;
@@ -330,6 +332,23 @@ final class CapnpConverters
                     }
 
                     return ((DataList.Reader) source).get(index).toArray();
+                }
+            };
+        }
+
+        if(capnp == CapnpType.DATA && EncodedInterface.class.isAssignableFrom(raw))
+        {
+            ElementConverter bytes = valueConverter(byte[].class, capnp, null, where, pending);
+            return new ElementConverter()
+            {
+                public void write(Object target, int index, Object value)
+                {
+                    bytes.write(target, index, Capnp.encode(value));
+                }
+
+                public Object read(Object source, int index)
+                {
+                    return Capnp.decodeContent((byte[]) bytes.read(source, index), raw);
                 }
             };
         }
