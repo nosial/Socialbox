@@ -53,7 +53,7 @@ public final class Uuids
      * else can host a file again under it. MariaDB refuses to store a version 8 UUID whose ninth byte
      * is 0x80, so no file identifier has that byte.
      *
-     * @param owner The owner's prefix, from {@link #fileOwner(byte[])} or {@link #fileOwner(String)}.
+     * @param owner The owner's prefix, from {@link #fileOwner(byte[], byte[])} or {@link #fileOwner(String)}.
      * @return The identifier.
      */
     public static UUID file(byte[] owner)
@@ -84,14 +84,16 @@ public final class Uuids
     }
 
     /**
-     * Returns the file prefix of an account, from its account id, which stays the same when it moves.
+     * Returns the file prefix of an account. It is made from its account id and under its block salt, which both stay the same
+     * when it moves, and only its server and its devices know the salt. Nobody else can tell from a uuid whose file it is.
      *
      * @param accountId The account id.
+     * @param blockSalt The account's block salt.
      * @return The 8 byte prefix.
      */
-    public static byte[] fileOwner(byte[] accountId)
+    public static byte[] fileOwner(byte[] accountId, byte[] blockSalt)
     {
-        return filePrefix(LpWriter.label(DomainLabel.FILE_OWNER).str("account").lp(accountId).toByteArray());
+        return filePrefix(Cryptography.hmac(blockSalt, LpWriter.label(DomainLabel.FILE_OWNER).str("account").lp(accountId).toByteArray()));
     }
 
     /**
@@ -102,18 +104,18 @@ public final class Uuids
      */
     public static byte[] fileOwner(String container)
     {
-        return filePrefix(LpWriter.label(DomainLabel.FILE_OWNER).str("container").str(container).toByteArray());
+        return filePrefix(Cryptography.hash(LpWriter.label(DomainLabel.FILE_OWNER).str("container").str(container).toByteArray()));
     }
 
     /**
-     * Returns the file prefix derived from the given input by hashing it and setting the UUID version bits.
+     * Returns the first 8 bytes of a hash with the UUID version bits set.
      *
-     * @param input The input bytes.
+     * @param hash The hash.
      * @return The 8 byte prefix.
      */
-    private static byte[] filePrefix(byte[] input)
+    private static byte[] filePrefix(byte[] hash)
     {
-        byte[] prefix = Arrays.copyOf(Cryptography.hash(input), 8);
+        byte[] prefix = Arrays.copyOf(hash, 8);
         prefix[6] = (byte) ((prefix[6] & 0x0F) | 0x80);
         return prefix;
     }
