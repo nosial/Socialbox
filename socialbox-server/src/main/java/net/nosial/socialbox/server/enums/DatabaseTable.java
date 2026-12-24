@@ -28,6 +28,7 @@ public enum DatabaseTable
     SPACES("spaces.sql"),
     SPACE_EPOCHS("space_epochs.sql"),
     SPACE_RECORDS("space_records.sql"),
+    SPACE_SLOTS("space_slots.sql"),
     NOTIFICATION_MUTES("notification_mutes.sql"),
     CHATS("chats.sql"),
     CHAT_MEMBERS("chat_members.sql"),
