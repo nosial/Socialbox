@@ -2,6 +2,7 @@ package net.nosial.socialbox.classes.cryptography;
 
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.transparency.TransparencyHead;
 import net.nosial.socialbox.objects.transparency.TransparencyProof;
@@ -10,10 +11,6 @@ import java.util.Arrays;
 
 public final class Transparency
 {
-    private Transparency()
-    {
-    }
-
     /**
      * Returns an account's key in its domain's map.
      *
@@ -84,5 +81,34 @@ public final class Transparency
 
         return knownSize <= head.size() && (knownSize == head.size() ? Arrays.equals(knownRoot, head.historyRoot()) :
                 MerkleLog.verifyConsistency(knownSize, head.size(), knownRoot, head.historyRoot(), proof.consistency()));
+    }
+
+    /**
+     * Checks an override receipt, the proof of the new head that the account's home server made when it took an override. The caller
+     * still checks that the host key is one of the domain's.
+     *
+     * @param receipt The receipt.
+     * @param state The verified log.
+     * @param start The seq at which the overriding branch starts.
+     * @param latest The latest time (ms) at which the override was in time.
+     * @return True if the domain that was the account's home before the branch had an entry of the branch by then.
+     */
+    public static boolean verifyReceipt(TransparencyProof receipt, AccountState state, long start, long latest)
+    {
+        PeerAddress home = state.getAddressAt(start - 1);
+        return receipt != null && receipt.head() != null && home != null && receipt.seq() >= start && state.extendsHead(receipt.seq(), receipt.hash()) &&
+                receipt.head().time() <= latest && verify(receipt, home, 0, null);
+    }
+
+    /**
+     * Returns whether the times of two heads of one domain fit their sizes, since a history only grows.
+     *
+     * @param one A head.
+     * @param other Another head of the same domain.
+     * @return False if the smaller history has the later time, which proves that one of them was dated wrong.
+     */
+    public static boolean isOrdered(TransparencyHead one, TransparencyHead other)
+    {
+        return one.size() == other.size() || (one.size() < other.size() ? one.time() <= other.time() : other.time() <= one.time());
     }
 }
