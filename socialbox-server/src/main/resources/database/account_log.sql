@@ -4,7 +4,8 @@ create table if not exists account_log
     seq          bigint      not null comment 'The position of the entry in the log',
     type         varchar(32) not null comment 'The entry type, for the per-day limits',
     entry        mediumblob  not null comment 'The signed entry (MessagePack)',
-    created      bigint      not null comment 'When the entry was stored (ms)',
+    created      bigint      not null comment 'When the override window of the entry began (ms). An imported entry keeps its own time',
+    arrived      bigint      not null comment 'When the entry was stored here (ms)',
     constraint account_log_account_uuid_seq_uindex
     unique (account_uuid, seq) comment 'The primary key of the Account UUID',
     constraint account_log_peers_uuid_fk
