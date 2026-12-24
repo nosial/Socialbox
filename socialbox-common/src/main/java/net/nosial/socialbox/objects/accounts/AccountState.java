@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.accounts;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.Totp;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
@@ -16,20 +17,30 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class AccountState
 {
     /**
-     * What a verifier keeps of each entry: its hash, its time and whether the recovery key signed it, which is what
-     * deciding an override needs.
+     * What a verifier keeps of each entry, which is what deciding an override needs.
      *
      * @param hash The entry's hash.
      * @param time The entry's time.
-     * @param recovery Whether the recovery key signed it.
+     * @param type The entry's type.
+     * @param recoveryKey The recovery key if it signed the entry, null if another key did.
      */
-    public record Mark(byte[] hash, long time, boolean recovery)
+    public record Mark(byte[] hash, long time, AccountLogEntryType type, TypedKey recoveryKey)
     {
+        /**
+         * Returns whether the recovery key signed the entry.
+         *
+         * @return True if it did.
+         */
+        public boolean recovery()
+        {
+            return this.recoveryKey != null;
+        }
     }
 
     /**
@@ -129,6 +140,11 @@ public final class AccountState
             throw invalid("The entry is malformed or does not follow the log");
         }
 
+        if(entry.seq() == 1 && entry.type() != AccountLogEntryType.RECOVERY_KEY_SET && !this.getOrigin().isBot())
+        {
+            throw invalid("The second entry of an account log sets the recovery key");
+        }
+
         if(!this.isAllowedSigner(entry) || !entry.verifySignature())
         {
             throw invalid("The entry is not signed by a key allowed to sign it");
@@ -152,7 +168,7 @@ public final class AccountState
             }
             case RECOVERY_KEY_SET ->
             {
-                if(entry.key() != null && (entry.key().equals(newAccountKey) || newSessions.containsKey(entry.key())))
+                if(entry.key().equals(newAccountKey) || newSessions.containsKey(entry.key()))
                 {
                     throw invalid("The recovery key is never the account key or a session key");
                 }
@@ -173,12 +189,12 @@ public final class AccountState
             }
             case SESSION_ADD ->
             {
-                if(newSessions.containsKey(entry.key()) || entry.key().equals(this.accountKey))
+                if(newSessions.containsKey(entry.key()) || entry.key().equals(this.accountKey) || entry.key().equals(this.recoveryKey))
                 {
-                    throw invalid("The session was added before");
+                    throw invalid("The key is in use already");
                 }
 
-                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.time(), 0, SessionStatus.ACTIVE, null, null, false));
+                newSessions.put(entry.key(), new AccountSession(entry.key(), entry.kexKey(), entry.time(), 0, SessionStatus.ACTIVE, null, null, false, null));
             }
             case SESSION_REVOKE ->
             {
@@ -189,7 +205,7 @@ public final class AccountState
                 }
 
                 newSessions.put(entry.key(), new AccountSession(session.signingKey(), session.kexKey(), session.added(), entry.time(),
-                        SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead(), entry.compromised()));
+                        SessionStatus.REVOKED, entry.blocksHead(), entry.revocationsHead(), entry.compromised(), entry.spaceHeads()));
             }
             case GENERATION ->
             {
@@ -215,7 +231,7 @@ public final class AccountState
                 }
 
                 List<Generation> extended = new ArrayList<>(this.generations);
-                extended.add(new Generation(number, entry.key(), entry.members(), entry.signer(), entry.time(), chainFrom));
+                extended.add(new Generation(number, entry.key(), entry.rootCheck(), entry.members(), entry.signer(), entry.time(), chainFrom));
                 newGenerations = Collections.unmodifiableList(extended);
             }
             case ACCOUNT_KEY_ROTATE ->
@@ -231,7 +247,7 @@ public final class AccountState
         }
 
         List<Mark> newMarks = new ArrayList<>(this.marks);
-        newMarks.add(new Mark(entry.hash(), entry.time(), !this.isEmpty() && entry.signer().equals(this.recoveryKey)));
+        newMarks.add(new Mark(entry.hash(), entry.time(), entry.type(), entry.signer().equals(this.recoveryKey) ? this.recoveryKey : null));
         return new AccountState(newAddress, newAddresses, newAccountKey, newAccountKexKey, newRecoveryKey, Collections.unmodifiableMap(newSessions),
                 newGenerations, Collections.unmodifiableList(newMarks), entry.time());
     }
@@ -263,7 +279,8 @@ public final class AccountState
         }
 
         AccountSession session = this.sessions.get(entry.signer());
-        return entry.type() == AccountLogEntryType.GENERATION && session != null && session.isActive();
+        return entry.type() == AccountLogEntryType.GENERATION && session != null && session.isActive() &&
+                entry.seq() < ProtocolConstant.ACCOUNT_LOG_MAX_ENTRIES.getValue() - ProtocolConstant.ACCOUNT_LOG_RESERVED.getValue();
     }
 
     /**
@@ -296,6 +313,27 @@ public final class AccountState
     public byte[] getAccountId()
     {
         return this.isEmpty() ? null : accountId(this.marks.getFirst().hash());
+    }
+
+    /**
+     * Returns the safety code people compare to verify the account. It stays the same when the account changes its key or moves.
+     *
+     * @return The code.
+     */
+    public String getSafetyCode()
+    {
+        return Cryptography.safetyCode("sb:" + Totp.base32Encode(this.getAccountId()).toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Returns when the account was created: the time of its genesis entry. Anything given to its address before then
+     * was given to another account and does not apply to this one.
+     *
+     * @return The time (ms), 0 for an empty log.
+     */
+    public long getGenesisTime()
+    {
+        return this.isEmpty() ? 0 : this.marks.getFirst().time();
     }
 
     /**
@@ -471,6 +509,22 @@ public final class AccountState
     public List<Generation> getGenerations()
     {
         return this.generations;
+    }
+
+    /**
+     * Returns when a generation was replaced by the next one.
+     *
+     * @param number The generation.
+     * @return The time (ms), {@link Long#MAX_VALUE} for the newest one, 0 for one the log does not list.
+     */
+    public long getReplaced(long number)
+    {
+        if(number < 1 || number > this.generations.size())
+        {
+            return 0;
+        }
+
+        return number == this.generations.size() ? Long.MAX_VALUE : this.generations.get((int) number).time();
     }
 
     /**
