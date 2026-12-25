@@ -14,7 +14,6 @@ import net.nosial.socialbox.client.objects.p2p.P2pCallView;
 import net.nosial.socialbox.client.objects.p2p.P2pParticipant;
 import net.nosial.socialbox.client.objects.p2p.P2pReceived;
 import net.nosial.socialbox.enums.ProtocolConstant;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.p2p.P2pMediaType;
@@ -62,6 +61,7 @@ public final class P2pMethods extends AbstractMethods
 
     private final Map<UUID, KeyExchangeKeyPair> callKeys = new ConcurrentHashMap<>();
     private final Map<UUID, AtomicLong> seqs = new ConcurrentHashMap<>();
+    private final Map<UUID, SocialboxClient> origins = new ConcurrentHashMap<>();
     private final Map<String, Boolean> seen = new LinkedHashMap<>(256, 0.75f, false)
     {
         @Override
@@ -113,6 +113,11 @@ public final class P2pMethods extends AbstractMethods
     {
         this.callKeys.remove(callUuid);
         this.seqs.remove(callUuid);
+        SocialboxClient origin = this.origins.remove(callUuid);
+        if(origin != null)
+        {
+            origin.release(callUuid);
+        }
     }
 
     /**
@@ -195,6 +200,8 @@ public final class P2pMethods extends AbstractMethods
             throw new SocialboxException(StandardError.SESSION_NOT_FOUND, "Not connected to the scope's origin");
         }
 
+        origin.hold(callUuid);
+        this.origins.put(callUuid, origin);
         this.signalGroup(space, callUuid, P2pSignalType.JOIN, new P2pPayload(media, this.callKey(callUuid).publicKey(), route, null, null, settings,
                 null, capacity, null, null, null, null));
     }
@@ -220,7 +227,7 @@ public final class P2pMethods extends AbstractMethods
 
         PrivateSpaceSession<?> session = this.privateSession(space);
         SpaceSecrets current = session.current();
-        byte[] key = SpaceCryptography.contentKey(space.spaceType(), session.getNonce(), current.epoch(), current.member());
+        byte[] key = SpaceCryptography.signalKey(space.spaceType(), session.getNonce(), current);
         this.send(session.getClient(), scope, List.of(P2pCryptography.broadcast(key, current.epoch(), signal)), this.proof(space, session));
     }
 
@@ -551,8 +558,7 @@ public final class P2pMethods extends AbstractMethods
                     return null;
                 }
 
-                signal = P2pCryptography.openBroadcast(SpaceCryptography.contentKey(space.spaceType(), session.getNonce(), envelope.epoch(),
-                        secrets.member()), envelope);
+                signal = P2pCryptography.openBroadcast(SpaceCryptography.signalKey(space.spaceType(), session.getNonce(), secrets), envelope);
             }
 
             return this.isGenuine(signal) ? signal : null;
@@ -589,7 +595,7 @@ public final class P2pMethods extends AbstractMethods
         long now = System.currentTimeMillis();
         long skew = ProtocolConstant.MAX_CLOCK_SKEW.getValue();
         SigningKeyPair session = this.client.getIdentityKeyPair();
-        if(signal.time() > now + skew || signal.time() < now - this.ringTtl() - skew || (session != null && session.publicKey().equals(signal.signer())))
+        if(signal.time() > now + skew || signal.time() < now - ProtocolConstant.P2P_RING_TTL.getValue() - skew || (session != null && session.publicKey().equals(signal.signer())))
         {
             return false;
         }
@@ -694,19 +700,6 @@ public final class P2pMethods extends AbstractMethods
 
         BoardAddress board = (BoardAddress) space;
         return board.isPrivate() ? this.client.boards().privateGovernanceOf(board) : this.client.boards().getState(board);
-    }
-
-    private long ringTtl()
-    {
-        ServerProperty property = ServerProperty.P2P_RING_TTL;
-        try
-        {
-            return property.clamp(this.client.getServer().information().getProperty(property));
-        }
-        catch(RuntimeException e)
-        {
-            return property.getDefault();
-        }
     }
 
     /**
