@@ -10,13 +10,11 @@ import java.util.List;
  *
  * @param chat The chat's address, or {@code direct} for an account's direct chat relay.
  * @param cursor The position after these changes.
- * @param messages A public chat's messages.
+ * @param messages A public chat's messages, service messages among them.
  * @param records A private chat's sealed records.
  * @param envelopes Direct chat envelopes.
- * @param services A public chat's service messages, from log entries checked against their actors' account logs and
- *                 roster events checked against the origin's host keys.
  */
-public record ChatLive(String chat, long cursor, List<ChatMessageView> messages, List<SealedRecord> records, List<ChatEnvelope> envelopes, List<ChatServiceMessage> services)
+public record ChatLive(String chat, long cursor, List<ChatMessageView> messages, List<SealedRecord> records, List<ChatEnvelope> envelopes)
 {
     /**
      * Normalizes the lists.
@@ -26,6 +24,5 @@ public record ChatLive(String chat, long cursor, List<ChatMessageView> messages,
         messages = messages == null ? List.of() : List.copyOf(messages);
         records = records == null ? List.of() : List.copyOf(records);
         envelopes = envelopes == null ? List.of() : List.copyOf(envelopes);
-        services = services == null ? List.of() : List.copyOf(services);
     }
 }
