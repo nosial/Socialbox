@@ -12,7 +12,7 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.CursorPage;
-import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.accounts.AccountLogPage;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.objects.inbox.InboxBody;
@@ -23,9 +23,12 @@ import net.nosial.socialbox.objects.sync.SyncRecord;
 import net.nosial.socialbox.objects.transparency.TransparencyProof;
 import net.nosial.socialbox.objects.updates.UpdateBatch;
 import net.nosial.socialbox.objects.updates.UpdatePage;
+import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.DeviceAcks;
 import net.nosial.socialbox.server.classes.PluginRegistry;
 import net.nosial.socialbox.server.classes.managers.InboxManager;
 import net.nosial.socialbox.server.objects.MethodCall;
+import net.nosial.socialbox.server.objects.SessionRow;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -51,6 +54,8 @@ final class MaliciousBehaviours
     static final String FAKE_DELETION = "fake-deletion";
     static final String ACCOUNT_MISSING = "account-missing";
     static final String EVENTS_HIDE = "events-hide";
+    static final String KEYS_EXPIRE = "keys-expire";
+    static final String DEVICE_FORGOTTEN = "device-forgotten";
 
     private static final Map<PeerAddress, Split> SPLITS = new ConcurrentHashMap<>();
 
@@ -66,12 +71,39 @@ final class MaliciousBehaviours
             return;
         }
 
+        lie(registry, StandardMethod.PING, KEYS_EXPIRE, (call, result) ->
+        {
+            SessionRow session = call.getContext().getSession();
+            Thread.ofVirtual().start(() ->
+            {
+                try
+                {
+                    Thread.sleep(200);
+                }
+                catch(InterruptedException e)
+                {
+                    return;
+                }
+
+                DatabaseConnection.update("UPDATE sessions SET keys_created=0, session_keys=NULL WHERE uuid=?", session.getUuid().toString());
+                session.dropKeys();
+            });
+            return result;
+        });
+
+        lie(registry, StandardMethod.PING, DEVICE_FORGOTTEN, (call, result) ->
+        {
+            SessionRow session = call.getContext().getSession();
+            return DatabaseConnection.count("SELECT COUNT(*) FROM sessions WHERE uuid=? AND push IS NOT NULL", session.getUuid().toString()) == 1 &&
+                    !DeviceAcks.moves(session.getDeviceUuid(), session.getAccountUuid(), UpdateStreams.SYNC, 0);
+        });
+
         lie(registry, StandardMethod.ACCOUNTS_GET_LOG, LOG_ROLLBACK, (call, result) ->
         {
             PeerAddress peer = ((CoreMethods.AccountsGetLog) call.getParameters()).peer();
-            @SuppressWarnings("unchecked")
-            List<AccountLogEntry> entries = (List<AccountLogEntry>) result;
-            return peer == null || peer.equals(call.getContext().getAddress()) || entries.isEmpty() ? entries : entries.subList(0, entries.size() - 1);
+            AccountLogPage page = (AccountLogPage) result;
+            return peer == null || peer.equals(call.getContext().getAddress()) || page.entries().isEmpty() ? page :
+                    new AccountLogPage(page.entries().subList(0, page.entries().size() - 1), page.receipts());
         });
 
         registry.onMethod(StandardMethod.ACCOUNTS_GET_LOG, (call, next) ->
