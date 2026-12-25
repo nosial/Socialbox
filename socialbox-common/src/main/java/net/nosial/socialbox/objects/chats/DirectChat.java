@@ -20,24 +20,43 @@ import java.util.UUID;
  * @param initiator Whether this account started it.
  * @param created When it was started (ms).
  * @param alias The identity of another network the peer speaks for in this chat (a bridged conversation), null if none.
+ * @param floor The lowest epoch whose keys are kept. Those below it were deleted, and no device's older copy brings them back.
  */
-public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, String state, boolean initiator, long created, Alias alias)
+public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, String state, boolean initiator, long created, Alias alias, long floor)
 {
     public static final String PENDING = "pending";
     public static final String ACTIVE = "active";
     public static final String DECLINED = "declined";
     public static final String CLOSED = "closed";
     public static final int MAX_EPOCH_KEYS = 8;
-    public static final long REKEY_AFTER_MILLIS = 7L * 24 * 60 * 60 * 1000;
+    public static final long REKEY_AFTER_MILLIS = 24L * 60 * 60 * 1000;
     public static final int REKEY_AFTER_EVENTS = 100;
+    public static final long KEEP_REPLACED_MILLIS = 30L * 24 * 60 * 60 * 1000;
 
     /**
-     * Normalizes the keys, ordered by epoch and then by key bytes (unsigned), without repeats.
+     * Makes a chat without a floor, which keeps every key.
+     *
+     * @param chatUuid The chat.
+     * @param peer The other account.
+     * @param keys The chat's keys.
+     * @param state Its state.
+     * @param initiator Whether this account started it.
+     * @param created When it was started (ms).
+     * @param alias The identity of another network the peer speaks for in this chat, null if none.
+     */
+    public DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, String state, boolean initiator, long created, Alias alias)
+    {
+        this(chatUuid, peer, keys, state, initiator, created, alias, 0);
+    }
+
+    /**
+     * Normalizes the keys, ordered by epoch and then by key bytes (unsigned), without repeats and without those below the floor.
      */
     public DirectChat
     {
         List<DirectKey> sorted = new ArrayList<>(keys == null ? List.of() : keys);
         sorted.sort(Comparator.comparingLong(DirectKey::epoch).thenComparing(DirectKey::key, Arrays::compareUnsigned));
+        sorted.removeIf(key -> key.epoch() < floor);
         List<DirectKey> unique = new ArrayList<>();
         for(DirectKey key : sorted)
         {
@@ -107,15 +126,40 @@ public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, 
      */
     public DirectChat withKey(long epoch, byte[] key)
     {
-        List<byte[]> held = this.candidates(epoch);
-        if(held.size() >= MAX_EPOCH_KEYS || held.stream().anyMatch(other -> Arrays.equals(other, key)))
+        return this.withKey(new DirectKey(epoch, key));
+    }
+
+    /**
+     * Returns this chat with one more key, unless the epoch already holds it or holds {@link #MAX_EPOCH_KEYS} keys.
+     *
+     * @param key The key.
+     * @return The chat.
+     */
+    private DirectChat withKey(DirectKey key)
+    {
+        List<byte[]> held = this.candidates(key.epoch());
+        if(held.size() >= MAX_EPOCH_KEYS || held.stream().anyMatch(other -> Arrays.equals(other, key.key())))
         {
             return this;
         }
 
         List<DirectKey> next = new ArrayList<>(this.keys);
-        next.add(new DirectKey(epoch, key));
-        return new DirectChat(this.chatUuid, this.peer, next, this.state, this.initiator, this.created, this.alias);
+        next.add(key);
+        return new DirectChat(this.chatUuid, this.peer, next, this.state, this.initiator, this.created, this.alias, this.floor);
+    }
+
+    /**
+     * Returns this chat without the keys a rekey replaced more than 30 days ago, so a stolen device does not open what was
+     * recorded before.
+     *
+     * @param now The time, in ms.
+     * @return The chat, this one if every key is still kept.
+     */
+    public DirectChat withoutOldKeys(long now)
+    {
+        long next = this.keys.stream().filter(key -> key.taken() > 0 && now - key.taken() > KEEP_REPLACED_MILLIS).mapToLong(DirectKey::epoch).max().orElse(0);
+        return next <= this.keys.getFirst().epoch() ? this : new DirectChat(this.chatUuid, this.peer, this.keys, this.state, this.initiator, this.created,
+                this.alias, next);
     }
 
     /**
@@ -126,7 +170,7 @@ public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, 
      */
     public DirectChat withState(String next)
     {
-        return new DirectChat(this.chatUuid, this.peer, this.keys, next, this.initiator, this.created, this.alias);
+        return new DirectChat(this.chatUuid, this.peer, this.keys, next, this.initiator, this.created, this.alias, this.floor);
     }
 
     /**
@@ -138,10 +182,16 @@ public record DirectChat(UUID chatUuid, PeerAddress peer, List<DirectKey> keys, 
      */
     public DirectChat merge(DirectChat other)
     {
-        DirectChat merged = this;
+        DirectChat merged = new DirectChat(this.chatUuid, this.peer, this.keys, this.state, this.initiator, this.created, this.alias,
+                Math.max(this.floor, other.floor));
         for(DirectKey key : other.keys)
         {
-            merged = merged.withKey(key.epoch(), key.key());
+            if(key.epoch() < merged.floor)
+            {
+                continue;
+            }
+
+            merged = merged.withKey(key);
         }
 
         return merged.withState(rank(other.state) > rank(this.state) ? other.state : this.state);
