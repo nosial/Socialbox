@@ -5,7 +5,7 @@ import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 
 /**
- * The keys of one session of an account. The signing key identifies the session and signs its requests, and the key
+ * The keys of one session of an account. The signing key identifies the session and proves its handshakes, and the key
  * exchange key is the one secrets are sealed to. The account log lists the session by its signing key. The same keys
  * sign in to other servers as the same session.
  *
