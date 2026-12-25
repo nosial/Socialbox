@@ -40,6 +40,8 @@ import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.AccountRow;
 import com.github.benmanes.caffeine.cache.Cache;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -54,6 +56,7 @@ import java.util.function.BiConsumer;
 public final class AccountLogManager
 {
     private static final long DAY = 86_400_000L;
+    private static final Logger log = LoggerFactory.getLogger(AccountLogManager.class);
     private static final Cache<UUID, AccountState> CACHE = Caches.createIdle();
 
     /**
@@ -297,6 +300,7 @@ public final class AccountLogManager
             return updated;
         });
 
+        log.info("The recovery key replaced entries of the log of {} ({}) from entry {}", peer.getAddress(), peer.uuid(), entries.getFirst().seq());
         voidSessions.forEach(SessionManager::closeSessionsOfIdentity);
         entries.stream().filter(entry -> entry.type() == AccountLogEntryType.SESSION_REVOKE)
                 .forEach(entry -> SessionManager.closeSessionsOfIdentity(entry.key()));
@@ -603,11 +607,13 @@ public final class AccountLogManager
             AccountManager.updateStatus(peer.uuid(), AccountStatus.MOVED);
             Administrators.forget(peer.uuid());
             AccountErasure.scheduleMoved(peer.uuid());
+            log.info("{} ({}) moved to {}", peer.getAddress(), peer.uuid(), state.getAddress());
         }
         else if(!leaves(peer, state) && status == AccountStatus.MOVED)
         {
             AccountManager.updateStatus(peer.uuid(), AccountStatus.ACTIVE);
             AccountErasure.unscheduleMoved(peer.uuid());
+            log.info("The move of {} ({}) was undone", peer.getAddress(), peer.uuid());
         }
     }
 
