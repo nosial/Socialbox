@@ -1,6 +1,7 @@
 package net.nosial.socialbox.client.classes;
 
 import net.nosial.socialbox.classes.ChatRules;
+import net.nosial.socialbox.enums.AuthorStatus;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatContent;
@@ -41,16 +42,18 @@ public final class ChatCache
     {
         private final ChatMessage message;
         private final long seq;
+        private AuthorStatus author;
         private ChatContent content;
         private ChatMessage edit;
         private boolean deleted;
         private final Map<PeerAddress, String> reactions = new LinkedHashMap<>();
 
-        Folded(ChatMessage message, ChatContent content, long seq)
+        Folded(ChatMessage message, ChatContent content, long seq, AuthorStatus author)
         {
             this.message = message;
             this.content = content;
             this.seq = seq;
+            this.author = author;
         }
     }
 
@@ -72,16 +75,22 @@ public final class ChatCache
      * @param message The signed message.
      * @param content Its content, may be null.
      * @param seq Its position in the chat's stream.
+     * @param author What is known of its author. Without proof only a message is applied.
      */
-    public synchronized void apply(ChatMessage message, ChatContent content, long seq)
+    public synchronized void apply(ChatMessage message, ChatContent content, long seq, AuthorStatus author)
     {
         this.cursor = Math.max(this.cursor, seq);
+        if(!author.isProven() && message.type() != ChatMessageType.MESSAGE)
+        {
+            return;
+        }
+
         Folded target = message.targetUuid() == null ? null : this.messages.get(String.valueOf(message.targetUuid()));
         switch(message.type())
         {
             case MESSAGE ->
             {
-                this.messages.putIfAbsent(String.valueOf(message.messageUuid()), new Folded(message, content, seq));
+                this.messages.putIfAbsent(String.valueOf(message.messageUuid()), new Folded(message, content, seq, author));
                 while(this.messages.size() > this.capacity)
                 {
                     this.messages.remove(this.messages.keySet().iterator().next());
@@ -94,6 +103,7 @@ public final class ChatCache
                 {
                     target.content = content;
                     target.edit = message;
+                    target.author = AuthorStatus.weaker(target.author, author);
                 }
             }
             case DELETE ->
@@ -143,7 +153,7 @@ public final class ChatCache
             folded.reactions.values().forEach(reaction -> counts.merge(reaction, 1L, Long::sum));
             boolean removed = state != null && state.isRemoved(id);
             views.add(new ChatMessageView(folded.message, removed ? null : folded.content, folded.edit, folded.seq, folded.deleted, removed,
-                    state != null && state.isPinned(id), counts, folded.seq, false));
+                    state != null && state.isPinned(id), counts, folded.seq, false).withAuthor(folded.author));
         }
 
         views.sort(Comparator.comparingLong(ChatMessageView::seq));
@@ -190,8 +200,9 @@ public final class ChatCache
      * @param seq Its position.
      * @param deleted Whether its author deleted it.
      * @param reactions Each account's reaction, by address.
+     * @param author What was known of its author.
      */
-    public record Archived(ChatMessage message, ChatContent content, ChatMessage edit, long seq, boolean deleted, Map<String, String> reactions)
+    public record Archived(ChatMessage message, ChatContent content, ChatMessage edit, long seq, boolean deleted, Map<String, String> reactions, AuthorStatus author)
     {
     }
 
@@ -219,7 +230,7 @@ public final class ChatCache
         {
             Map<String, String> reactions = new LinkedHashMap<>();
             folded.reactions.forEach((author, reaction) -> reactions.put(author.toString(), reaction));
-            archived.add(new Archived(folded.message, folded.content, folded.edit, folded.seq, folded.deleted, reactions));
+            archived.add(new Archived(folded.message, folded.content, folded.edit, folded.seq, folded.deleted, reactions, folded.author));
         }
 
         Map<String, UUID> read = new LinkedHashMap<>();
@@ -244,12 +255,12 @@ public final class ChatCache
         {
             for(Archived archived : snapshot.messages())
             {
-                if(archived == null || archived.message() == null)
+                if(archived == null || archived.message() == null || archived.author() == null)
                 {
                     continue;
                 }
 
-                Folded folded = new Folded(archived.message(), archived.content(), archived.seq());
+                Folded folded = new Folded(archived.message(), archived.content(), archived.seq(), archived.author());
                 folded.edit = archived.edit();
                 folded.deleted = archived.deleted();
                 if(archived.reactions() != null)
