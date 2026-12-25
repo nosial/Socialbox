@@ -57,25 +57,6 @@ public record ContactLink(PeerAddress address, ReachPass pass)
                 Arrays.copyOfRange(value, UUID_LENGTH, value.length), null));
     }
 
-    /**
-     * Returns whether a text is shaped like a contact link.
-     *
-     * @param text The text.
-     * @return True if it parses.
-     */
-    public static boolean isContactLink(String text)
-    {
-        try
-        {
-            parse(text);
-            return true;
-        }
-        catch(IllegalArgumentException e)
-        {
-            return false;
-        }
-    }
-
     @Override
     public String toString()
     {
