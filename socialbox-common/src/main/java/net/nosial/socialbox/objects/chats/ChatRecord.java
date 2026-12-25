@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.chats;
 
+import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.interfaces.SpaceRecordInterface;
 import net.nosial.socialbox.objects.Standing;
@@ -15,8 +16,9 @@ import java.util.List;
  * @param content The message's content, may be null.
  * @param standing The author's standing, beside every log entry and now and then beside what it writes, may be null.
  * @param pass The author's scoped pass for the space's thread, beside its standing, so members reach it while it is hidden. May be null.
+ * @param keys A secret for the account the entry gives a role or the space to, which only that account opens. May be null.
  */
-public record ChatRecord(ChatEntry entry, ChatMessage message, ChatContent content, Standing standing, ReachPass pass) implements SpaceRecordInterface
+public record ChatRecord(ChatEntry entry, ChatMessage message, ChatContent content, Standing standing, ReachPass pass, SealedKey keys) implements SpaceRecordInterface
 {
     /**
      * Creates a record without a standing.
@@ -27,7 +29,7 @@ public record ChatRecord(ChatEntry entry, ChatMessage message, ChatContent conte
      */
     public ChatRecord(ChatEntry entry, ChatMessage message, ChatContent content)
     {
-        this(entry, message, content, null, null);
+        this(entry, message, content, null, null, null);
     }
 
     /**
@@ -40,7 +42,7 @@ public record ChatRecord(ChatEntry entry, ChatMessage message, ChatContent conte
      */
     public ChatRecord(ChatEntry entry, ChatMessage message, ChatContent content, Standing standing)
     {
-        this(entry, message, content, standing, null);
+        this(entry, message, content, standing, null, null);
     }
 
     @Override
