@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.inbox;
 
+import net.nosial.socialbox.objects.contacts.SharedPass;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -35,11 +36,13 @@ import java.util.UUID;
  *                replace {@code from}.
  * @param standing The sender's standing as its home server signed it, which shows whose key signed the message once the
  *                 account is gone, may be null.
+ * @param passes Scoped passes of the other recipients in {@code to} and {@code cc} and of those replies go to, for this thread. They
+ *               never name a blind copied recipient.
  */
 public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, PeerAddress from, List<PeerAddress> to,
                       List<PeerAddress> cc, List<PeerAddress> bcc, String subject, long time, UUID inReplyToUuid, List<UUID> referenceUuids,
                       Map<String, Object> content, List<Shareable> items,
-                      List<MessageAlias> aliases, Standing standing)
+                      List<MessageAlias> aliases, Standing standing, List<SharedPass> passes)
 {
     /**
      * Normalizes the lists.
@@ -53,6 +56,7 @@ public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, 
         content = content == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(content));
         items = items == null ? List.of() : List.copyOf(items);
         aliases = aliases == null ? List.of() : List.copyOf(aliases);
+        passes = passes == null ? List.of() : List.copyOf(passes);
     }
 
     /**
@@ -76,7 +80,7 @@ public record Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, 
     public Message(InboxMessageType type, UUID messageUuid, UUID threadUuid, PeerAddress from, List<PeerAddress> to, List<PeerAddress> cc, List<PeerAddress> bcc,
                    String subject, long time, UUID inReplyToUuid, List<UUID> referenceUuids, Map<String, Object> content, List<Shareable> items, List<MessageAlias> aliases)
     {
-        this(type, messageUuid, threadUuid, from, to, cc, bcc, subject, time, inReplyToUuid, referenceUuids, content, items, aliases, null);
+        this(type, messageUuid, threadUuid, from, to, cc, bcc, subject, time, inReplyToUuid, referenceUuids, content, items, aliases, null, null);
     }
 
     /**
