@@ -99,7 +99,7 @@ public final class WriteBehind
         }
         catch(RuntimeException e)
         {
-            log.warn("Deferred write failed: {}", e.getMessage(), e);
+            log.error("Deferred write failed", e);
         }
     }
 
