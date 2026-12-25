@@ -9,7 +9,7 @@ import java.util.List;
  *
  * @param domain The server's domain.
  * @param capabilities The function sets it runs, as its server information lists them.
- * @param administrators The administrators its configuration names.
+ * @param administrators Its administrators, those its configuration names first.
  * @param accounts The active accounts, bots included.
  * @param pendingAccounts The registrations not finished yet.
  * @param disabledAccounts The disabled accounts.
@@ -21,9 +21,14 @@ import java.util.List;
  * @param chats The public group chats.
  * @param privateSpaces The private boards and group chats.
  * @param reports The reported subjects.
+ * @param registration Whether anyone may register; when off, invitation codes admit people.
+ * @param invitations Who besides the operator may create invitation codes: {@code operator}, {@code administrators} or
+ *                    {@code everyone}.
+ * @param blocks The accounts and domains the server blocks.
+ * @param registrationSet Whether an administrator set registration or who may invite, in place of the configuration.
  */
 public record ManagementServerInfo(String domain, List<String> capabilities, List<PeerAddress> administrators, long accounts, long pendingAccounts,
                                    long disabledAccounts, long bots, long sessions, long files, long fileBytes, long boards, long chats,
-                                   long privateSpaces, long reports)
+                                   long privateSpaces, long reports, boolean registration, String invitations, long blocks, boolean registrationSet)
 {
 }
