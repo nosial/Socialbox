@@ -1,5 +1,8 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.client.objects.TransparencyConflict;
 import net.nosial.socialbox.classes.cryptography.MerkleLog;
 import net.nosial.socialbox.classes.cryptography.Transparency;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -28,6 +31,7 @@ public final class TransparencyMethods extends AbstractMethods
 {
     public static final String HEADS = FunctionSet.CORE.collection("transparency");
     private static final long SHARE_INTERVAL = 600_000L;
+    private static final long COMPARE_INTERVAL = 86_400_000L;
     private static final int CHECK_ATTEMPTS = 3;
     private static final long CHECK_PAUSE = 50;
 
@@ -35,6 +39,8 @@ public final class TransparencyMethods extends AbstractMethods
     private final Set<String> unshared = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean sharing = new AtomicBoolean();
     private volatile long shared = System.currentTimeMillis();
+    private final Map<String, Long> compared = new ConcurrentHashMap<>();
+    private final Map<String, TransparencyConflict> conflicts = new ConcurrentHashMap<>();
 
     /**
      * Creates the method group.
@@ -79,6 +85,11 @@ public final class TransparencyMethods extends AbstractMethods
             {
                 this.remember(proof.head());
                 this.shareIfDue();
+                if(peer.domain().equals(this.client.getDomain()))
+                {
+                    this.compareIfDue(peer.domain());
+                }
+
                 return state;
             }
 
@@ -153,6 +164,99 @@ public final class TransparencyMethods extends AbstractMethods
     }
 
     /**
+     * Drops what this device saw of a domain whose server started over, since the new one keeps another history.
+     *
+     * @param domain The domain.
+     */
+    public void startOver(String domain)
+    {
+        this.seen.remove(domain);
+        this.unshared.remove(domain);
+        this.compared.remove(domain);
+        this.conflicts.remove(domain);
+    }
+
+    /**
+     * Returns the proof that a domain showed this account another history than it showed others.
+     *
+     * @param domain The domain.
+     * @return The two heads, null if none was found.
+     */
+    public TransparencyConflict conflict(String domain)
+    {
+        return this.conflicts.get(domain);
+    }
+
+    /**
+     * Compares a domain's history with the one other servers were shown, in the background and at most once a day, so nothing
+     * waits for it. Called for a contact's domain only once the home server delivered mail from it, since asking tells the home server
+     * that this account cares about the domain.
+     *
+     * @param domain The domain.
+     */
+    public void compareIfDue(String domain)
+    {
+        if(this.isDue(domain, COMPARE_INTERVAL))
+        {
+            Thread.ofVirtual().name("socialbox-transparency-compare").start(() -> this.compare(domain));
+        }
+    }
+
+    /**
+     * Compares a domain's history at once after a peer said it saw another one, unless that was just done.
+     *
+     * @param domain The domain.
+     * @return The proof that the domain showed two histories, null if there is none.
+     */
+    public TransparencyConflict compareAgain(String domain)
+    {
+        return this.isDue(domain, SHARE_INTERVAL) ? this.compare(domain) : this.conflict(domain);
+    }
+
+    /**
+     * Compares the head this account holds of a domain with the ones other servers hold. This account's own domain is
+     * compared with what the servers it is signed in to right now were shown, any other with what the home server was shown.
+     *
+     * @param domain The domain.
+     * @return The proof that the domain showed two histories, null if there is none.
+     */
+    public TransparencyConflict compare(String domain)
+    {
+        TransparencyHead held = this.known(domain);
+        if(held == null)
+        {
+            return this.conflict(domain);
+        }
+
+        this.compared.put(domain, System.currentTimeMillis());
+        for(SocialboxClient asked : domain.equals(this.client.getDomain()) ? this.client.connectedRemotes() : List.of(this.client))
+        {
+            try
+            {
+                TransparencyHead other = asked.call(StandardMethod.TRANSPARENCY_GET_HEAD, parameters("domain", domain), TransparencyHead.class);
+                if(other != null && domain.equals(other.domain()) && other.verifySignature() && this.client.getResolver().isTrustedKey(domain, other.hostKey()) &&
+                        this.client.getResolver().isTrustedKey(domain, held.hostKey()) && !this.isConsistent(held, other.size(), other.historyRoot()))
+                {
+                    this.conflicts.put(domain, new TransparencyConflict(held, other));
+                }
+            }
+            catch(RuntimeException ignored)
+            {
+                // No answer is no verdict, and the next comparison asks again
+            }
+        }
+
+        return this.conflict(domain);
+    }
+
+    private boolean isDue(String domain, long interval)
+    {
+        Long last = this.compared.get(domain);
+        return this.client.getSessionIdentity() != null && this.known(domain) != null && (last == null || System.currentTimeMillis() - last >= interval) &&
+                (!domain.equals(this.client.getDomain()) || !this.client.connectedRemotes().isEmpty());
+    }
+
+    /**
      * Remembers a transparency head for a domain if it is newer or larger than the one previously seen.
      * <p>
      * The method checks if a previously recorded head exists for the given domain and compares its size to the size
@@ -193,11 +297,16 @@ public final class TransparencyMethods extends AbstractMethods
                 {
                     TransparencyHead head = this.seen.get(domain);
                     this.unshared.remove(domain);
+                    if(head == null)
+                    {
+                        continue;
+                    }
+
                     // Merged with what another device shared meanwhile, so neither overwrites a newer head
                     this.client.sync().update(HEADS, domain, value ->
                     {
                         TransparencyHead current = value == null ? null : Codec.decode(Encoding.MSGPACK, value, TransparencyHead.class);
-                        return current != null && current.size() >= head.size() ? value : Codec.encode(Encoding.MSGPACK, head);
+                        return current != null && current.size() >= head.size() && this.client.getResolver().isTrustedKey(domain, current.hostKey()) ? value : Codec.encode(Encoding.MSGPACK, head);
                     });
                 }
 
@@ -286,6 +395,64 @@ public final class TransparencyMethods extends AbstractMethods
     }
 
     /**
+     * Returns whether a domain's history of some size and the one of a head it signed are one history. The domain has to
+     * prove it, and one that refuses to is not believed.
+     *
+     * @throws SocialboxException If the domain does not answer, which is no verdict.
+     */
+    public boolean isConsistent(TransparencyHead head, long size, byte[] root)
+    {
+        if(size == head.size())
+        {
+            return Arrays.equals(root, head.historyRoot());
+        }
+
+        long from = Math.min(size, head.size());
+        long to = Math.max(size, head.size());
+        try
+        {
+            List<byte[]> proof = List.of(this.client.originOf(head.domain()).call(StandardMethod.TRANSPARENCY_GET_CONSISTENCY, parameters("from", from, "to", to),
+                    byte[][].class));
+            return MerkleLog.verifyConsistency(from, to, size < head.size() ? root : head.historyRoot(), size < head.size() ? head.historyRoot() : root, proof);
+        }
+        catch(SocialboxException e)
+        {
+            if(e.is(StandardError.NOT_FOUND) || e.is(StandardError.RPC_INVALID_ARGUMENTS))
+            {
+                return false;
+            }
+
+            throw e;
+        }
+        catch(IllegalArgumentException e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Returns whether a head an override receipt carries was signed by its domain and fits the head this account holds of it. A
+     * smaller history never has a later time, so a receipt that was dated back contradicts what this account saw meanwhile.
+     *
+     * @param head The head, with a valid signature.
+     * @return True if it fits, or if this account never held a head of that domain. False if the domain does not answer, since
+     *         nothing shows then that its histories agree.
+     */
+    public boolean agrees(TransparencyHead head)
+    {
+        try
+        {
+            TransparencyHead held = this.known(head.domain());
+            return this.client.getResolver().wasTrustedKey(head.domain(), head.hostKey(), head.time()) && (held == null || (Transparency.isOrdered(held, head) &&
+                    this.isConsistent(held, head.size(), head.historyRoot())));
+        }
+        catch(SocialboxException e)
+        {
+            return false;
+        }
+    }
+
+    /**
      * Verifies the consistency of a domain's transparency history with the known history.
      * <p>
      * This method checks whether the `root` of the transparency log with the specified `size` matches
@@ -308,29 +475,7 @@ public final class TransparencyMethods extends AbstractMethods
             return null;
         }
 
-        boolean consistent;
-        if(size == known.size())
-        {
-            consistent = Arrays.equals(root, known.historyRoot());
-        }
-        else
-        {
-            long from = Math.min(size, known.size());
-            long to = Math.max(size, known.size());
-            try
-            {
-                List<byte[]> proof = List.of(this.client.originOf(domain).call(StandardMethod.TRANSPARENCY_GET_CONSISTENCY, parameters("from", from, "to", to),
-                        byte[][].class));
-                consistent = MerkleLog.verifyConsistency(from, to, size < known.size() ? root : known.historyRoot(), size < known.size() ?
-                        known.historyRoot() : root, proof);
-            }
-            catch(RuntimeException e)
-            {
-                consistent = false;
-            }
-        }
-
-        return consistent ? null : "The transparency history of " + domain + " that the sender says it saw does not fit the one this account holds, so the sender or " +
+        return this.isConsistent(known, size, root) ? null : "The transparency history of " + domain + " that the sender says it saw does not fit the one this account holds, so the sender or " +
                 domain + " is lying";
     }
 }
