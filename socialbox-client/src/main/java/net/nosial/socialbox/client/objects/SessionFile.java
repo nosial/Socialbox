@@ -2,7 +2,7 @@ package net.nosial.socialbox.client.objects;
 
 import net.nosial.socialbox.files.AuthKeyFile;
 import net.nosial.socialbox.enums.TransportType;
-import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
 import java.io.IOException;
@@ -20,48 +20,41 @@ import java.util.UUID;
  * (they open only the account's local archives, never its sync data or mail), so a restored session opens its local
  * history before, and without, reaching the server.
  * <p>
- * Only one client may use a session file at a time; two clients continuing the same session would reuse sequence
- * numbers and have their requests rejected as replays.
+ * It never holds the transport keys, so a copied file opens nothing that was recorded. Only one client may use a session file
+ * at a time. Restoring renews the session, which ends it for whoever used it before.
  *
  * @param address The address the session acts as, null when anonymous.
  * @param domain The server domain.
  * @param transport The transport the session used.
  * @param sessionUuid The session identifier.
- * @param clientToServerKey The client to server session key.
- * @param serverToClientKey The server to client session key.
- * @param seq The last sequence number the client used.
  * @param identityKey The session's signing private key string (or a server's host key), null when anonymous.
  * @param encryptionKey The session's key exchange private key string, null for anonymous and host sessions.
  * @param rootSecrets The root secrets of every generation, oldest first, null if not exported.
  * @param syncHeads The newest head the session saw of each sync collection, so a rolled back collection is noticed.
- * @param logHead The newest head of the account's own log the session saw, so a rolled back log is noticed.
+ * @param logPins The heads of the account's own log the session saw and since when, so a rolled back log is noticed.
  * @param clientName The client name.
  * @param clientVersion The client version.
  * @param archiveKeys The archive keys of the generations the session knew, oldest first (null where unknown); null if
  *                    not exported.
  * @param origin The address the account was created with, which its key derivations bind; null when it never moved.
- * @param clientKeyEpoch The epoch the client to server key belongs to.
- * @param serverKeyEpoch The epoch the server to client key belongs to.
  * @param boxKeys The private key strings of the newer keys the account's other sessions seal this session's key boxes to, oldest
  *                first. {@code encryptionKey} is the oldest one the session still needs.
  * @param vaults The vault secrets by generation, null if exported without root secrets.
  */
-public record SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
-                          byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
-                          List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
-                          String clientVersion, List<byte[]> archiveKeys, PeerAddress origin, long clientKeyEpoch, long serverKeyEpoch,
+public record SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, String identityKey, String encryptionKey,
+                          List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountPins logPins, String clientName,
+                          String clientVersion, List<byte[]> archiveKeys, PeerAddress origin,
                           List<String> boxKeys, Map<Long, byte[]> vaults)
 {
     /**
-     * Creates the session file of an account that never moved, with the keys the session started with.
+     * Creates the session file of an account that never moved.
      */
-    public SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, byte[] clientToServerKey,
-                       byte[] serverToClientKey, long seq, String identityKey, String encryptionKey,
-                       List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
+    public SessionFile(PeerAddress address, String domain, TransportType transport, UUID sessionUuid, String identityKey, String encryptionKey,
+                       List<byte[]> rootSecrets, Map<String, Long> syncHeads, AccountPins logPins, String clientName,
                        String clientVersion, List<byte[]> archiveKeys)
     {
-        this(address, domain, transport, sessionUuid, clientToServerKey, serverToClientKey, seq, identityKey, encryptionKey, rootSecrets, syncHeads,
-                logHead, clientName, clientVersion, archiveKeys, null, 0, 0, null, null);
+        this(address, domain, transport, sessionUuid, identityKey, encryptionKey, rootSecrets, syncHeads,
+                logPins, clientName, clientVersion, archiveKeys, null, null, null);
     }
 
     /**
@@ -71,9 +64,9 @@ public record SessionFile(PeerAddress address, String domain, TransportType tran
      */
     public SessionFile withoutArchiveKeys()
     {
-        return new SessionFile(this.address, this.domain, this.transport, this.sessionUuid, this.clientToServerKey, this.serverToClientKey,
-                this.seq, this.identityKey, this.encryptionKey, this.rootSecrets, this.syncHeads, this.logHead, this.clientName,
-                this.clientVersion, null, this.origin, this.clientKeyEpoch, this.serverKeyEpoch, this.boxKeys, this.vaults);
+        return new SessionFile(this.address, this.domain, this.transport, this.sessionUuid,
+                this.identityKey, this.encryptionKey, this.rootSecrets, this.syncHeads, this.logPins, this.clientName,
+                this.clientVersion, null, this.origin, this.boxKeys, this.vaults);
     }
 
     /**
