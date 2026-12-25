@@ -1,7 +1,9 @@
 package net.nosial.socialbox.objects.files;
 
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.shareables.MediaInfo;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -16,9 +18,16 @@ import java.util.UUID;
  * @param starred Whether the user starred it.
  * @param created When it was added (ms).
  * @param modified When it was last renamed, moved, trashed or restored (ms).
+ * @param refused The peers whose access was taken back, who are not granted it again by asking for the file.
  */
-public record FileEntry(FileReference reference, UUID folderUuid, MediaInfo media, Long trashed, boolean starred, long created, long modified)
+public record FileEntry(FileReference reference, UUID folderUuid, MediaInfo media, Long trashed, boolean starred, long created, long modified,
+                        List<PeerAddress> refused)
 {
+    public FileEntry
+    {
+        refused = refused == null ? List.of() : List.copyOf(refused);
+    }
+
     /**
      * An entry of a newly added plain file.
      *
@@ -29,7 +38,7 @@ public record FileEntry(FileReference reference, UUID folderUuid, MediaInfo medi
      */
     public static FileEntry of(FileReference reference, UUID folderUuid, long now)
     {
-        return new FileEntry(reference, folderUuid, null, null, false, now, now);
+        return new FileEntry(reference, folderUuid, null, null, false, now, now, List.of());
     }
 
     /**
