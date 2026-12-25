@@ -24,6 +24,7 @@ public final class MailFolder
     public static final String FLAG_FLAGGED = "flagged";
     public static final String FLAG_ANSWERED = "answered";
     public static final String FLAG_FORWARDED = "forwarded";
+    public static final String FLAG_RECEIPT = "receipt";
 
     /**
      * The prefix of the flag that records how an invitation or a notification's action was answered, for example
