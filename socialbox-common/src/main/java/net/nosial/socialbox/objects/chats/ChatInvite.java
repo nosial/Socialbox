@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The content of a {@code chats.invite} (and {@code chats.rekey}) inbox message, sealed to the invitee by the inbox.
+ * The content of a {@code chats.invite} inbox message, sealed to the invitee by the inbox.
  * What it carries depends on the type of chat.
  * <ul>
  *     <li>A direct chat carries its id and first key ({@code chat_uuid}, {@code key}, {@code epoch}).</li>
