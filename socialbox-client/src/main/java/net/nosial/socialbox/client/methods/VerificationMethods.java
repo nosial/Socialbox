@@ -2,6 +2,7 @@ package net.nosial.socialbox.client.methods;
 
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardMethod;
 
 public final class VerificationMethods extends AbstractMethods
@@ -20,13 +21,13 @@ public final class VerificationMethods extends AbstractMethods
      * Answers the password challenge. Once the second factors are done, a client holding the identity file adds the
      * session to the account log right away.
      *
-     * @param password The password, sent as the password authenticator.
+     * @param password The password, which is never sent. A signature with the key derived from it is.
      * @return True if correct, false if not.
      */
     public boolean passwordAuthentication(String password)
     {
         return this.continueSignIn(this.callAnswer(StandardMethod.VERIFICATION_AUTHENTICATE_PASSWORD,
-                parameters("password", this.client.authenticator(password))));
+                parameters("password", this.client.provePassword(StandardMethod.VERIFICATION_AUTHENTICATE_PASSWORD.getName(), password))));
     }
 
     /**
@@ -55,5 +56,36 @@ public final class VerificationMethods extends AbstractMethods
         }
 
         return accepted;
+    }
+
+    /**
+     * Answers the invitation step of a registration, which comes before every other step.
+     *
+     * @param code The invitation code.
+     * @return True if the code admits the account.
+     */
+    public boolean answerInvitation(String code)
+    {
+        return this.callAnswer(StandardMethod.VERIFICATION_ANSWER_INVITATION, parameters("code", code));
+    }
+
+    /**
+     * Answers an extension challenge (core section 11.1), or, with no answer, asks whether a task done elsewhere
+     * ({@link SessionFlag#VER_EXTERNAL_URL}) is finished.
+     *
+     * @param flag The extension challenge.
+     * @param answer The answer, null to ask about a task done elsewhere.
+     * @return True if the step is done.
+     * @throws IllegalArgumentException If the flag is not an extension challenge.
+     */
+    public boolean answerChallenge(SessionFlag flag, String answer)
+    {
+        if(!flag.isExtension())
+        {
+            throw new IllegalArgumentException(flag.getName() + " is not an extension challenge");
+        }
+
+        return this.callAnswer(StandardMethod.VERIFICATION_ANSWER_CHALLENGE, answer == null ? parameters("flag", flag.getName()) :
+                parameters("flag", flag.getName(), "answer", answer));
     }
 }
