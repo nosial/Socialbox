@@ -1,7 +1,6 @@
 package net.nosial.socialbox.objects.portable;
 
 import net.nosial.socialbox.classes.encoding.Capnp;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.exceptions.CryptographyException;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -74,7 +73,7 @@ public record MailFileInterface(PeerAddress recipient, String origin, long recei
      */
     public MessageSummary decodeSummary()
     {
-        return Capnp.decode(this.summary, MessageSummary.class, (int) ServerProperty.MAX_FRAME_SIZE.getMaximum());
+        return Capnp.decode(this.summary, MessageSummary.class, Capnp.MAX_UNPACKED);
     }
 
     /**
@@ -84,7 +83,7 @@ public record MailFileInterface(PeerAddress recipient, String origin, long recei
      */
     public Message decodeMessage()
     {
-        return Capnp.decode(this.message, Message.class, (int) ServerProperty.MAX_FRAME_SIZE.getMaximum());
+        return Capnp.decode(this.message, Message.class, Capnp.MAX_UNPACKED);
     }
 
     @Override
@@ -111,5 +110,11 @@ public record MailFileInterface(PeerAddress recipient, String origin, long recei
     public MailFileInterface withFiles(List<EmbeddedFile> files)
     {
         return new MailFileInterface(this.recipient, this.origin, this.received, this.summary, this.stamp, this.message, this.verified, this.exported, files, this.authors);
+    }
+
+    @Override
+    public MailFileInterface withAuthors(List<AuthorProof> authors)
+    {
+        return new MailFileInterface(this.recipient, this.origin, this.received, this.summary, this.stamp, this.message, this.verified, this.exported, this.files, authors);
     }
 }
