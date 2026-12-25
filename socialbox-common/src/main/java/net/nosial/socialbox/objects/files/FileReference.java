@@ -30,8 +30,9 @@ import java.util.UUID;
  * @param contentType The media type.
  * @param size The plaintext size.
  * @param chunkSize The plaintext size of every chunk but the last.
- * @param hash The hash of the whole plaintext. Whoever holds the key could seal other chunks, so a reader accepts a
- *             file only once its contents have this hash.
+ * @param hash The hash of the last chunk's plaintext, which holds the tail and the hash of every other chunk. Whoever holds
+ *             the key could seal other chunks, so a reader checks the last chunk against this hash and every other
+ *             chunk against the index.
  */
 public record FileReference(String location, UUID fileUuid, byte[] key, String name, String contentType, long size, int chunkSize, byte[] hash)
 {
@@ -93,7 +94,7 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
 
     /**
      * Returns whether the reference is well formed: every field present, a location that is an address, a key of the
-     * right length, a size that is not negative, a positive power of two for the chunk size and a hash.
+     * right length, a chunk size the format allows whose index fits the size, and a hash.
      *
      * @return True if well formed.
      */
@@ -101,7 +102,7 @@ public record FileReference(String location, UUID fileUuid, byte[] key, String n
     {
         return this.location != null && this.location.length() <= Validate.MAX_ADDRESS_LENGTH && this.address() != null && this.fileUuid != null && this.key != null &&
                 this.key.length == FileCryptography.KEY_LENGTH && Validate.text(this.name, MAX_NAME_LENGTH) && this.contentType != null &&
-                this.contentType.length() <= MAX_NAME_LENGTH && this.size >= 0 && this.chunkSize > 0 && Integer.bitCount(this.chunkSize) == 1 &&
+                this.contentType.length() <= MAX_NAME_LENGTH && FileCryptography.isAllowedChunkSize(this.chunkSize) && FileCryptography.indexFits(this.size, this.chunkSize) &&
                 this.hash != null && this.hash.length == Cryptography.HASH_LENGTH;
     }
 
