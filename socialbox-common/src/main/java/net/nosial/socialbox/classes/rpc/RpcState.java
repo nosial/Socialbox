@@ -1,9 +1,7 @@
 package net.nosial.socialbox.classes.rpc;
 
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.classes.encoding.Capabilities;
 import net.nosial.socialbox.classes.encoding.Capnp;
-import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpSchema;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpStruct;
 import net.nosial.socialbox.classes.encoding.capnp.FieldSchema;
@@ -11,7 +9,6 @@ import net.nosial.socialbox.classes.encoding.capnp.StructSchema;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
-import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import org.capnproto.AnyPointer;
 import org.capnproto.MessageBuilder;
 import org.capnproto.StructList;
@@ -25,11 +22,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public final class RpcState<C>
 {
+    private static final long MAX_ENVELOPE_BYTES = ProtocolConstant.MAX_FRAME_SIZE.getValue() - ProtocolConstant.MAX_FRAME_SIZE.getValue() / 16;
     private static final System.Logger LOG = System.getLogger(RpcState.class.getName());
 
     private final Target<C> bootstrap;
@@ -37,7 +37,6 @@ public final class RpcState<C>
     private final Runnable wake;
     private final Map<Integer, Question> questions = new HashMap<>();
     private final Map<Integer, Answer> answers = new HashMap<>();
-    // The errors of the last calls that failed, so a call pipelined on one fails with that error as Cap'n Proto says, not as unknown
     private final Map<Integer, Throwable> broken = new LinkedHashMap<>()
     {
         @Override
@@ -50,7 +49,6 @@ public final class RpcState<C>
     private final Map<Target<C>, Integer> exportIds = new IdentityHashMap<>();
     private final Map<Integer, Integer> imports = new HashMap<>();
     private final ArrayDeque<Reply> replies = new ArrayDeque<>();
-    private volatile long maxEnvelopeBytes = (long) ServerProperty.MAX_FRAME_SIZE.getMaximum() - ServerProperty.MAX_FRAME_SIZE.getMaximum() / 16;
     private final ArrayDeque<Outgoing> calls = new ArrayDeque<>();
     private final List<Runnable> failedWrites = new ArrayList<>(0);
     private int nextQuestion;
@@ -72,11 +70,6 @@ public final class RpcState<C>
         this.wake = wake == null ? () -> {} : wake;
     }
 
-    /**
-     * Something that answers calls.
-     *
-     * @param <C> The call context.
-     */
     @FunctionalInterface
     public interface Target<C>
     {
@@ -333,7 +326,7 @@ public final class RpcState<C>
      */
     public record Limits(int maxMessages, int maxAnswers, int maxQuestions, int maxImports, int maxExports, int maxOutbox)
     {
-        public static final Limits DEFAULT = new Limits((int) ProtocolConstant.MAX_MESSAGES.getValue(), 64, 256, 64, 64,
+        public static final Limits DEFAULT = new Limits(ProtocolConstant.MAX_MESSAGES.getInt(), 64, 256, 64, 64,
                 1024);
     }
 
@@ -363,6 +356,9 @@ public final class RpcState<C>
     {
         private final CompletableFuture<Results> results = new CompletableFuture<>();
         private List<Integer> resultExports = List.of();
+        private boolean returned;
+        // Set by a Finish that came before the Return: whether it releases the results' capabilities
+        private Boolean finished;
     }
 
     private static final class Export<C>
@@ -500,11 +496,6 @@ public final class RpcState<C>
      * parameter capabilities, creating an answer for the requested question, resolving the target, and
      * invoking the requested interface method.
      *
-     * If the call is malformed, the question cannot be registered, or target invocation fails, an
-     * exception return is enqueued and imported capabilities are released as appropriate. For successful
-     * calls, either immediate results are returned or deferred results are completed asynchronously and
-     * sent once available. Parameter capabilities are released unless retained by the received call.
-     *
      * @param call the Cap'n Proto call message containing the question id, target, interface id,
      * method id, parameters, and result routing information
      * @param context the connection or dispatch context to associate with the received call
@@ -521,6 +512,7 @@ public final class RpcState<C>
 
         CapnpStruct.Reader params = call.getStruct(Schema.CALL_PARAMS);
         List<Integer> capTable = this.importAll(params);
+        Supplier<Target<C>> target = this.resolve(call.getStruct(Schema.CALL_TARGET));
         Answer answer = this.newAnswer(questionId);
         if(answer == null)
         {
@@ -533,8 +525,7 @@ public final class RpcState<C>
         Results results;
         try
         {
-            Target<C> target = this.resolve(call.getStruct(Schema.CALL_TARGET));
-            results = target.call(call.getLong(Schema.CALL_INTERFACE_ID), (int) call.getLong(Schema.CALL_METHOD_ID),
+            results = target.get().call(call.getLong(Schema.CALL_INTERFACE_ID), (int) call.getLong(Schema.CALL_METHOD_ID),
                     received);
         }
         catch(RuntimeException e)
@@ -554,7 +545,6 @@ public final class RpcState<C>
         boolean releaseParamCaps = received.retained().isEmpty();
         if(!releaseParamCaps)
         {
-            // Release what the target did not keep; Return's releaseParamCaps stays false for what it did
             List<Integer> dropped = new ArrayList<>();
             for(int i = 0; i < capTable.size(); i++)
             {
@@ -604,13 +594,6 @@ public final class RpcState<C>
 
     /**
      * Handles a return message received for a previously issued question.
-     * <p>
-     * Resolves the matching pending question with returned content and imported
-     * capabilities, or completes it exceptionally when the return contains an
-     * exception, cancellation, or unsupported variant. If the question is no longer
-     * pending, sends a finish message when required so the peer can release the
-     * associated answer. Also releases parameter capabilities when instructed by
-     * the return message.
      *
      * @param message the return message containing the answer identifier, return variant, payload, capability-release flags, and finish requirements
      */
@@ -654,8 +637,6 @@ public final class RpcState<C>
             question.result.complete(new Returned(content, caps));
             if(!message.getBool(Schema.RETURN_NO_FINISH_NEEDED) && !question.held)
             {
-                // The results' capabilities are kept as imports, so the callee must not release them. Queued
-                // behind this side's calls, so calls already pipelined on the answer reach the peer before it
                 this.enqueueCall(builder -> writeFinish(builder, questionId, false));
             }
         }
@@ -674,12 +655,26 @@ public final class RpcState<C>
         }
     }
 
+    /**
+     * Handles a finish message received for a previously issued question.
+     *
+     * @param finish the finish message containing the answer identifier and whether to release the results' capabilities
+     */
     private void handleFinish(CapnpStruct.Reader finish)
     {
+        int questionId = (int) finish.getLong(Schema.FINISH_QUESTION_ID);
         Answer answer;
         synchronized(this)
         {
-            answer = this.answers.remove((int) finish.getLong(Schema.FINISH_QUESTION_ID));
+            answer = this.answers.get(questionId);
+            if(answer != null && !answer.returned)
+            {
+                // The call still runs or waits to go out, so it counts against the limit until its Return is written
+                answer.finished = finish.getBool(Schema.FINISH_RELEASE_RESULT_CAPS);
+                return;
+            }
+
+            this.answers.remove(questionId);
         }
 
         if(answer != null && finish.getBool(Schema.FINISH_RELEASE_RESULT_CAPS))
@@ -688,6 +683,11 @@ public final class RpcState<C>
         }
     }
 
+    /**
+     * Handles a release message received for a previously issued export.
+     *
+     * @param release the release message containing the export identifier and reference count
+     */
     private void handleRelease(CapnpStruct.Reader release)
     {
         int id = (int) release.getLong(Schema.RELEASE_ID);
@@ -708,6 +708,12 @@ public final class RpcState<C>
         }
     }
 
+    /**
+     * Handles an abort message received from the peer, failing all pending calls and preventing new ones.
+     *
+     * @param reason the abort message containing the exception reason
+     * @throws AbortException always
+     */
     private void handleAbort(CapnpStruct.Reader reason)
     {
         this.fail(toSocialboxException(reason));
@@ -715,9 +721,13 @@ public final class RpcState<C>
         throw new AbortException("The peer aborted: " + (text == null ? "" : text));
     }
 
+    /**
+     * Handles an unimplemented message received for a previously issued call.
+     *
+     * @param message the unimplemented message containing the question identifier
+     */
     private void handleUnimplemented(CapnpStruct.Reader message)
     {
-        // Only a call of ours can come back unimplemented in a way that matters
         if(message != null && message.which() == Schema.MESSAGE_CALL.discriminant())
         {
             Question question;
@@ -796,8 +806,6 @@ public final class RpcState<C>
                 }
                 catch(RuntimeException e)
                 {
-                    // Parameters that cannot be written fail this call alone. Its place in the envelope becomes a
-                    // Finish of a question the peer never saw, which it ignores
                     this.questions.remove(questionId);
                     this.failedWrites.add(() -> question.result.completeExceptionally(e));
                     writeFinish(builder, questionId, true);
@@ -931,7 +939,6 @@ public final class RpcState<C>
             this.failedWrites.clear();
         }
 
-        // Failed calls complete outside the lock, since what waits on them may call back into this state
         failed.forEach(Runnable::run);
         return packed;
     }
@@ -950,8 +957,9 @@ public final class RpcState<C>
     }
 
     /**
-     * Counts the waiting calls that may go in the envelope being built, up to the first that must wait. Runs under the
-     * lock.
+     * Returns how many of this side's calls may be sent in the next envelope, before one waits for its target's answer.
+     *
+     * @return The count.
      */
     private int sendableCalls()
     {
@@ -972,6 +980,9 @@ public final class RpcState<C>
     /**
      * Returns the unanswered question a call pipelines on, if it went out in an envelope before the one being built.
      * Runs under the lock.
+     *
+     * @param call The call.
+     * @return The question's result, or null if the call may be sent.
      */
     private CompletableFuture<Returned> waitingOn(Outgoing call)
     {
@@ -985,32 +996,30 @@ public final class RpcState<C>
     }
 
     /**
-     * A message of this side's own, with the question whose answer it pipelines on (-1 for none).
+     * An outgoing call waiting to be sent, with the question it pipelines on.
+     *
+     * @param after The question id it pipelines on, or -1 if none.
+     * @param write Writes the call message.
      */
     private record Outgoing(int after, Consumer<CapnpStruct.Builder> write)
     {
     }
 
     /**
-     * A message waiting to be sent, with about how many bytes it takes.
+     * A reply message waiting to be sent, with its expected size.
+     *
+     * @param write Writes the reply message.
+     * @param size The expected size of the reply message.
      */
     private record Reply(Consumer<CapnpStruct.Builder> write, long size)
     {
     }
 
     /**
-     * Sets the most bytes the messages of one envelope may take, so no envelope passes the peer's frame limit.
+     * Returns how many of the first waiting messages fit within the envelope size limit.
      *
-     * @param maxEnvelopeBytes The budget in bytes.
-     */
-    public void setMaxEnvelopeBytes(long maxEnvelopeBytes)
-    {
-        this.maxEnvelopeBytes = maxEnvelopeBytes;
-    }
-
-    /**
-     * Returns how many of the next messages fit in one envelope's byte budget, at least one. Replies go first and
-     * know their size; calls are small, since each method bounds its parameters.
+     * @param count How many to consider.
+     * @return How many fit.
      */
     private int withinBytes(int count)
     {
@@ -1024,7 +1033,7 @@ public final class RpcState<C>
             }
 
             total += reply.size();
-            if(index > 0 && total > this.maxEnvelopeBytes)
+            if(index > 0 && total > MAX_ENVELOPE_BYTES)
             {
                 return index;
             }
@@ -1166,19 +1175,14 @@ public final class RpcState<C>
     }
 
     /**
-     * Resolves the capability target described by the given Cap'n Proto target reader.
-     *
-     * The target may refer to an imported capability or to a promised answer with an
-     * optional pipeline transform path. Promised-answer targets wait for the referenced
-     * answer results before resolving the requested pipelined capability.
+     * Looks up the capability target described by the given Cap'n Proto target reader.
      *
      * @param target the serialized target descriptor to resolve
-     * @return the resolved capability target
-     * @throws SocialboxException if the target is missing, unsupported, unknown, has an
-     *         invalid or too-long pipeline path, refers to a failed promised answer, or
-     *         resolution is interrupted
+     * @return resolves the target; throws a SocialboxException if it is unknown, refers to a failed
+     *         promised answer, has no capability at that path, or the wait is interrupted
+     * @throws AbortException if the target is missing, unsupported or has a too-long pipeline path
      */
-    private Target<C> resolve(CapnpStruct.Reader target)
+    private Supplier<Target<C>> resolve(CapnpStruct.Reader target)
     {
         if(target == null)
         {
@@ -1193,10 +1197,13 @@ public final class RpcState<C>
                 Export<C> export = this.exports.get((int) target.getLong(Schema.TARGET_IMPORTED_CAP));
                 if(export == null)
                 {
-                    throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "Unknown capability");
+                    return () ->
+                    {
+                        throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "Unknown capability");
+                    };
                 }
 
-                return export.target;
+                return () -> export.target;
             }
         }
 
@@ -1222,8 +1229,8 @@ public final class RpcState<C>
             }
         }
 
-        Answer answer;
-        Throwable failed;
+        final Answer answer;
+        final Throwable failed;
         synchronized(this)
         {
             int questionId = promised == null ? -1 : (int) promised.getLong(Schema.PROMISED_QUESTION_ID);
@@ -1231,9 +1238,24 @@ public final class RpcState<C>
             failed = answer == null ? this.broken.get(questionId) : null;
         }
 
+        short[] pipeline = Arrays.copyOf(path, n);
+        return () -> this.await(answer, failed, pipeline);
+    }
+
+    /**
+     * Waits for the answer a call is pipelined on and returns the capability at its path.
+     *
+     * @param answer the answer, null if there is none
+     * @param failed what the call the answer belonged to failed with, or null
+     * @param path the path of pointer fields to the capability
+     * @return the capability
+     * @throws SocialboxException if the answer is unknown or failed, or holds no capability at that path
+     */
+    private Target<C> await(Answer answer, Throwable failed, short[] path)
+    {
         if(failed != null)
         {
-            Throwable cause = failed instanceof java.util.concurrent.CompletionException && failed.getCause() != null ? failed.getCause() : failed;
+            Throwable cause = failed instanceof CompletionException && failed.getCause() != null ? failed.getCause() : failed;
             throw cause instanceof RuntimeException runtime ? runtime : new SocialboxException(StandardError.RPC_BAD_REQUEST, "The call this one follows failed");
         }
 
@@ -1247,7 +1269,7 @@ public final class RpcState<C>
             // A pipelined call may arrive while the call it follows runs on another thread
             Results results = answer.results.get();
             @SuppressWarnings("unchecked")
-            Target<C> resolved = (Target<C>) results.pipeline(Arrays.copyOf(path, n));
+            Target<C> resolved = (Target<C>) results.pipeline(path);
             if(resolved == null)
             {
                 throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "No capability at that path");
@@ -1270,11 +1292,6 @@ public final class RpcState<C>
      * Imports all sender-hosted capability descriptors from the payload capability table and
      * records a reference for each imported capability.
      *
-     * If the payload is null or does not contain a capability table, an empty list is returned.
-     * Each descriptor must contain a sender-hosted capability id. Unsupported descriptor types
-     * cause the current operation to abort. Importing a new capability beyond the configured
-     * import limit also causes the current operation to abort.
-     *
      * @param payload the payload reader containing the capability table to import, or null
      * @return the list of imported sender-hosted capability ids, in descriptor order
      */
@@ -1292,7 +1309,6 @@ public final class RpcState<C>
             {
                 if(!descriptor.has(Schema.DESCRIPTOR_SENDER_HOSTED))
                 {
-                    // Socialbox peers export only hosted capabilities; promises and third parties are not used
                     throw this.abort("Unsupported capability descriptor");
                 }
 
@@ -1354,10 +1370,6 @@ public final class RpcState<C>
     /**
      * Writes the payload content using the supplied writer and records any capabilities exported
      * during the write operation.
-     *
-     * The method assigns export identifiers to newly encountered targets, increments reference
-     * counts for exported capabilities, writes the payload capability table when needed, and returns
-     * the list of export identifiers referenced by the payload.
      *
      * @param payload the payload builder to write content and capability table data into
      * @param writer the writer used to serialize payload content and report referenced capabilities
@@ -1421,7 +1433,6 @@ public final class RpcState<C>
             }
             catch(RuntimeException e)
             {
-                // Results that cannot be written fail their own call, not the envelope with every other answer in it
                 LOG.log(System.Logger.Level.WARNING, "Could not write the results of question " + questionId, e);
                 this.answers.remove(questionId);
                 writeExceptionReturn(builder, questionId, e);
@@ -1431,12 +1442,20 @@ public final class RpcState<C>
             message.setBool(Schema.RETURN_NO_FINISH_NEEDED, exported.isEmpty());
             if(exported.isEmpty())
             {
-                // No capability to pipeline on or release, so nothing waits for a Finish
                 this.answers.remove(questionId);
             }
             else
             {
                 answer.resultExports = exported;
+                answer.returned = true;
+                if(answer.finished != null)
+                {
+                    this.answers.remove(questionId);
+                    if(answer.finished)
+                    {
+                        this.releaseExports(exported);
+                    }
+                }
             }
         };
     }
@@ -1456,10 +1475,6 @@ public final class RpcState<C>
     /**
      * Writes an exception return message for the specified question to the provided
      * Cap'n Proto struct builder.
-     *
-     * The generated return message records the answer identifier, marks parameter
-     * capabilities for release, indicates that no finish message is needed, and
-     * serializes the supplied error into the return exception field.
      *
      * @param builder the struct builder used to initialize and populate the return message
      * @param questionId the identifier of the question associated with the exception return
@@ -1505,11 +1520,6 @@ public final class RpcState<C>
 
     /**
      * Writes the specified target reference into the provided Cap'n Proto struct builder.
-     *
-     * The target is encoded according to its reference type. Imported capabilities are
-     * written as imported-cap targets, while promised-answer references initialize the
-     * promised-answer target structure and write the question id and pointer-field
-     * transform path.
      *
      * @param builder the struct builder to receive the encoded target data
      * @param target the reference target to encode
@@ -1602,11 +1612,6 @@ public final class RpcState<C>
         return Capnp.pack(builder);
     }
 
-    /**
-     * Writes an error as the results of a refused call, so the error keeps its code and data. Returns null for a call
-     * whose results this side cannot write (an unknown method, a bootstrap), which is then refused with an RPC
-     * exception, see {@link #writeException}.
-     */
     @FunctionalInterface
     public interface ErrorResults
     {
@@ -1798,10 +1803,6 @@ public final class RpcState<C>
         static final long TYPE_OVERLOADED = EXCEPTION_TYPE.enumSchema().enumerants().indexOf("overloaded");
         static final long TYPE_DISCONNECTED = EXCEPTION_TYPE.enumSchema().enumerants().indexOf("disconnected");
         static final long TYPE_UNIMPLEMENTED = EXCEPTION_TYPE.enumSchema().enumerants().indexOf("unimplemented");
-
-        private Schema()
-        {
-        }
 
         private static StructSchema struct(String name)
         {
