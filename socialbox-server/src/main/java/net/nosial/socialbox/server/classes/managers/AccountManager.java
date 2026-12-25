@@ -31,7 +31,6 @@ public final class AccountManager
     private static final Cache<UUID, Optional<AccountRow>> CACHE = Caches.create();
     private static final Cache<String, Optional<UUID>> USERNAME_CACHE = Caches.create();
 
-
     /**
      * Creates a pending account.
      *
@@ -43,13 +42,10 @@ public final class AccountManager
      */
     public static AccountRow createAccount(String username, TypedKey accountKey, TypedKey registrationKey)
     {
-        // Usernames are stored folded to lower case, as addresses compare them
         username = username.toLowerCase(Locale.ROOT);
         UUID uuid = Uuids.generate();
         long now = System.currentTimeMillis();
-        // Bots are recognizable by their username alone; the flag repeats it for listings
         String flags = PeerAddress.isBotUsername(username) ? PeerFlag.BOT.name() : "";
-        // Nobody finds an account it did not show itself to, except a bot, which exists to be found
         DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key, block_salt) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
                 AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username),

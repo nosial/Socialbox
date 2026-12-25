@@ -112,27 +112,4 @@ public class AdmissionTest
             assertEquals("inner", Admission.admit(() -> Admission.admit(() -> "inner")));
         }
     }
-
-    @Test
-    public void testWaitingGivesTheSlotBack() throws InterruptedException
-    {
-        Admission.admit(() -> Admission.whileWaiting(() ->
-        {
-            try(Held ignored = new Held(SLOTS))
-            {
-                assertThrows(SocialboxException.class, () -> Admission.admit(() -> "refused"));
-            }
-            catch(InterruptedException e)
-            {
-                throw new AssertionError(e);
-            }
-
-            return null;
-        }));
-
-        try(Held ignored = new Held(SLOTS))
-        {
-            assertThrows(SocialboxException.class, () -> Admission.admit(() -> "refused"));
-        }
-    }
 }

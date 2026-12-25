@@ -76,32 +76,4 @@ public final class Admission
             semaphore.release();
         }
     }
-
-    /**
-     * Gives the current slot back while waiting (a long poll), and takes one again afterwards. Waiting for the slot
-     * again is not refused, because the request was admitted and only has to answer.
-     *
-     * @param wait The wait.
-     * @param <T> The result type.
-     * @return The wait's result.
-     */
-    public static <T> T whileWaiting(Supplier<T> wait)
-    {
-        if(!HOLDING.orElse(false))
-        {
-            return wait.get();
-        }
-
-        Semaphore semaphore = permits();
-        semaphore.release();
-        try
-        {
-            return ScopedValue.where(HOLDING, false).call(wait::get);
-        }
-        finally
-        {
-            semaphore.acquireUninterruptibly();
-        }
-    }
-
 }
