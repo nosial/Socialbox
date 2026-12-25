@@ -52,9 +52,6 @@ public record ChatFileInterface(String chat, ChatType type, List<Signed> message
         files = files == null ? List.of() : List.copyOf(files);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public String mime()
     {
@@ -70,12 +67,9 @@ public record ChatFileInterface(String chat, ChatType type, List<Signed> message
     public static ChatContent contentOf(Signed signed)
     {
         byte[] bytes = signed.editContent() != null ? signed.editContent() : signed.content();
-        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, ChatContent.class, (int) net.nosial.socialbox.enums.ServerProperty.MAX_FRAME_SIZE.getMaximum());
+        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, ChatContent.class, Capnp.MAX_UNPACKED);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public boolean check()
     {
@@ -117,12 +111,15 @@ public record ChatFileInterface(String chat, ChatType type, List<Signed> message
         return this.files.stream().allMatch(EmbeddedFile::isWellFormed);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public ChatFileInterface withFiles(List<EmbeddedFile> files)
     {
         return new ChatFileInterface(this.chat, this.type, this.messages, this.authors, files, this.exported);
+    }
+
+    @Override
+    public ChatFileInterface withAuthors(List<AuthorProof> authors)
+    {
+        return new ChatFileInterface(this.chat, this.type, this.messages, authors, this.files, this.exported);
     }
 }
