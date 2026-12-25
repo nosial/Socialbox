@@ -2,23 +2,24 @@ package net.nosial.socialbox.server.classes.protocol;
 
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.exceptions.CryptographyException;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.server.classes.stores.TransientStore;
 import net.nosial.socialbox.server.classes.Admission;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.Protocol;
-import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.classes.protocol.Transcript;
+import net.nosial.socialbox.enums.EnvelopeType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Standing;
+import net.nosial.socialbox.objects.protocol.ClientFinish;
 import net.nosial.socialbox.objects.protocol.Envelope;
 import net.nosial.socialbox.objects.protocol.EnvelopeHeader;
+import net.nosial.socialbox.objects.protocol.FinishResult;
 import net.nosial.socialbox.objects.protocol.SealedEnvelope;
 import net.nosial.socialbox.server.classes.UpdateHub;
 import net.nosial.socialbox.server.classes.Federation;
+import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.classes.managers.SessionKeyManager;
 import net.nosial.socialbox.server.classes.managers.SessionManager;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
@@ -26,16 +27,20 @@ import net.nosial.socialbox.server.classes.rpc.SessionRpc;
 import net.nosial.socialbox.classes.rpc.RpcMethods;
 import net.nosial.socialbox.classes.rpc.RpcState;
 import net.nosial.socialbox.classes.encoding.Capnp;
+import net.nosial.socialbox.server.classes.transport.Errors;
 import net.nosial.socialbox.server.interfaces.ConnectionInterface;
 import net.nosial.socialbox.server.objects.PendingHandshake;
 import net.nosial.socialbox.server.objects.SessionRow;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
 import java.util.Map;
 
 public final class EnvelopeProcessor
 {
+    private static final Logger log = LoggerFactory.getLogger(EnvelopeProcessor.class);
+
     /**
      * Processes an envelope.
      *
@@ -48,7 +53,7 @@ public final class EnvelopeProcessor
      */
     public static SealedEnvelope process(SealedEnvelope envelope, TransportType transport, ConnectionInterface connection, InetAddress remote)
     {
-        if(envelope.payload().length > Configuration.getLimitsConfiguration().get(ServerProperty.MAX_FRAME_SIZE))
+        if(envelope.payload().length > ProtocolConstant.MAX_FRAME_SIZE.getValue())
         {
             throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The envelope is too large");
         }
@@ -61,24 +66,29 @@ public final class EnvelopeProcessor
 
         return Admission.admit(() -> switch(header.type())
         {
-            case FINISH -> finish(envelope, transport);
+            case FINISH -> finish(envelope);
             case MESSAGES -> request(envelope, transport, connection, remote);
         });
     }
 
     /**
-     * Finishes a handshake. It verifies the identity's signature over the transcript and creates the session.
+     * Finishes a handshake. It opens the finish, verifies who the client is and creates or renews the session. Once the
+     * finish opened, a refusal is sealed like the session would be, so nobody on the path learns whether a name exists.
      *
      * @param sealed The envelope.
-     * @param transport The transport.
-     * @return The answering envelope with the session information.
+     * @return The answering envelope with the session information, or why there is no session.
      */
-    private static SealedEnvelope finish(SealedEnvelope sealed, TransportType transport)
+    private static SealedEnvelope finish(SealedEnvelope sealed)
     {
         EnvelopeHeader header = sealed.header();
         PendingHandshake handshake = HandshakeManager.get(header.sessionUuid());
         if(handshake == null)
         {
+            if(SessionManager.getSession(header.sessionUuid()) != null)
+            {
+                throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "The handshake was already finished");
+            }
+
             throw new SocialboxException(StandardError.SESSION_NOT_FOUND, "Unknown or expired handshake");
         }
 
@@ -89,20 +99,38 @@ public final class EnvelopeProcessor
         }
 
         requireCurrent(header);
-        if(handshake.hello().identityKey() != null &&
-                !Cryptography.verify(handshake.hello().identityKey(), Transcript.finishSignatureInput(handshake.transcript()), envelope.signature()))
-        {
-            throw new SocialboxException(StandardError.INVALID_SIGNATURE, "The finish is not signed by the identity key");
-        }
-
         if(!HandshakeManager.complete(handshake))
         {
-            throw new SocialboxException(StandardError.SESSION_NOT_FOUND, "The handshake was already finished");
+            throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "The handshake was already finished");
         }
 
-        SessionRow session = SessionEstablisher.establish(handshake);
-        TransientStore.barrier();
-        return SessionRpc.of(session).seal(Capnp.encode(SessionManager.toInformation(session)));
+        FinishResult result;
+        try
+        {
+            PendingHandshake finished = handshake.finished(Capnp.decode(envelope.body(), ClientFinish.class, ProtocolConstant.MAX_FRAME_SIZE.getInt()));
+            HandshakeManager.verify(finished);
+            SessionRow session = SessionEstablisher.establish(finished);
+            TransientStore.barrier();
+            result = new FinishResult(SessionManager.toInformation(session), null);
+        }
+        catch(RuntimeException e)
+        {
+            // Every code of a refusal is kept, also those that otherwise only travel as transport errors
+            SocialboxException error = e instanceof SocialboxException refusal ? refusal : Errors.rpc(e);
+            if(error.getError() == StandardError.INTERNAL_SERVER_ERROR)
+            {
+                log.error("Failed to finish a handshake", e);
+                error = new SocialboxException(StandardError.INTERNAL_SERVER_ERROR, "Internal server error");
+            }
+            else
+            {
+                log.debug("Refused handshake {}: {} {}", header.sessionUuid(), error.getError(), error.getMessage());
+            }
+
+            result = new FinishResult(null, new FinishResult.Failure(error.getError().getCode(), error.getMessage(), error.getData()));
+        }
+
+        return Envelope.seal(EnvelopeHeader.now(EnvelopeType.FINISH, header.sessionUuid(), 1), handshake.keys().serverToClient(), Capnp.encode(result));
     }
 
     /**
@@ -120,6 +148,11 @@ public final class EnvelopeProcessor
         SessionRow session = SessionManager.getSession(header.sessionUuid());
         if(session == null)
         {
+            if(HandshakeManager.get(header.sessionUuid()) != null)
+            {
+                throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "The handshake is not finished");
+            }
+
             throw new SocialboxException(StandardError.SESSION_NOT_FOUND, "Unknown session");
         }
 
@@ -128,21 +161,22 @@ public final class EnvelopeProcessor
             throw new SocialboxException(StandardError.SESSION_EXPIRED, "The session expired or was closed");
         }
 
-        Envelope envelope = open(sealed, session.getKeys().clientToServer());
-        requireCurrent(header);
-
-        if(session.getIdentityKey() != null &&
-                !Cryptography.verify(session.getIdentityKey(), Envelope.requestSignatureInput(envelope.headerBytes(), envelope.body()), envelope.signature()))
+        if(session.getClientKey().isDeleted(header.seq()))
         {
-            throw new SocialboxException(StandardError.INVALID_SIGNATURE, "The request is not signed by the session's identity key");
+            throw new SocialboxException(StandardError.SESSION_EXPIRED, "The session moved past the keys of this envelope");
         }
+
+        Envelope envelope = open(sealed, transportKey(session, header.seq()));
+        requireCurrent(header);
 
         if(!session.getReplayWindow().accept(header.seq()))
         {
             return refuseReplay(session, header, envelope);
         }
 
+        session.getClientKey().advance(header.seq());
         SessionManager.reserveClientSeq(session, header.seq());
+        SessionManager.confirm(session);
         SessionManager.touchSession(session);
         if(session.getAccountUuid() != null && session.getIdentityKey() != null)
         {
@@ -154,7 +188,7 @@ public final class EnvelopeProcessor
             connection.attach(session);
         }
 
-        if(session.isExternal() && !session.isHost() && System.currentTimeMillis() >= session.getStandingExpires())
+        if(isStandingDue(session))
         {
             refreshStanding(session);
         }
@@ -181,6 +215,7 @@ public final class EnvelopeProcessor
     private static SealedEnvelope refuseReplay(SessionRow session, EnvelopeHeader header, Envelope envelope)
     {
         boolean seen = session.getReplayWindow().wasSeen(header.seq());
+        log.debug("Refused envelope {} of session {}, which is {}", header.seq(), session.getUuid(), seen ? "a replay" : "too old");
         String message = seen ? "The envelope was already received" : "The request is older than the replay window and did not run";
         Map<String, Object> data = Map.of("reason", seen ? "seen" : "stale", "highest", session.getReplayWindow().getHighest());
         byte[] refusals = RpcState.refuseAll(SessionRpc.read(envelope.body()), new SocialboxException(StandardError.REPLAY_DETECTED, message, data),
@@ -194,8 +229,20 @@ public final class EnvelopeProcessor
     }
 
     /**
+     * Returns whether a session of another domain must be confirmed again before it is served.
+     *
+     * @param session The session.
+     * @return True once its standing or host key check ran out; never for this server's own accounts and operator.
+     */
+    public static boolean isStandingDue(SessionRow session)
+    {
+        return session.isExternal() && !ServerIdentity.isLocal(session.getAddress()) && System.currentTimeMillis() >= session.getStandingExpires();
+    }
+
+    /**
      * Re-confirms a remote peer session with the user's home server and account log, closing the session if the user
-     * is no longer in good standing or the session was revoked.
+     * is no longer in good standing or the session was revoked. A session of another server is closed once its host key
+     * is no longer trusted.
      *
      * @param session The session.
      */
@@ -203,18 +250,33 @@ public final class EnvelopeProcessor
     {
         try
         {
+            if(session.isHost())
+            {
+                if(!Federation.isTrustedHostKey(session.getAddress().domain(), session.getIdentityKey()))
+                {
+                    log.debug("The host key of session {} is no longer trusted for {}", session.getUuid(), session.getAddress().domain());
+                    SessionManager.closeSession(session);
+                    throw new SocialboxException(StandardError.SESSION_EXPIRED, "The session's host key is no longer trusted");
+                }
+
+                session.setStandingExpires(System.currentTimeMillis() + Configuration.getLimitsConfiguration().get(ProtocolConstant.MAX_STANDING_LIFETIME));
+                SessionManager.updateSession(session);
+                return;
+            }
+
             Standing standing;
             try
             {
-                standing = Federation.requireRemoteSession(session.getAddress(), session.getIdentityKey());
+                standing = Federation.requireRemoteSession(session.getAddress(), session.getIdentityKey(), session.getVisit());
             }
             catch(SocialboxException e)
             {
-                if(e.getError() != StandardError.STANDING_INVALID && e.getError() != StandardError.SESSION_NOT_ACTIVE)
+                if(e.getError() != StandardError.STANDING_INVALID && e.getError() != StandardError.SESSION_NOT_ACTIVE && e.getError() != StandardError.FORBIDDEN)
                 {
                     throw e;
                 }
 
+                log.debug("Session {} lost its standing: {} {}", session.getUuid(), e.getError(), e.getMessage());
                 SessionManager.closeSession(session);
                 throw new SocialboxException(StandardError.SESSION_EXPIRED, "The home server no longer vouches for this session");
             }
@@ -247,6 +309,18 @@ public final class EnvelopeProcessor
             return Envelope.open(sealed, key);
         }
         catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            throw new SocialboxException(StandardError.CRYPTOGRAPHIC_ERROR, "The envelope does not authenticate");
+        }
+    }
+
+    private static byte[] transportKey(SessionRow session, long seq)
+    {
+        try
+        {
+            return session.getClientKey().at(seq);
+        }
+        catch(CryptographyException e)
         {
             throw new SocialboxException(StandardError.CRYPTOGRAPHIC_ERROR, "The envelope does not authenticate");
         }
