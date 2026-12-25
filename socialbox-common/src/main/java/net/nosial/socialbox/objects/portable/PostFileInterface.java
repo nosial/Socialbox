@@ -3,7 +3,6 @@ package net.nosial.socialbox.objects.portable;
 import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
@@ -67,7 +66,7 @@ public record PostFileInterface(BoardAddress board, boolean secret, List<Signed>
     public static BoardContent contentOf(Signed signed)
     {
         byte[] bytes = signed.editContent() != null ? signed.editContent() : signed.content();
-        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, BoardContent.class, (int) ServerProperty.MAX_FRAME_SIZE.getMaximum());
+        return bytes == null || bytes.length == 0 ? null : Capnp.decode(bytes, BoardContent.class, Capnp.MAX_UNPACKED);
     }
 
     @Override
@@ -115,5 +114,11 @@ public record PostFileInterface(BoardAddress board, boolean secret, List<Signed>
     public PostFileInterface withFiles(List<EmbeddedFile> files)
     {
         return new PostFileInterface(this.board, this.secret, this.items, this.authors, files, this.exported);
+    }
+
+    @Override
+    public PostFileInterface withAuthors(List<AuthorProof> authors)
+    {
+        return new PostFileInterface(this.board, this.secret, this.items, authors, this.files, this.exported);
     }
 }
