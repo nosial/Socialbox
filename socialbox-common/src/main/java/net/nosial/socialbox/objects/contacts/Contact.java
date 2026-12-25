@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.contacts;
 
 import net.nosial.socialbox.enums.contacts.ContactTrust;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
@@ -13,10 +14,7 @@ import java.util.List;
  *
  * @param address The peer.
  * @param accountKey The pinned account key.
- * @param logSeq The seq of the newest log head seen.
- * @param logHash The hash of that head.
- * @param pinned When this device first saw that head (ms, its own clock). A recovery branch must be signed no earlier
- *               than the override window before it, so a backdated one cannot replace a head pinned long ago.
+ * @param pins The heads of the peer's log this account saw and since when, with its recovery key. Null until it was seen.
  * @param trust The trust.
  * @param displayName The name the user gave the contact, may be null.
  * @param notes The user's notes, may be null.
@@ -25,9 +23,12 @@ import java.util.List;
  * @param verified When the user verified the account key, 0 if never.
  * @param accountId The peer's account id, null until its log was seen with it.
  * @param addresses Every address the peer held before its current one, oldest first.
+ * @param replaced When this account learned that another account holds the address, so this one is gone; 0 otherwise.
+ * @param gone When this account learned that nobody holds the address any more; 0 otherwise. The server was shown a head of
+ *             the account's log and still did not find it, where an account that is only hidden would have answered.
  */
-public record Contact(PeerAddress address, TypedKey accountKey, long logSeq, byte[] logHash, long pinned, ContactTrust trust, String displayName, String notes, long added,
-                      long updated, long verified, byte[] accountId, List<PeerAddress> addresses)
+public record Contact(PeerAddress address, TypedKey accountKey, AccountPins pins, ContactTrust trust, String displayName, String notes, long added,
+                      long updated, long verified, byte[] accountId, List<PeerAddress> addresses, long replaced, long gone)
 {
     /**
      * Normalizes a missing address history to an empty one.
@@ -38,10 +39,59 @@ public record Contact(PeerAddress address, TypedKey accountKey, long logSeq, byt
     }
 
     /**
+     * Creates a contact that was not replaced.
+     */
+    public Contact(PeerAddress address, TypedKey accountKey, AccountPins pins, ContactTrust trust, String displayName, String notes, long added,
+                   long updated, long verified, byte[] accountId, List<PeerAddress> addresses)
+    {
+        this(address, accountKey, pins, trust, displayName, notes, added, updated, verified, accountId, addresses, 0, 0);
+    }
+
+    /**
+     * Returns the seq of the newest log head seen.
+     *
+     * @return The seq, 0 if the log was not seen.
+     */
+    public long logSeq()
+    {
+        return this.pins == null ? 0 : this.pins.head().seq();
+    }
+
+    /**
+     * Returns the hash of the newest log head seen.
+     *
+     * @return The hash, null if the log was not seen.
+     */
+    public byte[] logHash()
+    {
+        return this.pins == null ? null : this.pins.head().hash();
+    }
+
+    /**
+     * Returns whether the contact's account no longer exists, whether or not another one holds its address.
+     *
+     * @return True if it is gone.
+     */
+    public boolean isGone()
+    {
+        return this.gone != 0 || this.isReplaced();
+    }
+
+    /**
+     * Returns whether another account holds the address now.
+     *
+     * @return True if the contact's account is gone.
+     */
+    public boolean isReplaced()
+    {
+        return this.replaced != 0;
+    }
+
+    /**
      * Creates a contact whose account id is not known yet and that never moved.
      */
-    public Contact(PeerAddress address, TypedKey accountKey, long logSeq, byte[] logHash, long pinned, ContactTrust trust, String displayName, String notes, long added, long updated, long verified)
+    public Contact(PeerAddress address, TypedKey accountKey, AccountPins pins, ContactTrust trust, String displayName, String notes, long added, long updated, long verified)
     {
-        this(address, accountKey, logSeq, logHash, pinned, trust, displayName, notes, added, updated, verified, null, null);
+        this(address, accountKey, pins, trust, displayName, notes, added, updated, verified, null, null);
     }
 }
