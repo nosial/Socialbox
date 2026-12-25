@@ -67,10 +67,10 @@ public record P2pConfiguration(List<String> stunUrls, List<String> turnUrls, Str
         }
 
         return new P2pConfiguration(urls(Configuration.getList("p2p.stun_urls"), "stun:", "stuns:"), turn, secret, apiUrl, apiUrl.isEmpty() ? "" : apiToken,
-                Math.clamp(Configuration.getLong("p2p.turn_ttl"), MIN_TURN_TTL, MAX_TURN_TTL),
-                Math.clamp(Configuration.getInt("p2p.mailbox_max"), 16, MAX_MAILBOX),
-                Math.clamp(Configuration.getInt("p2p.max_call_sessions_per_network"), 1, 10_000),
-                Math.clamp(Configuration.getInt("p2p.max_call_sessions_per_account"), 1, 64));
+                Configuration.getLong("p2p.turn_ttl", MIN_TURN_TTL, MAX_TURN_TTL),
+                Configuration.getInt("p2p.mailbox_max", 16, MAX_MAILBOX),
+                Configuration.getInt("p2p.max_call_sessions_per_network", 1, 10_000),
+                Configuration.getInt("p2p.max_call_sessions_per_account", 1, 64));
     }
 
     /**
