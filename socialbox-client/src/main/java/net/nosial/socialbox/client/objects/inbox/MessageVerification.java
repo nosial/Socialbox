@@ -8,7 +8,8 @@ import net.nosial.socialbox.objects.cryptography.TypedKey;
  * @param status The outcome.
  * @param reason Why it is not verified, null when verified.
  * @param signer The session key that signed the stamp, null if none could be read.
- * @param logSeq The seq of the sender's log head it was checked against, -1 if not checked.
+ * @param logSeq The seq of the sender's log head it was checked against, -1 if not checked. An invalid message with one is
+ *               signed by a key that the account created at the address since does not have.
  */
 public record MessageVerification(Status status, String reason, TypedKey signer, long logSeq)
 {
@@ -37,6 +38,24 @@ public record MessageVerification(Status status, String reason, TypedKey signer,
          * decide.
          */
         KEY_CHANGED,
+
+        /**
+         * Another account holds the sender's address than the one seen there before: that one was deleted, not moved.
+         * It is not a key change, and the sender is a stranger until the user takes it as the contact.
+         */
+        ACCOUNT_REPLACED,
+
+        /**
+         * The sender's account cannot be found, so nothing shows any more who sent it. The account was deleted, or it is
+         * hidden and never signed this. Clients show the text and say so, and load no attachments, links or buttons of it.
+         */
+        ACCOUNT_GONE,
+
+        /**
+         * Opening the message showed that the sender's account signed it and is gone now, by the standing inside it.
+         * Clients show it as genuine and say that the account is gone.
+         */
+        DELETED,
 
         /**
          * This account holds evidence that a server showed it two account logs, or a domain two transparency histories,
