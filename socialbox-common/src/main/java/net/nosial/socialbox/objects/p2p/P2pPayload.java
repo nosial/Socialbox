@@ -1,11 +1,15 @@
 package net.nosial.socialbox.objects.p2p;
 
+import net.nosial.socialbox.annotations.ClientSide;
+import net.nosial.socialbox.classes.encoding.Capnp;
+import net.nosial.socialbox.interfaces.EncodedInterface;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.enums.cryptography.Algorithm;
 import net.nosial.socialbox.enums.p2p.P2pMediaType;
 import net.nosial.socialbox.enums.p2p.P2pSignalType;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,10 +28,11 @@ import java.util.UUID;
  * @param sframeKey The sender's SFrame key ({@code key}).
  * @param forward A forwarding step ({@code forward}).
  * @param reason Why a call or ring ended, as the user wrote or the client chose.
+ * @param encoded The bytes it was read from, null for a payload made here.
  */
 public record P2pPayload(List<P2pMediaType> media, TypedKey callKey, UUID sessionUuid, String sdp, List<String> candidates,
                          P2pCallSettings settings, P2pControl control, P2pCapacity capacity, P2pMediaState state,
-                         P2pSframeKey sframeKey, P2pForward forward, String reason)
+                         P2pSframeKey sframeKey, P2pForward forward, String reason, @ClientSide byte[] encoded) implements EncodedInterface
 {
     public static final int MAX_MEDIA = 8;
     public static final int MAX_SDP = 32_768;
@@ -42,6 +47,28 @@ public record P2pPayload(List<P2pMediaType> media, TypedKey callKey, UUID sessio
     {
         media = media == null ? List.of() : List.copyOf(media);
         candidates = candidates == null ? List.of() : List.copyOf(candidates);
+    }
+
+    /**
+     * Creates a payload made here.
+     *
+     * @param media The media a device offers or sends.
+     * @param callKey The device's key encapsulation key for this call.
+     * @param sessionUuid The device's session at a group call's origin.
+     * @param sdp A WebRTC session description.
+     * @param candidates ICE candidates.
+     * @param settings A group call's settings.
+     * @param control A moderator's action.
+     * @param capacity What the device sends and forwards.
+     * @param state The device's own media.
+     * @param sframeKey The sender's SFrame key.
+     * @param forward A forwarding step.
+     * @param reason Why a call or ring ended.
+     */
+    public P2pPayload(List<P2pMediaType> media, TypedKey callKey, UUID sessionUuid, String sdp, List<String> candidates, P2pCallSettings settings,
+                      P2pControl control, P2pCapacity capacity, P2pMediaState state, P2pSframeKey sframeKey, P2pForward forward, String reason)
+    {
+        this(media, callKey, sessionUuid, sdp, candidates, settings, control, capacity, state, sframeKey, forward, reason, null);
     }
 
     /**
@@ -103,5 +130,23 @@ public record P2pPayload(List<P2pMediaType> media, TypedKey callKey, UUID sessio
     public static boolean isCallKey(TypedKey key)
     {
         return key != null && key.isAlgorithm(Algorithm.X25519_MLKEM768);
+    }
+
+    @Override
+    public P2pPayload withEncoded(byte[] bytes)
+    {
+        return new P2pPayload(this.media, this.callKey, this.sessionUuid, this.sdp, this.candidates, this.settings, this.control, this.capacity, this.state, this.sframeKey, this.forward, this.reason, bytes);
+    }
+
+    @Override
+    public boolean equals(Object other)
+    {
+        return other instanceof P2pPayload content && Arrays.equals(Capnp.encode(this), Capnp.encode(content));
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return Arrays.hashCode(Capnp.encode(this));
     }
 }
