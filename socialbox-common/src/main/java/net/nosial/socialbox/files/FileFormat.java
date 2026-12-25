@@ -42,7 +42,7 @@ public final class FileFormat
     public static final int TAG_BLOCK = 5;
     public static final int CHUNK_SIZE = 64 * 1024;
     public static final String CIPHER = "chacha20-poly1305";
-    public static final String KDF = "pbkdf2-sha256";
+    public static final String KDF = "argon2id";
     public static final int FRAME = 9;
     private static final int MAX_MIME = 256;
     private static final int MAX_PROPERTIES = 1024 * 1024;
@@ -433,10 +433,11 @@ public final class FileFormat
                 case FileKey.Password password ->
                 {
                     byte[] salt = Cryptography.randomBytes(16);
-                    byte[] kek = Cryptography.pbkdf2(password.password(), salt, Cryptography.PBKDF2_ITERATIONS, Cryptography.KEY_LENGTH);
+                    byte[] kek = Cryptography.fileKey(password.password(), salt);
                     wrap.put("type", "password");
                     wrap.put("kdf", KDF);
-                    wrap.put("iterations", Cryptography.PBKDF2_ITERATIONS);
+                    wrap.put("iterations", Cryptography.ARGON2_ITERATIONS);
+                    wrap.put("memory", Cryptography.ARGON2_MEMORY_KB);
                     wrap.put("salt", salt);
                     wrap.put("key", Cryptography.seal(kek, fileKey, keyAad(mime, "password")));
                 }
@@ -489,9 +490,10 @@ public final class FileFormat
             {
                 if(key instanceof FileKey.Password password && "password".equals(wrap.get("type")) && KDF.equals(wrap.get("kdf")) &&
                         wrap.get("salt") instanceof byte[] salt && wrap.get("iterations") instanceof Number iterations &&
-                        iterations.intValue() >= Cryptography.PBKDF2_ITERATIONS)
+                        iterations.longValue() == Cryptography.ARGON2_ITERATIONS && wrap.get("memory") instanceof Number memory &&
+                        memory.longValue() == Cryptography.ARGON2_MEMORY_KB)
                 {
-                    byte[] kek = Cryptography.pbkdf2(password.password(), salt, iterations.intValue(), Cryptography.KEY_LENGTH);
+                    byte[] kek = Cryptography.fileKey(password.password(), salt);
                     return Cryptography.unseal(kek, wrapped, keyAad(header.mime(), "password"));
                 }
 
