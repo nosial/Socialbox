@@ -1,7 +1,5 @@
 package net.nosial.socialbox.objects.chats;
 
-import net.nosial.socialbox.classes.Markup;
-import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.Validate;
@@ -53,16 +51,10 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
      * @param content The content, may be null.
      * @param session The author's session key pair.
      * @return The message.
-     * @throws IllegalArgumentException If the text is no valid Rich markup.
      */
     public static ChatMessage create(String chat, PeerAddress author, ChatMessageType type, UUID targetUuid, UUID replyToUuid, ChatContent content,
                                      SigningKeyPair session)
     {
-        if(content != null && !Markup.isValid(content.text(), TextFormat.RICH, content.items()))
-        {
-            throw new IllegalArgumentException("The text is no valid Rich markup");
-        }
-
         UUID messageUuid = Uuids.generate();
         byte[] hash = Cryptography.hash(encode(content));
         long time = System.currentTimeMillis();
@@ -116,8 +108,7 @@ public record ChatMessage(String chat, UUID messageUuid, PeerAddress author, Cha
     }
 
     /**
-     * Encodes content exactly as the hash covers it, which is its canonical packed Cap'n Proto encoding. A receiver
-     * encodes the content it decoded again and compares, so content sent in any other encoding fails the check.
+     * Returns the bytes the hash covers. Content that was received keeps the bytes it came in, so it is never encoded again.
      *
      * @param content The content, may be null.
      * @return The bytes, empty for none.
