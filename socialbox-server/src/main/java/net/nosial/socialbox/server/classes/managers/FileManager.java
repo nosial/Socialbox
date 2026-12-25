@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.classes.managers;
 
+import net.nosial.socialbox.server.classes.PeerResolver;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import net.nosial.socialbox.classes.Uuids;
@@ -13,12 +15,17 @@ import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.files.FileGrant;
 import net.nosial.socialbox.objects.files.FileInfo;
+import net.nosial.socialbox.objects.spaces.SealedRecord;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.ContainerName;
 import net.nosial.socialbox.server.classes.ContainerRefs;
 import net.nosial.socialbox.server.classes.DataTransfers;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.EventJournal;
 import net.nosial.socialbox.server.classes.FileStorage;
+import net.nosial.socialbox.server.classes.ServerIdentity;
+import net.nosial.socialbox.enums.EventType;
+import net.nosial.socialbox.objects.files.FileChange;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.classes.stores.StoreMap;
 import net.nosial.socialbox.server.classes.stores.TransientStore;
@@ -49,17 +56,18 @@ public final class FileManager
     private static final String ERROR_QUOTA = "The file storage is full";
     private static final String ERROR_PENDING = "Too many unfinished uploads";
     private static final String ERROR_SHARE = "Uploaders of this domain hold as much of this container as this server allows";
+    private static final String ERROR_UNATTACHED = "Too many uploads to this space that nothing carries yet";
     private static final String ERROR_CONTAINER = "Uploads to this container are not allowed";
 
     private static final Map<ContainerType, FileContainerProviderInterface> PROVIDERS = new ConcurrentHashMap<>();
-    // Each positive decision holds until a deadline, the end of the grant it rests on, so an expiring grant ends on time
-    private static final Cache<String, Long> ACCESS = Caffeine.newBuilder()
-            .maximumSize(200_000)
-            .expireAfterWrite(Duration.ofMillis(Math.max(1, Configuration.getFilesConfiguration().accessCacheTtl())))
+    private static final long OPENED_AGE = 3_600_000L;
+    private static final Cache<UUID, Map<UUID, Long>> ACCESS = Caffeine.newBuilder()
+            .maximumSize(50_000)
+            .expireAfterAccess(Duration.ofMillis(Math.max(1, Configuration.getFilesConfiguration().accessCacheTtl())))
             .build();
-    private static final Cache<String, Boolean> OPENED = Caffeine.newBuilder()
-            .maximumSize(200_000)
-            .expireAfterAccess(Duration.ofHours(1))
+    private static final Cache<UUID, Map<UUID, Long>> OPENED = Caffeine.newBuilder()
+            .maximumSize(50_000)
+            .expireAfterAccess(Duration.ofMillis(OPENED_AGE))
             .build();
 
     /**
@@ -108,7 +116,7 @@ public final class FileManager
      * never run out of space half way.
      *
      * @param session The uploading session.
-     * @param chunkSize The chunk size, this server's {@code files_chunk_size}.
+     * @param chunkSize The chunk size, one of {@code files_chunk_sizes}.
      * @param chunkCount The chunk count.
      * @param finalSize The sealed size of the last chunk.
      * @param container The container, null for the uploader's own files.
@@ -146,16 +154,25 @@ public final class FileManager
         long maxFileSize = limits.get(ServerProperty.MAX_FILE_SIZE);
         if(chunkCount > maxFileSize / chunkSize + 1)
         {
-            throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The file is larger than files_max_file_size");
+            throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The file is larger than max_file_size");
         }
 
         long sealedSize = FileCryptography.sealedFileSize(chunkCount, chunkSize, finalSize);
+        byte[] accountId = container != null || session.getAccountUuid() == null ? null :
+                AccountLogManager.getState(AccountManager.getAccount(session.getAccountUuid())).getAccountId();
+        byte[] owner = container != null ? Uuids.fileOwner(container) : accountId == null ? null :
+                Uuids.fileOwner(accountId, RelationshipManager.salt(session.getAccountUuid()));
+        if(existingUuid != null && (owner == null || !Uuids.isFileOf(existingUuid, owner)))
+        {
+            throw new SocialboxException(StandardError.FORBIDDEN, "The file is not the caller's");
+        }
+
         if(existingUuid != null && DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=?", existingUuid.toString()) > 0)
         {
             throw new SocialboxException(StandardError.CONFLICT, "This server holds a file with that uuid");
         }
 
-        UUID fileUuid = existingUuid == null ? Uuids.generate() : existingUuid;
+        UUID fileUuid = existingUuid != null ? existingUuid : owner == null ? Uuids.generate() : Uuids.file(owner);
         long now = System.currentTimeMillis();
         long expires = now + limits.get(ServerLimit.FILES_UPLOAD_LIFETIME);
         FileContainerProviderInterface provider = null;
@@ -200,6 +217,18 @@ public final class FileManager
                     throw new SocialboxException(StandardError.LIMIT_EXCEEDED, ERROR_PENDING, Map.of("limit", limits.get(ServerLimit.FILES_MAX_PENDING_UPLOADS)));
                 }
 
+                requireFewUnattached(session, container);
+                long capacity = reserving.getCapacity(container);
+                if(capacity > 0)
+                {
+                    if(ContainerRefs.unattachedBytes(container) + sealedSize > capacity / 10)
+                    {
+                        throw SocialboxException.limit(StandardError.QUOTA_EXCEEDED, ERROR_UNATTACHED, capacity / 10);
+                    }
+
+                    ContainerRefs.makeRoom(container, session.getAddress(), sealedSize);
+                }
+
                 if(!reserving.reserve(container, sealedSize))
                 {
                     throw new SocialboxException(StandardError.QUOTA_EXCEEDED, ERROR_QUOTA);
@@ -223,6 +252,7 @@ public final class FileManager
 
         DatabaseConnection.withPeerLock(accountUuid, () ->
         {
+            requireFewUnattached(session, container);
             FilesState state = getState(accountUuid);
             if(state.pending() + 1 > limits.get(ServerLimit.FILES_MAX_PENDING_UPLOADS))
             {
@@ -245,6 +275,24 @@ public final class FileManager
         });
 
         return get(fileUuid);
+    }
+
+    /**
+     * Checks that a session may upload into a container, and that the session's domain does not hold too many uploads
+     * into it that nothing carries yet.
+     *
+     * @param session The session.
+     * @param container The container, e.g. {@code !name@domain}.
+     * @throws SocialboxException With FORBIDDEN if the session may not upload into the container, or LIMIT_EXCEEDED if
+     *                            the session's domain holds too many unattached uploads into it.
+     */
+    private static void requireFewUnattached(SessionRow session, String container)
+    {
+        if(container != null && ContainerRefs.isCounted(container) &&
+                ContainerRefs.countUnattached(container, session.getAddress(), session.getUuid()) >= SealedRecord.MAX_FILES)
+        {
+            throw SocialboxException.limit(StandardError.LIMIT_EXCEEDED, ERROR_UNATTACHED, SealedRecord.MAX_FILES);
+        }
     }
 
     /**
@@ -382,19 +430,25 @@ public final class FileManager
     public static FileInfo requireReadable(SessionRow session, UUID fileUuid, byte[] proof)
     {
         FileInfo file = get(fileUuid);
-        boolean allowed = file != null && file.status() == FileStatus.COMPLETE && (file.published() || canRead(session, file) || (file.container() != null &&
-                getProvider(file.container()) != null && getProvider(file.container()).canRead(session, file, proof)));
-        if(allowed && file.container() != null)
-        {
-            ACCESS.put(session.getUuid() + "/" + file.fileUuid(), Long.MAX_VALUE);
-            OPENED.put(session.getUuid() + "/" + file.fileUuid(), true);
-        }
-
-        if(!allowed)
+        if(file == null || file.status() != FileStatus.COMPLETE)
         {
             throw new SocialboxException(StandardError.NOT_FOUND, ERROR_NOT_FOUND);
         }
 
+        if(canRead(session, file))
+        {
+            return file;
+        }
+
+        FileContainerProviderInterface provider = isAttached(file) ? getProvider(file.container()) : null;
+        if(provider == null || !provider.canRead(session, file, proof))
+        {
+            throw new SocialboxException(StandardError.NOT_FOUND, ERROR_NOT_FOUND);
+        }
+
+        long now = System.currentTimeMillis();
+        remember(ACCESS, file.fileUuid(), session.getUuid(), now + Configuration.getFilesConfiguration().accessCacheTtl(), now);
+        remember(OPENED, file.fileUuid(), session.getUuid(), now + OPENED_AGE, now);
         return file;
     }
 
@@ -413,7 +467,12 @@ public final class FileManager
             return DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=? AND owner_session=?", file.fileUuid().toString(), session.getUuid().toString()) > 0;
         }
 
-        return session.getAddress() != null && !session.isHost() && session.getAddress().equals(file.owner());
+        if(session.getAddress() == null || session.isHost() || !session.getAddress().equals(file.owner()))
+        {
+            return false;
+        }
+
+        return ServerIdentity.isLocal(file.owner()) || PeerResolver.givenToCurrent(file.owner(), file.created());
     }
 
     /**
@@ -427,14 +486,14 @@ public final class FileManager
      */
     public static boolean canRead(SessionRow session, FileInfo file)
     {
-        if(file.published() || isOwner(session, file))
+        if(isOwner(session, file))
         {
             return true;
         }
 
-        String key = session.getUuid() + "/" + file.fileUuid();
         long now = System.currentTimeMillis();
-        Long cached = ACCESS.getIfPresent(key);
+        Map<UUID, Long> decisions = ACCESS.getIfPresent(file.fileUuid());
+        Long cached = decisions == null ? null : decisions.get(session.getUuid());
         if(cached != null && cached > now)
         {
             return true;
@@ -444,13 +503,14 @@ public final class FileManager
         long deadline = Long.MAX_VALUE;
         if(session.getAddress() != null && !session.isHost())
         {
+            long since = PeerResolver.genesisTime(session.getAddress()) - ProtocolConstant.MAX_CLOCK_SKEW.getValue();
             long until = DatabaseConnection.count("SELECT IFNULL(MAX(IF(expires=0, ?, expires)), 0) FROM file_grants WHERE file_uuid=? AND grantee_address=? AND " +
-                    "(expires=0 OR expires>?)", Long.MAX_VALUE, file.fileUuid().toString(), session.getAddress().toString(), now);
+                    "(expires=0 OR expires>?) AND created>=?", Long.MAX_VALUE, file.fileUuid().toString(), session.getAddress().toString(), now, since);
             allowed = until > now;
             deadline = allowed ? until : Long.MAX_VALUE;
         }
 
-        if(!allowed && file.container() != null)
+        if(!allowed && isAttached(file))
         {
             FileContainerProviderInterface provider = getProvider(file.container());
             allowed = provider != null && provider.canContinue(session, file);
@@ -458,10 +518,42 @@ public final class FileManager
 
         if(allowed)
         {
-            ACCESS.put(key, deadline);
+            remember(ACCESS, file.fileUuid(), session.getUuid(), Math.min(deadline, now + Configuration.getFilesConfiguration().accessCacheTtl()), now);
         }
 
         return allowed;
+    }
+
+    /**
+     * Remembers that a session may read a file until a deadline. The cache is limited to 256 sessions per file, and
+     * expired entries are removed when the limit is reached.
+     *
+     * @param cache The cache.
+     * @param fileUuid The file.
+     * @param sessionUuid The session.
+     * @param deadline The time until which the session may read the file.
+     * @param now The current time.
+     */
+    private static void remember(Cache<UUID, Map<UUID, Long>> cache, UUID fileUuid, UUID sessionUuid, long deadline, long now)
+    {
+        Map<UUID, Long> sessions = cache.get(fileUuid, key -> new ConcurrentHashMap<>());
+        sessions.put(sessionUuid, deadline);
+        if(sessions.size() > 256)
+        {
+            sessions.values().removeIf(until -> until <= now);
+        }
+    }
+
+    /**
+     * Returns whether a file is attached to a container, and thus its provider may decide who reads it. A file is
+     * attached if it has a container, and either the container is not counted or the file is referenced by the container.
+     *
+     * @param file The file.
+     * @return True if attached.
+     */
+    private static boolean isAttached(FileInfo file)
+    {
+        return file.container() != null && (!ContainerRefs.isCounted(file.container()) || ContainerRefs.isReferenced(file.container(), file.fileUuid()));
     }
 
     /**
@@ -490,11 +582,13 @@ public final class FileManager
      */
     public static boolean delete(FileInfo file)
     {
-        boolean[] deleted = new boolean[1];
-        DatabaseConnection.transaction(() ->
+        String[] ownerAccount = new String[1];
+        boolean deleted = ContainerRefs.locked(file.container(), () ->
         {
-            String status = DatabaseConnection.queryOne("SELECT status FROM files WHERE file_uuid=? FOR UPDATE", resultSet -> resultSet.getString("status"),
-                    file.fileUuid().toString());
+            String[] row = DatabaseConnection.queryOne("SELECT status, owner_account_uuid FROM files WHERE file_uuid=? FOR UPDATE", resultSet ->
+                    new String[]{resultSet.getString("status"), resultSet.getString("owner_account_uuid")}, file.fileUuid().toString());
+            String status = row == null ? null : row[0];
+            ownerAccount[0] = row == null ? null : row[1];
             int updated = status == null || status.equals(FileStatus.DELETED.getName()) ? 0 :
                     DatabaseConnection.update("UPDATE files SET status=? WHERE file_uuid=?", FileStatus.DELETED.getName(), file.fileUuid().toString());
             if(updated > 0)
@@ -511,93 +605,22 @@ public final class FileManager
             }
 
             DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=?", file.fileUuid().toString());
-            PictureManager.forgetFile(file.fileUuid());
-            deleted[0] = updated > 0;
+            return updated > 0;
         });
 
         forgetAccess(file.fileUuid());
-        return deleted[0];
-    }
-
-    /**
-     * Publishes or unpublishes a complete file. A published file may be read by anyone.
-     *
-     * @param fileUuid The file.
-     * @param published Whether it is published.
-     */
-    public static void setPublished(UUID fileUuid, boolean published)
-    {
-        DatabaseConnection.update("UPDATE files SET published=? WHERE file_uuid=?", published, fileUuid.toString());
-        DatabaseConnection.afterCommit(() -> forgetAccess(fileUuid));
-    }
-
-    /**
-     * Marks the one file of a private space's container that Auto Cleanup must keep (the space's picture), and unmarks
-     * every other file of the container.
-     *
-     * @param container The private space's address.
-     * @param fileUuid The file to keep, null to keep none.
-     * @return False if the file is not a complete file of the container.
-     */
-    public static boolean setKept(String container, UUID fileUuid)
-    {
-        if(fileUuid != null && DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=? AND container=? AND status=?",
-                fileUuid.toString(), container, FileStatus.COMPLETE.getName()) == 0)
+        if(deleted && ownerAccount[0] != null)
         {
-            return false;
+            EventJournal.publish(UUID.fromString(ownerAccount[0]), EventType.FILES_CHANGED, List.of(new FileChange(file.fileUuid(), FileStatus.DELETED)));
         }
 
-        DatabaseConnection.transaction(() ->
-        {
-            DatabaseConnection.update("UPDATE files SET keep=0 WHERE container=? AND keep=1", container);
-            if(fileUuid != null)
-            {
-                DatabaseConnection.update("UPDATE files SET keep=1 WHERE file_uuid=?", fileUuid.toString());
-            }
-        });
-
-        return true;
-    }
-
-    /**
-     * Records a complete file the server itself stores for an owner that has no account and uploads nothing over RPC.
-     * That owner is the host ({@code host@domain}), whose picture comes from the configuration. No session owns it, so
-     * no call can change or delete it; the server stores its chunks itself.
-     *
-     * @param owner The owner's address.
-     * @param chunkSize The chunk size.
-     * @param chunkCount The chunk count.
-     * @param finalSize The sealed size of the last chunk.
-     * @return The new file, still uploading until {@link #completeHosted(UUID)}.
-     */
-    public static FileInfo createHosted(PeerAddress owner, int chunkSize, long chunkCount, int finalSize)
-    {
-        UUID fileUuid = Uuids.generate();
-        long sealedSize = FileCryptography.sealedFileSize(chunkCount, chunkSize, finalSize);
-        DatabaseConnection.update("INSERT INTO files (file_uuid, owner_address, owner_session, owner_account_uuid, container, chunk_size, chunk_count, " +
-                        "final_size, sealed_size, status, created, expires) VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)", fileUuid.toString(),
-                owner.toString(), chunkSize, chunkCount, finalSize, sealedSize, FileStatus.UPLOADING.getName(), System.currentTimeMillis(),
-                System.currentTimeMillis() + Configuration.getLimitsConfiguration().get(ServerLimit.FILES_UPLOAD_LIFETIME));
-        return get(fileUuid);
-    }
-
-    /**
-     * Completes a file the server stored itself.
-     *
-     * @param fileUuid The file.
-     * @return The completed file.
-     */
-    public static FileInfo completeHosted(UUID fileUuid)
-    {
-        DatabaseConnection.update("UPDATE files SET status=?, completed=?, expires=0 WHERE file_uuid=? AND status=?", FileStatus.COMPLETE.getName(),
-                System.currentTimeMillis(), fileUuid.toString(), FileStatus.UPLOADING.getName());
-        return get(fileUuid);
+        return deleted;
     }
 
     /**
      * Deletes an account's orphaned files. These are unfinished uploads that stored no chunk for {@link #ORPHAN_AGE},
-     * and its uploads into public spaces' containers that nothing referenced for as long. Its own files and its uploads
-     * into private spaces and direct chats are its to delete.
+     * and its uploads into spaces' containers that nothing carried for as long. Its own files and its uploads into
+     * direct chats are its to delete.
      *
      * @param accountUuid The account.
      * @return The bytes and files freed.
@@ -706,7 +729,7 @@ public final class FileManager
             for(PeerAddress grantee : grantees)
             {
                 DatabaseConnection.update("INSERT INTO file_grants (file_uuid, grantee_address, created, expires) VALUES (?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE expires=VALUES(expires)", file.fileUuid().toString(), grantee.toString(), now, expires);
+                        "ON DUPLICATE KEY UPDATE created=VALUES(created), expires=VALUES(expires)", file.fileUuid().toString(), grantee.toString(), now, expires);
             }
 
             if(DatabaseConnection.count("SELECT COUNT(*) FROM file_grants WHERE file_uuid=?", file.fileUuid().toString()) >
@@ -760,7 +783,16 @@ public final class FileManager
      */
     public static boolean wasOpened(SessionRow session, FileInfo file)
     {
-        return OPENED.getIfPresent(session.getUuid() + "/" + file.fileUuid()) != null;
+        long now = System.currentTimeMillis();
+        Map<UUID, Long> sessions = OPENED.getIfPresent(file.fileUuid());
+        Long until = sessions == null ? null : sessions.get(session.getUuid());
+        if(until == null || until <= now)
+        {
+            return false;
+        }
+
+        sessions.put(session.getUuid(), now + OPENED_AGE);
+        return true;
     }
 
     /**
@@ -770,9 +802,8 @@ public final class FileManager
      */
     public static void forgetAccess(UUID fileUuid)
     {
-        String suffix = "/" + fileUuid;
-        ACCESS.asMap().keySet().removeIf(key -> key.endsWith(suffix));
-        OPENED.asMap().keySet().removeIf(key -> key.endsWith(suffix));
+        ACCESS.invalidate(fileUuid);
+        OPENED.invalidate(fileUuid);
     }
 
     /**
@@ -801,7 +832,7 @@ public final class FileManager
         return new FileInfo(UUID.fromString(resultSet.getString("file_uuid")), owner == null ? null : PeerAddress.parse(owner),
                 resultSet.getString("container"), resultSet.getInt("chunk_size"), resultSet.getLong("chunk_count"), resultSet.getInt("final_size"),
                 resultSet.getLong("sealed_size"), NamedEnumInterface.fromName(FileStatus.class, resultSet.getString("status")), resultSet.getLong("created"),
-                resultSet.getLong("completed"), resultSet.getBoolean("published"), null);
+                resultSet.getLong("completed"), null);
     }
 
     /**
