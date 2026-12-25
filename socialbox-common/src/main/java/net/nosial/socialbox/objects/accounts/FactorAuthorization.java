@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.accounts;
 
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
@@ -13,8 +14,9 @@ import java.util.UUID;
 /**
  * The account key's approval of one change to a second factor (setting, updating or deleting a password or one-time
  * password) after registration. Second factors guard new sessions, and only the account key adds sessions, so only it
- * may change them: a stolen session file cannot add a factor its owner does not know. It names the account, the
- * method and the session that sends it, so it is good for nothing else.
+ * may change them. A stolen session file therefore cannot add a factor its owner does not know. It names the account,
+ * the method, the session that sends it and the new value it approves (the public key of the new password, or nothing), so
+ * it is good for nothing else, and replaying it within its window sets nothing but what the owner chose.
  *
  * @param address The account.
  * @param method The method it approves, such as {@code settingsSetPassword}.
@@ -25,47 +27,65 @@ import java.util.UUID;
  */
 public record FactorAuthorization(PeerAddress address, String method, UUID session, long time, TypedKey signer, byte[] signature) implements SignedInterface
 {
+    private static final byte[] NONE = new byte[0];
+
     /**
      * Creates and signs an approval.
      *
      * @param address The account.
      * @param method The method it approves.
      * @param session The session that sends it.
+     * @param value The new value it approves, the public key of the new password, or null for none.
      * @param accountKeyPair The account key pair.
      * @return The approval.
      */
-    public static FactorAuthorization create(PeerAddress address, StandardMethod method, UUID session, SigningKeyPair accountKeyPair)
+    public static FactorAuthorization create(PeerAddress address, StandardMethod method, UUID session, byte[] value, SigningKeyPair accountKeyPair)
     {
         long now = System.currentTimeMillis();
-        FactorAuthorization unsigned = new FactorAuthorization(address, method.getName(), session, now, accountKeyPair.publicKey(), new byte[0]);
-        return new FactorAuthorization(address, method.getName(), session, now, accountKeyPair.publicKey(), accountKeyPair.sign(unsigned.tbs()));
+        FactorAuthorization unsigned = new FactorAuthorization(address, method.getName(), session, now, accountKeyPair.publicKey(), NONE);
+        return new FactorAuthorization(address, method.getName(), session, now, accountKeyPair.publicKey(), accountKeyPair.sign(unsigned.tbs(value)));
     }
 
     /**
-     * Returns whether it approves a method for an account's session and was signed by the account key within a window.
+     * Returns whether it approves a method with a value for an account's session and was signed by the account key within
+     * a window.
      *
      * @param address The account.
      * @param method The method.
      * @param session The session.
+     * @param value The new value the call sets, the public key of the new password, or null for none.
      * @param accountKey The account's current key.
      * @param now The current time (ms).
      * @param window How far its time may be from now (ms).
      * @return True if it approves exactly this.
      */
-    public boolean approves(PeerAddress address, StandardMethod method, UUID session, TypedKey accountKey, long now, long window)
+    public boolean approves(PeerAddress address, StandardMethod method, UUID session, byte[] value, TypedKey accountKey, long now, long window)
     {
-        return address.equals(this.address) && method.getName().equals(this.method) && session.equals(this.session) && accountKey.equals(this.signer) &&
-                Math.abs(now - this.time) <= window && this.verifySignature();
+        return this.isWellFormed() && address.equals(this.address) && method.getName().equals(this.method) && session.equals(this.session) &&
+                accountKey.equals(this.signer) && Math.abs(now - this.time) <= window && this.signature != null &&
+                Cryptography.verify(this.signer, this.tbs(value), this.signature);
     }
 
     @Override
     public byte[] tbs()
+    {
+        return this.tbs(NONE);
+    }
+
+    /**
+     * Returns the signed bytes, which end with the value the approval binds.
+     *
+     * @param value The value, null for none.
+     * @return The bytes.
+     */
+    public byte[] tbs(byte[] value)
     {
         return LpWriter.label(DomainLabel.FACTOR_CHANGE)
                 .str(this.address)
                 .str(this.method)
                 .uuid(this.session)
                 .integer(this.time)
+                .lp(value == null ? NONE : value)
                 .key(this.signer)
                 .toByteArray();
     }
