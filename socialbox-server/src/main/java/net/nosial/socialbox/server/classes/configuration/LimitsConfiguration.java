@@ -7,6 +7,7 @@ import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.interfaces.LimitInterface;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.enums.ServerLimit;
+import net.nosial.socialbox.server.enums.SettingType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,85 +41,37 @@ public final class LimitsConfiguration
     }
 
     /**
-     * Loads the limits from the configuration.
+     * Loads the limits, each from the section of its topic.
      *
      * @return The limits.
      */
     public static LimitsConfiguration load()
     {
         Map<LimitInterface, Long> values = new HashMap<>();
+        RegistrationConfiguration registration = Configuration.getRegistrationConfiguration();
         for(ServerProperty property : ServerProperty.values())
         {
-            switch(property)
+            values.put(property, switch(property)
             {
-                case REGISTRATION ->
-                {
-                    values.put(property, Configuration.getRegistrationConfiguration().enabled() ? 1L : 0L);
-                    continue;
-                }
-                case REGISTRATION_INVITATION ->
-                {
-                    values.put(property, Configuration.getRegistrationConfiguration().invited() ? 1L : 0L);
-                    continue;
-                }
-                case MEMBER_INVITATIONS ->
-                {
-                    RegistrationConfiguration registration = Configuration.getRegistrationConfiguration();
-                    values.put(property, registration.invited() && registration.invitations() == InvitationPolicy.EVERYONE ? 1L : 0L);
-                    continue;
-                }
-                case IMPORTS ->
-                {
-                    RegistrationConfiguration registration = Configuration.getRegistrationConfiguration();
-                    values.put(property, registration.enabled() || registration.invited() ? configured(property) : 0L);
-                    continue;
-                }
-                case BOARDS_REMOTE_CREATE ->
-                {
-                    values.put(property, remoteCreate(FunctionSet.BOARDS, "boards.remote_create"));
-                    continue;
-                }
-                case CHATS_REMOTE_CREATE ->
-                {
-                    values.put(property, remoteCreate(FunctionSet.CHATS, "chats.remote_create"));
-                    continue;
-                }
-                case P2P_THIRD_PARTY_RELAY ->
-                {
-                    values.put(property, Configuration.getP2pConfiguration().usesTurnApi() ? 1L : configured(property));
-                    continue;
-                }
-                default ->
-                {
-                }
-            }
-
-            values.put(property, configured(property));
+                case REGISTRATION -> registration.enabled() ? 1L : 0L;
+                case REGISTRATION_INVITATION -> registration.invited() ? 1L : 0L;
+                case MEMBER_INVITATIONS -> registration.invited() && registration.invitations() == InvitationPolicy.EVERYONE ? 1L : 0L;
+                case BOARDS_REMOTE_CREATE -> remoteCreate(FunctionSet.BOARDS, property);
+                case CHATS_REMOTE_CREATE -> remoteCreate(FunctionSet.CHATS, property);
+                case P2P_THIRD_PARTY_RELAY -> Configuration.getP2pConfiguration().usesTurnApi() ? 1L : configured(property);
+                default -> configured(property);
+            });
         }
 
         for(ServerLimit limit : ServerLimit.values())
         {
-            values.put(limit, configured(limit));
-        }
-
-        long frame = values.get(ServerProperty.MAX_FRAME_SIZE);
-        if(values.get(ServerProperty.MAX_CONTENT_SIZE) > frame / 4)
-        {
-            long value = ServerProperty.MAX_CONTENT_SIZE.clamp(frame / 4);
-            log.warn("limits.max_content_size must be at most a quarter of max_frame_size; using {}", value);
-            values.put(ServerProperty.MAX_CONTENT_SIZE, value);
-        }
-
-        if(values.get(ServerProperty.MAX_PICTURE_SIZE) > frame / 4)
-        {
-            long value = ServerProperty.MAX_PICTURE_SIZE.clamp(frame / 4);
-            log.warn("limits.max_picture_size must be at most a quarter of max_frame_size; using {}", value);
-            values.put(ServerProperty.MAX_PICTURE_SIZE, value);
+            values.put(limit, Configuration.getLong(limit.getKey(), limit.getMinimum(), limit.getMaximum()));
         }
 
         if(values.get(ServerProperty.MAX_FILE_SIZE) > values.get(ServerLimit.FILES_MAX_BYTES))
         {
-            log.warn("limits.max_file_size exceeds files_max_bytes; using {}", values.get(ServerLimit.FILES_MAX_BYTES));
+            log.warn("files.max_file_size is larger than files.max_bytes, so no account could store such a file; using {}",
+                    SettingType.SIZE.format(values.get(ServerLimit.FILES_MAX_BYTES)));
             values.put(ServerProperty.MAX_FILE_SIZE, values.get(ServerLimit.FILES_MAX_BYTES));
         }
 
@@ -126,21 +79,32 @@ public final class LimitsConfiguration
     }
 
     /**
-     * Reads one configured value and clamps it.
+     * Returns the setting an advertised property is read from.
      *
-     * @param limit The limit.
-     * @return The value.
+     * @param property The property.
+     * @return The setting, null for a property that follows from other settings.
      */
-    private static long configured(LimitInterface limit)
+    public static String getKey(ServerProperty property)
     {
-        long configured = Configuration.getLong("limits." + limit.getName());
-        long value = limit.clamp(configured);
-        if(value != configured)
+        return switch(property)
         {
-            log.warn("limits.{} = {} is outside the bounds [{}, {}]; using {}", limit.getName(), configured, limit.getMinimum(), limit.getMaximum(), value);
-        }
+            case MAX_FILE_SIZE -> "files.max_file_size";
+            case MAX_TRANSFERS -> "files.max_transfers";
+            case SESSION_LIFETIME -> "accounts.session_lifetime";
+            case P2P_MAX_PARTICIPANTS -> "p2p.max_participants";
+            case P2P_THIRD_PARTY_RELAY -> "p2p.third_party_relay";
+            case IMPORTS -> "registration.imports";
+            case BOARDS_REMOTE_CREATE -> "boards.remote_create";
+            case CHATS_REMOTE_CREATE -> "chats.remote_create";
+            case PRIVATE_SPACES -> "spaces.private_spaces";
+            case REGISTRATION, REGISTRATION_INVITATION, MEMBER_INVITATIONS -> null;
+        };
+    }
 
-        return value;
+    private static long configured(ServerProperty property)
+    {
+        String key = getKey(property);
+        return property.isBoolean() ? (Configuration.getBoolean(key) ? 1L : 0L) : Configuration.getLong(key, property.getMinimum(), property.getMaximum());
     }
 
     /**
@@ -161,13 +125,13 @@ public final class LimitsConfiguration
 
     /**
      * Returns the most bytes of content one page carries: half the frame limit, so an answer always fits in one
-     * envelope (a page keeps at least one item, which is at most a quarter of the frame).
+     * envelope (a page keeps at least one item, which is about a quarter of the frame).
      *
      * @return The budget in bytes.
      */
     public long getPageBytes()
     {
-        return this.get(ServerProperty.MAX_FRAME_SIZE) / 2;
+        return ProtocolConstant.MAX_FRAME_SIZE.getValue() / 2;
     }
 
     /**
@@ -184,9 +148,9 @@ public final class LimitsConfiguration
     /**
      * Returns a remote-creation switch, off whenever its function set is.
      */
-    private static long remoteCreate(FunctionSet set, String key)
+    private static long remoteCreate(FunctionSet set, ServerProperty property)
     {
-        return Configuration.getCapabilitiesConfiguration().isEnabled(set) && Configuration.getBoolean(key) ? 1L : 0L;
+        return Configuration.getCapabilitiesConfiguration().isEnabled(set) ? configured(property) : 0L;
     }
 
     /**
@@ -201,7 +165,7 @@ public final class LimitsConfiguration
     }
 
     /**
-     * Returns the page size of a listing, which is the requested size within 1 and the advertised {@code max_page},
+     * Returns the page size of a listing, which is the requested size within 1 and {@code max_page},
      * or {@code max_page} if none was requested. Every listing pages by this one limit.
      *
      * @param limit The requested size, may be null.
@@ -209,7 +173,7 @@ public final class LimitsConfiguration
      */
     public int pageSize(Integer limit)
     {
-        int max = this.getInt(ServerProperty.MAX_PAGE);
+        int max = ProtocolConstant.MAX_PAGE.getInt();
         return limit == null ? max : Math.clamp(limit, 1, max);
     }
 
@@ -224,26 +188,30 @@ public final class LimitsConfiguration
     }
 
     /**
-     * Returns the configuration defaults of every configurable limit.
+     * Returns the default of every limit read from the configuration.
      *
-     * @return The defaults keyed {@code limits.<name>}.
+     * @return The defaults by setting, written with their units.
      */
     public static Map<String, Object> defaults()
     {
         Map<String, Object> defaults = new HashMap<>();
         for(ServerProperty property : ServerProperty.values())
         {
-            if(property == ServerProperty.REGISTRATION || property == ServerProperty.REGISTRATION_INVITATION)
+            String key = getKey(property);
+            if(key != null)
             {
-                continue;
+                defaults.put(key, switch(property)
+                {
+                    case MAX_FILE_SIZE -> SettingType.SIZE.format(property.getDefault());
+                    case SESSION_LIFETIME -> SettingType.TIME.format(property.getDefault());
+                    default -> property.toAdvertised(property.getDefault());
+                });
             }
-
-            defaults.put("limits." + property.getName(), property.getDefault());
         }
 
         for(ServerLimit limit : ServerLimit.values())
         {
-            defaults.put("limits." + limit.getName(), limit.getDefault());
+            defaults.put(limit.getKey(), limit.getType() == SettingType.NUMBER ? (Object) limit.getDefault() : limit.getType().format(limit.getDefault()));
         }
 
         return defaults;

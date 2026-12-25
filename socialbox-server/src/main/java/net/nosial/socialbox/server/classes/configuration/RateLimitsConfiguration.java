@@ -1,8 +1,8 @@
 package net.nosial.socialbox.server.classes.configuration;
 
+import net.nosial.socialbox.classes.cryptography.ProofOfWork;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.server.classes.Configuration;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
 import java.util.ArrayList;
@@ -10,8 +10,8 @@ import java.util.List;
 
 /**
  * The {@code rate_limits} section, which holds the budgets of the call classes, the factor every limit is multiplied
- * by, and the networks that are exempt or are this server's reverse proxies. Like every section it is loaded again
- * when the configuration is.
+ * by, the limits counted by network address, and the networks that are exempt from them. Like every section it is loaded
+ * again when the configuration is.
  *
  * @param scale The factor every rate limit is multiplied by, between 0.1 and 100.
  * @param readPerMinute Reads per session and minute.
@@ -19,14 +19,20 @@ import java.util.List;
  * @param fanoutPerMinute Recipients reached per account and minute.
  * @param anonymousPerMinute Calls per anonymous network and minute.
  * @param peerScale How many times a network's budget an attested peer domain's users share, between 1 and 100,000.
+ * @param handshakesPerMinute How many handshakes one IP address may start per minute; each costs the server a key
+ *                            agreement and a signature.
+ * @param anonymousSessionsPerHour Anonymous sessions one network may open per hour, 0 for any number.
+ * @param remoteSessionsPerMinute Sessions of other domains' accounts, and attestations of other servers, one network may
+ *                                bring per minute, 0 for any number.
+ * @param registrationsPerHour Accounts one network may register per hour, 0 for any number.
+ * @param refillBits How much proof of work refills a budget, in bits, 0 to offer no refills.
+ * @param refills How often one payer may refill in 12 hours.
  * @param exempt The exempt networks, each a base address and its mask.
- * @param trustedProxies This server's reverse proxies, each a base address and its mask.
  */
 public record RateLimitsConfiguration(double scale, int readPerMinute, int writePerMinute, int fanoutPerMinute, int anonymousPerMinute,
-                                      int peerScale, List<byte[][]> exempt, List<byte[][]> trustedProxies)
+                                      int peerScale, int handshakesPerMinute, int anonymousSessionsPerHour, int remoteSessionsPerMinute,
+                                      int registrationsPerHour, int refillBits, int refills, List<byte[][]> exempt)
 {
-    private static final Logger log = LoggerFactory.getLogger(RateLimitsConfiguration.class);
-
     /**
      * Loads the section.
      *
@@ -34,43 +40,28 @@ public record RateLimitsConfiguration(double scale, int readPerMinute, int write
      */
     public static RateLimitsConfiguration load()
     {
-        return new RateLimitsConfiguration(scale(Configuration.getString("rate_limits.scale")), Math.max(1, Configuration.getInt("rate_limits.read_per_minute")),
-                Math.max(1, Configuration.getInt("rate_limits.write_per_minute")), Math.max(1, Configuration.getInt("rate_limits.fanout_per_minute")),
-                Math.max(1, Configuration.getInt("rate_limits.anonymous_per_minute")), Math.clamp(Configuration.getInt("rate_limits.peer_scale"), 1, 100_000),
-                networks("rate_limits.exempt_networks", Configuration.getList("rate_limits.exempt_networks")),
-                networks("rate_limits.trusted_proxies", Configuration.getList("rate_limits.trusted_proxies")));
+        return new RateLimitsConfiguration(Configuration.getDouble("rate_limits.scale", 0.1, 100.0), Configuration.getInt("rate_limits.read_per_minute", 1, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.write_per_minute", 1, Integer.MAX_VALUE), Configuration.getInt("rate_limits.fanout_per_minute", 1, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.anonymous_per_minute", 1, Integer.MAX_VALUE), Configuration.getInt("rate_limits.peer_scale", 1, 100_000),
+                Configuration.getInt("rate_limits.handshakes_per_minute", 1, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.anonymous_sessions_per_hour", 0, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.remote_sessions_per_minute", 0, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.registrations_per_hour", 0, Integer.MAX_VALUE),
+                Configuration.getInt("rate_limits.refill_bits", 0, ProofOfWork.MAX_BITS),
+                Configuration.getInt("rate_limits.refills", 1, ProtocolConstant.MAX_REFILLS.getInt()), networks("rate_limits.exempt_networks"));
     }
 
     /**
-     * Parses a rate-limit scale value and clamps it to the allowed range.
+     * Reads a setting that lists IP networks, each an address with an optional prefix length.
      *
-     * @param value The configured scale value.
-     * @return The parsed scale, clamped from 0.1 to 100.0, or 1.0 when the value is missing or not a number.
-     */
-    private static double scale(String value)
-    {
-        try
-        {
-            return Math.clamp(Double.parseDouble(value.strip()), 0.1, 100.0);
-        }
-        catch(NumberFormatException | NullPointerException e)
-        {
-            log.warn("rate_limits.scale is not a number ({}); using 1.0", value);
-            return 1.0;
-        }
-    }
-
-    /**
-     * Parses configured IP networks into address and mask byte arrays, ignoring malformed entries.
-     *
-     * @param key The configuration key used in warning messages for malformed entries.
-     * @param entries The network entries to parse, each as an IP address with an optional CIDR prefix length.
+     * @param key The setting.
      * @return The parsed networks, where each item contains the base address bytes and the corresponding mask bytes.
+     * @throws IllegalStateException If one is malformed.
      */
-    private static List<byte[][]> networks(String key, List<String> entries)
+    static List<byte[][]> networks(String key)
     {
         List<byte[][]> parsed = new ArrayList<>();
-        for(String network : entries)
+        for(String network : Configuration.getList(key))
         {
             try
             {
@@ -92,7 +83,7 @@ public record RateLimitsConfiguration(double scale, int readPerMinute, int write
             }
             catch(IllegalArgumentException e)
             {
-                log.warn("Ignoring the malformed network {} in {}: {}", network, key, e.getMessage());
+                throw new IllegalStateException(key + " holds the malformed network " + network, e);
             }
         }
 

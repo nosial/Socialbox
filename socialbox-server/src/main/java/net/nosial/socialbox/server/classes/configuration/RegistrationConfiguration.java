@@ -1,5 +1,6 @@
 package net.nosial.socialbox.server.classes.configuration;
 
+import net.nosial.socialbox.classes.cryptography.ProofOfWork;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.enums.InvitationPolicy;
@@ -19,11 +20,12 @@ import java.util.Set;
  * @param requiredFields The information fields that must be set.
  * @param passwordRequired Whether a password second factor is mandatory.
  * @param otpRequired Whether a one-time password second factor is mandatory.
- * @param pendingTimeout Seconds after which an unfinished registration can be taken over by another key.
+ * @param powBits How much proof of work a new account solves, in bits, 0 for none.
+ * @param pendingTimeout Milliseconds after which an unfinished registration can be taken over by another key.
  */
 public record RegistrationConfiguration(boolean enabled, InvitationPolicy invitations, boolean acceptTermsOfService, boolean acceptPrivacyPolicy,
                                         boolean acceptCommunityGuidelines, Set<InformationFieldName> requiredFields,
-                                        boolean passwordRequired, boolean otpRequired, long pendingTimeout)
+                                        boolean passwordRequired, boolean otpRequired, int powBits, long pendingTimeout)
 {
     /**
      * Loads the section.
@@ -33,21 +35,35 @@ public record RegistrationConfiguration(boolean enabled, InvitationPolicy invita
     public static RegistrationConfiguration load()
     {
         Set<InformationFieldName> fields = EnumSet.noneOf(InformationFieldName.class);
-        for(String field : Configuration.getString("registration.required_fields").split(","))
+        for(String field : Configuration.getList("registration.required_fields"))
         {
-            if(!field.isBlank())
+            try
             {
-                fields.add(InformationFieldName.valueOf(field.trim().toUpperCase(Locale.ROOT)));
+                fields.add(InformationFieldName.valueOf(field.toUpperCase(Locale.ROOT)));
+            }
+            catch(IllegalArgumentException e)
+            {
+                throw new IllegalStateException("registration.required_fields names '" + field + "', which is not a profile field", e);
             }
         }
 
+        InvitationPolicy invitations;
+        try
+        {
+            invitations = InvitationPolicy.parse(Configuration.getString("registration.invitations"));
+        }
+        catch(IllegalArgumentException e)
+        {
+            throw new IllegalStateException("registration.invitations must be operator, administrators or everyone", e);
+        }
+
         return new RegistrationConfiguration(Configuration.getBoolean("registration.enabled"),
-                InvitationPolicy.parse(Configuration.getString("registration.invitations")),
-                Configuration.getBoolean("registration.accept_terms_of_service"),
+                invitations, Configuration.getBoolean("registration.accept_terms_of_service"),
                 Configuration.getBoolean("registration.accept_privacy_policy"),
                 Configuration.getBoolean("registration.accept_community_guidelines"), Set.copyOf(fields),
                 Configuration.getBoolean("registration.password_required"), Configuration.getBoolean("registration.otp_required"),
-                Configuration.getLong("registration.pending_timeout"));
+                Configuration.getInt("registration.pow_bits", 0, ProofOfWork.MAX_BITS),
+                Configuration.getLong("registration.pending_timeout", 10_000, 86_400_000));
     }
 
     /**

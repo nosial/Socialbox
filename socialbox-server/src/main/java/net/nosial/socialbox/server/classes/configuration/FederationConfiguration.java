@@ -9,7 +9,7 @@ import net.nosial.socialbox.server.classes.Configuration;
  *                              addresses. Only test environments enable it; elsewhere it would let anyone make this
  *                              server connect into its own network through a crafted DNS record.
  * @param maxClients The most connections to other servers kept open at once.
- * @param clientIdleTimeout Seconds an unused connection to another server is kept open.
+ * @param clientIdleTimeout How long an unused connection to another server is kept open, in milliseconds.
  * @param connectionsPerPeer How many host sessions this server keeps with one other server; calls spread over them.
  * @param maxCallsPerPeer The most calls to one other server in flight at once.
  * @param callWait How long a call waits for a free slot before failing (retryable), in milliseconds.
@@ -20,10 +20,13 @@ import net.nosial.socialbox.server.classes.Configuration;
  * @param maxRemoteLogEntries The longest account log of another domain this server verifies. A longer one is refused before
  *                            anything is fetched, so no domain can make this server verify signatures without end.
  * @param replayPerMinute How many account log entries of one other domain this server verifies per minute.
+ * @param deliveryInterval How often the queues of outgoing mail, chat events and moves are checked for due deliveries when nothing
+ *                         wakes them, in milliseconds.
+ * @param maxDomainsInFlight The most remote domains each of these queues delivers to at once.
  */
 public record FederationConfiguration(boolean allowPrivateAddresses, int maxClients, long clientIdleTimeout, int connectionsPerPeer, int maxCallsPerPeer,
                                       long callWait, int outboundPerMinute, long standingCache, long maxRemoteLogEntries,
-                                      int replayPerMinute)
+                                      int replayPerMinute, long deliveryInterval, int maxDomainsInFlight)
 {
     /**
      * Loads the section.
@@ -33,11 +36,12 @@ public record FederationConfiguration(boolean allowPrivateAddresses, int maxClie
     public static FederationConfiguration load()
     {
         return new FederationConfiguration(Configuration.getBoolean("federation.allow_private_addresses"),
-                Math.max(16, Configuration.getInt("federation.max_clients")), Math.max(30, Configuration.getLong("federation.client_idle_timeout")),
-                Math.clamp(Configuration.getInt("federation.connections_per_peer"), 1, 32), Math.max(1, Configuration.getInt("federation.max_calls_per_peer")),
-                Math.clamp(Configuration.getLong("federation.call_wait"), 0, 60_000), Math.max(60, Configuration.getInt("federation.outbound_per_minute")),
-                Math.clamp(Configuration.getLong("federation.standing_cache"), 0, 600_000),
-                Math.clamp(Configuration.getLong("federation.max_remote_log_entries"), 1_000, 10_000_000),
-                Math.clamp(Configuration.getInt("federation.replay_per_minute"), 1_000, 10_000_000));
+                Configuration.getInt("federation.max_clients", 16, Integer.MAX_VALUE), Configuration.getLong("federation.client_idle_timeout", 30_000, 86_400_000),
+                Configuration.getInt("federation.connections_per_peer", 1, 32), Configuration.getInt("federation.max_calls_per_peer", 1, Integer.MAX_VALUE),
+                Configuration.getLong("federation.call_wait", 0, 60_000), Configuration.getInt("federation.outbound_per_minute", 60, Integer.MAX_VALUE),
+                Configuration.getLong("federation.standing_cache", 0, 600_000),
+                Configuration.getLong("federation.max_remote_log_entries", 1_000, 10_000_000),
+                Configuration.getInt("federation.replay_per_minute", 1_000, 10_000_000),
+                Configuration.getLong("federation.delivery_interval", 100, 600_000), Configuration.getInt("federation.max_domains_in_flight", 1, Integer.MAX_VALUE));
     }
 }

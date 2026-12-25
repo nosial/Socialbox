@@ -19,7 +19,7 @@ public record NotificationsConfiguration(long interval, int maxDomainsInFlight)
      */
     public static NotificationsConfiguration load()
     {
-        return new NotificationsConfiguration(Math.clamp(Configuration.getLong("notifications.interval"), 100, 600_000),
-                Math.max(1, Configuration.getInt("notifications.max_domains_in_flight")));
+        return new NotificationsConfiguration(Configuration.getLong("notifications.interval", 100, 600_000),
+                Configuration.getInt("notifications.max_domains_in_flight", 1, Integer.MAX_VALUE));
     }
 }

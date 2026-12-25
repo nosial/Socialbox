@@ -18,10 +18,11 @@ import java.util.Set;
  * @param administrators The usernames of the administrators, lowercase.
  * @param requirePassword Whether an administrator's session must have signed in with the account's password.
  * @param requireOtp Whether an administrator's session must have signed in with the account's one-time password.
- * @param hostSignIn Whether the host itself may sign in with its key, as the server's operator.
+ * @param hostSignIn Whether the host itself may sign in with its key, as the server's operator. Off by default, since the key would then manage the server from anywhere.
  * @param hostManagement Whether the operator may use the management function set.
+ * @param hostBots Whether the operator may create and manage bots of the server itself, where the bots function set runs.
  */
-public record ManagementConfiguration(Set<String> administrators, boolean requirePassword, boolean requireOtp, boolean hostSignIn, boolean hostManagement)
+public record ManagementConfiguration(Set<String> administrators, boolean requirePassword, boolean requireOtp, boolean hostSignIn, boolean hostManagement, boolean hostBots)
 {
     private static final Logger log = LoggerFactory.getLogger(ManagementConfiguration.class);
 
@@ -34,7 +35,8 @@ public record ManagementConfiguration(Set<String> administrators, boolean requir
     {
         return new ManagementConfiguration(parse(Configuration.getList("management.administrators"), Configuration.getInstanceConfiguration().domain()),
                 Configuration.getBoolean("management.require_password"), Configuration.getBoolean("management.require_otp"),
-                Configuration.getBoolean("management.host_sign_in"), Configuration.getBoolean("management.host_management"));
+                Configuration.getBoolean("management.host_sign_in"), Configuration.getBoolean("management.host_management"),
+                Configuration.getBoolean("management.host_bots"));
     }
 
     /**

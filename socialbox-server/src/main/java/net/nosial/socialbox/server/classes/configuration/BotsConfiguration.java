@@ -4,7 +4,6 @@ import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import net.nosial.socialbox.server.classes.Configuration;
 
-import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -28,21 +27,27 @@ public record BotsConfiguration(int maxPerAccount, Set<BotFeature> features, dou
      */
     public static BotsConfiguration load()
     {
-        String features = Configuration.getString("bots.features");
         Set<BotFeature> allowed = EnumSet.noneOf(BotFeature.class);
-        if("all".equalsIgnoreCase(features.strip()))
+        for(String name : Configuration.getList("bots.features"))
         {
-            allowed.addAll(EnumSet.complementOf(EnumSet.of(BotFeature.UNKNOWN)));
-        }
-        else
-        {
-            Arrays.stream(features.split(",")).map(String::strip).filter(name -> !name.isEmpty())
-                    .map(name -> NamedEnumInterface.fromName(BotFeature.class, name)).filter(feature -> feature != BotFeature.UNKNOWN).forEach(allowed::add);
+            if(name.equalsIgnoreCase("all"))
+            {
+                allowed.addAll(EnumSet.complementOf(EnumSet.of(BotFeature.UNKNOWN)));
+                continue;
+            }
+
+            BotFeature feature = NamedEnumInterface.fromName(BotFeature.class, name);
+            if(feature == null || feature == BotFeature.UNKNOWN)
+            {
+                throw new IllegalStateException("bots.features names '" + name + "', which is not a feature of bots");
+            }
+
+            allowed.add(feature);
         }
 
-        return new BotsConfiguration(Math.max(0, Configuration.getInt("bots.max_per_account")),
-                Set.copyOf(allowed), Math.clamp(Double.parseDouble(Configuration.getString("bots.rate_scale")), 0.1, 100.0),
-                Math.clamp(Double.parseDouble(Configuration.getString("bots.remote_rate_scale")), 0.1, 100.0),
+        return new BotsConfiguration(Configuration.getInt("bots.max_per_account", 0, Integer.MAX_VALUE),
+                Set.copyOf(allowed), Configuration.getDouble("bots.rate_scale", 0.1, 100.0),
+                Configuration.getDouble("bots.remote_rate_scale", 0.1, 100.0),
                 Configuration.getBoolean("bots.accept_remote"));
     }
 }

@@ -5,6 +5,7 @@ import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.server.classes.Configuration;
 
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -23,22 +24,23 @@ import java.util.Set;
  * @param maxConnectionsPerAddress The most connections open at once from one IP address.
  * @param maxInFlight The most requests of one connection processed at once; the server stops reading from a
  *                    connection that reaches it until requests finish.
- * @param sniffTimeout Seconds a new connection has to send its first bytes.
- * @param idleTimeout Seconds a connection may stay silent. A silent streaming connection is pinged first and closed
- *                    if it still sends nothing.
- * @param writeStallTimeout Seconds a connection may fail to read what the server sends before it is closed.
- * @param handshakesPerMinute How many handshakes one IP address may start per minute; each costs the server a key
- *                            agreement and a signature.
+ * @param sniffTimeout How long a new connection has to send its first bytes, in milliseconds.
+ * @param idleTimeout How long a connection may stay silent, in milliseconds. A silent streaming connection is pinged first
+ *                    and closed if it still sends nothing.
+ * @param writeStallTimeout How long a connection may fail to read what the server sends before it is closed, in
+ *                          milliseconds.
  * @param maxRequests The most envelopes the whole server processes at once; past it requests are shed with
  *                    {@code SERVER_UNAVAILABLE} and a {@code retry_after} (long polls do not count while they wait).
  * @param admissionWait How long a request may wait for a free slot before it is shed, in milliseconds.
  * @param maxConnectionsPerPeer The most connections open at once from the address of a peer server that forwards
  *                              attested requests for its users.
+ * @param trustedProxies This server's reverse proxies, whose forwarding headers name the real client, each a base address
+ *                       and its mask.
  */
 public record TransportConfiguration(String bindAddress, int port, String publicHost, int publicPort, Set<TransportType> enabled,
                                      String tlsCertificate, String tlsPrivateKey, int maxConnections, int maxConnectionsPerAddress,
-                                     int maxInFlight, int sniffTimeout, int idleTimeout, int writeStallTimeout,
-                                     int handshakesPerMinute, int maxRequests, long admissionWait, int maxConnectionsPerPeer)
+                                     int maxInFlight, long sniffTimeout, long idleTimeout, long writeStallTimeout,
+                                     int maxRequests, long admissionWait, int maxConnectionsPerPeer, List<byte[][]> trustedProxies)
 {
     /**
      * Loads the section.
@@ -49,8 +51,13 @@ public record TransportConfiguration(String bindAddress, int port, String public
     {
         // Without a configured port the server listens on the standard web port, like any website
         boolean tls = !Configuration.getString("transport.tls_certificate").isEmpty() && !Configuration.getString("transport.tls_private_key").isEmpty();
-        int port = Configuration.getInt("transport.port");
-        if(port <= 0 || port > 65535)
+        if(!tls && !(Configuration.getString("transport.tls_certificate") + Configuration.getString("transport.tls_private_key")).isEmpty())
+        {
+            throw new IllegalStateException("transport.tls_certificate and transport.tls_private_key must both be set, or neither");
+        }
+
+        int port = Configuration.getInt("transport.port", 0, 65_535);
+        if(port == 0)
         {
             port = tls ? Protocol.HTTPS_PORT : Protocol.HTTP_PORT;
         }
@@ -72,13 +79,13 @@ public record TransportConfiguration(String bindAddress, int port, String public
         }
 
         return new TransportConfiguration(Configuration.getString("transport.bind_address"), port, Configuration.getString("transport.public_host"),
-                Math.max(0, Configuration.getInt("transport.public_port")), enabled, Configuration.getString("transport.tls_certificate"),
-                Configuration.getString("transport.tls_private_key"), Math.max(1, Configuration.getInt("transport.max_connections")),
-                Math.max(1, Configuration.getInt("transport.max_connections_per_address")), Math.max(1, Configuration.getInt("transport.max_in_flight")),
-                Math.max(1, Configuration.getInt("transport.sniff_timeout")), Math.max(30, Configuration.getInt("transport.idle_timeout")),
-                Math.max(1, Configuration.getInt("transport.write_stall_timeout")), Math.max(1, Configuration.getInt("transport.handshakes_per_minute")),
-                Math.max(16, Configuration.getInt("transport.max_requests")), Math.clamp(Configuration.getLong("transport.admission_wait"), 0, 30_000),
-                Math.max(1, Configuration.getInt("transport.max_connections_per_peer")));
+                Configuration.getInt("transport.public_port", 0, 65_535), enabled, Configuration.getString("transport.tls_certificate"),
+                Configuration.getString("transport.tls_private_key"), Configuration.getInt("transport.max_connections", 1, Integer.MAX_VALUE),
+                Configuration.getInt("transport.max_connections_per_address", 1, Integer.MAX_VALUE), Configuration.getInt("transport.max_in_flight", 1, Integer.MAX_VALUE),
+                Configuration.getLong("transport.sniff_timeout", 1_000, 300_000), Configuration.getLong("transport.idle_timeout", 30_000, 86_400_000),
+                Configuration.getLong("transport.write_stall_timeout", 1_000, 3_600_000),
+                Configuration.getInt("transport.max_requests", 16, Integer.MAX_VALUE), Configuration.getLong("transport.admission_wait", 0, 30_000),
+                Configuration.getInt("transport.max_connections_per_peer", 1, Integer.MAX_VALUE), RateLimitsConfiguration.networks("transport.trusted_proxies"));
     }
 
     /**

@@ -1,11 +1,15 @@
 package net.nosial.socialbox.server.classes.configuration;
 
+import net.nosial.socialbox.client.classes.ServerResolver;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.server.HostKeyEndorsement;
 import net.nosial.socialbox.server.classes.Configuration;
+import net.nosial.socialbox.server.objects.FormerHostKey;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -14,14 +18,16 @@ import java.util.List;
  * @param hostKeyPair The host key pair the server signs with.
  * @param hostKeyExpires The expiry of the host key in seconds since the epoch, 0 for never.
  * @param additionalHostKeys Further public host keys still published during a rotation.
- * @param previousHostKeyPairs Host key pairs this domain used before. They no longer sign anything but endorsements
- *                             of the published keys, which let servers and clients that pinned an old key accept the
- *                             new one. To rotate, move the old private key here, set the new one as
- *                             {@code host_private_key}, and publish both public keys in DNS until every peer has seen
- *                             the new key.
+ * @param formerHostKeys Host key pairs this domain used before, each with the time it was replaced. They no longer sign anything but endorsements
+ *                       of the published keys, which let servers and clients that pinned an old key accept the
+ *                       new one. The host key endorses them in turn, so standings they signed still show who
+ *                       wrote the content of accounts that are gone. To rotate, move the old private key here, set
+ *                       the new one as {@code host_private_key}, and publish both public keys in DNS until every
+ *                       peer has seen the new key. Keep the old private key here afterwards, unless it was
+ *                       stolen, since whoever holds it could make up such standings.
  */
 public record CryptographyConfiguration(SigningKeyPair hostKeyPair, long hostKeyExpires, List<HostKey> additionalHostKeys,
-                                        List<SigningKeyPair> previousHostKeyPairs)
+                                        List<FormerHostKey> formerHostKeys)
 {
     /**
      * Loads the section.
@@ -48,32 +54,32 @@ public record CryptographyConfiguration(SigningKeyPair hostKeyPair, long hostKey
         }
 
         List<HostKey> additional = new ArrayList<>();
-        for(String key : Configuration.getString("cryptography.additional_host_keys").split(","))
+        for(String key : Configuration.getList("cryptography.additional_host_keys"))
         {
-            if(!key.isBlank())
+            additional.add(HostKey.parse(key));
+        }
+
+        List<FormerHostKey> former = new ArrayList<>();
+        for(String key : Configuration.getList("cryptography.previous_host_private_keys"))
+        {
+            try
             {
-                additional.add(HostKey.parse(key.trim()));
+                former.add(FormerHostKey.parse(key));
+            }
+            catch(RuntimeException e)
+            {
+                throw new IllegalStateException("cryptography.previous_host_private_keys takes ml-dsa-65 private keys, each followed by a slash and the time it was replaced in seconds since 1970", e);
             }
         }
 
-        List<SigningKeyPair> previous = new ArrayList<>();
-        for(String key : Configuration.getString("cryptography.previous_host_private_keys").split(","))
+        CryptographyConfiguration configuration = new CryptographyConfiguration(hostKeyPair, Configuration.getLong("cryptography.host_key_expires"), List.copyOf(additional),
+                List.copyOf(former));
+        if((long) configuration.successors().size() * (former.size() + 1) - 1 > ServerResolver.MAX_ENDORSEMENTS)
         {
-            if(!key.isBlank())
-            {
-                try
-                {
-                    previous.add(SigningKeyPair.fromPrivateString(key.trim()));
-                }
-                catch(RuntimeException e)
-                {
-                    throw new IllegalStateException("cryptography.previous_host_private_keys holds an invalid ml-dsa-65 private key", e);
-                }
-            }
+            throw new IllegalStateException("cryptography.previous_host_private_keys and cryptography.additional_host_keys hold more keys than a server may endorse");
         }
 
-        return new CryptographyConfiguration(hostKeyPair, Configuration.getLong("cryptography.host_key_expires"), List.copyOf(additional),
-                List.copyOf(previous));
+        return configuration;
     }
 
     /**
@@ -90,30 +96,49 @@ public record CryptographyConfiguration(SigningKeyPair hostKeyPair, long hostKey
     }
 
     /**
-     * Endorses every published key with every previous host key, and the additional keys with the current key.
+     * Returns what the domain's keys say of each other. Every former key names the published ones as its successors, and the
+     * key in use does so for the additional ones. The key in use vouches for what the former ones signed, as far as there is
+     * room, the last replaced first.
      *
      * @param domain The domain.
      * @return The endorsements.
      */
     public List<HostKeyEndorsement> endorse(String domain)
     {
+        long now = System.currentTimeMillis();
         List<HostKeyEndorsement> endorsements = new ArrayList<>();
-        for(HostKey published : this.getPublishedKeys())
+        for(TypedKey successor : this.successors())
         {
-            for(SigningKeyPair previous : this.previousHostKeyPairs)
+            this.formerHostKeys.forEach(former -> endorsements.add(HostKeyEndorsement.successor(domain, successor, former.replaced() * 1000L, former.keyPair())));
+            if(!successor.equals(this.hostKeyPair.publicKey()))
             {
-                if(!previous.publicKey().equals(published.key()))
-                {
-                    endorsements.add(HostKeyEndorsement.create(domain, published.key(), previous));
-                }
-            }
-
-            if(!published.key().equals(this.hostKeyPair.publicKey()))
-            {
-                endorsements.add(HostKeyEndorsement.create(domain, published.key(), this.hostKeyPair));
+                endorsements.add(HostKeyEndorsement.successor(domain, successor, now, this.hostKeyPair));
             }
         }
 
+        this.formerHostKeys.stream().sorted(Comparator.comparingLong(FormerHostKey::replaced).reversed())
+                .limit(ServerResolver.MAX_ENDORSEMENTS - endorsements.size())
+                .forEach(former -> endorsements.add(HostKeyEndorsement.former(domain, former.keyPair().publicKey(), former.replaced() * 1000L, this.hostKeyPair)));
         return List.copyOf(endorsements);
+    }
+
+    /**
+     * Returns the published keys that were not replaced yet.
+     */
+    private List<TypedKey> successors()
+    {
+        return this.getPublishedKeys().stream().map(HostKey::key).filter(key -> this.formerHostKeys.stream()
+                .noneMatch(former -> former.keyPair().publicKey().equals(key))).toList();
+    }
+
+    /**
+     * Returns when the last published key expires.
+     *
+     * @return The time in seconds since the epoch, 0 for never.
+     */
+    public long getLastExpiry()
+    {
+        List<HostKey> published = this.getPublishedKeys();
+        return published.stream().anyMatch(key -> key.expires() == 0) ? 0 : published.stream().mapToLong(HostKey::expires).max().orElse(0);
     }
 }
