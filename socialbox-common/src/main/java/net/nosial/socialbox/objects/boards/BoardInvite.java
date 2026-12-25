@@ -12,7 +12,7 @@ import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import java.util.List;
 
 /**
- * The content of an {@code boards.invite} (and {@code boards.rekey}) inbox message. It holds everything the invitee
+ * The content of an {@code boards.invite} inbox message. It holds everything the invitee
  * needs to reach and read a private board, sealed to the invitee by the inbox, so nobody else, servers included, learns
  * it.
  *
