@@ -67,30 +67,6 @@ public final class StoreStream<V> extends StoreCollection<V>
     }
 
     /**
-     * Appends a value at a given sequence number, which must be after the stream's last one.
-     *
-     * @param owner The owner.
-     * @param seq The sequence number.
-     * @param value The value.
-     * @return The sequence number.
-     */
-    public long putAt(String owner, long seq, V value)
-    {
-        Value stored = this.encode(value);
-        this.store().mutate(this.data(), owner, data ->
-        {
-            Data.OwnerStream stream = data.streams.get(owner);
-            if(stream != null && seq < stream.next)
-            {
-                throw new IllegalStateException("A stream only grows: " + seq + " is not after " + (stream.next - 1));
-            }
-
-            return new Record(Record.Op.APPEND, this.name, owner, "", seq, 0, stored);
-        });
-        return seq;
-    }
-
-    /**
      * Returns values before a cursor, in reverse order.
      *
      * @param owner The owner.
@@ -117,30 +93,6 @@ public final class StoreStream<V> extends StoreCollection<V>
         }
 
         return entries;
-    }
-
-    /**
-     * Trims the owner's stream so that at most the newest requested number of values remain.
-     * If the owner has no stream, or the stream already contains no more than the requested count,
-     * this method does nothing. A negative count is treated as zero.
-     *
-     * @param owner The owner.
-     * @param keep The number of newest values to keep.
-     */
-    public void trimToCount(String owner, int keep)
-    {
-        Data.OwnerStream stream = this.data().streams.get(owner);
-        int size = stream == null ? 0 : stream.entries.size();
-        if(size <= keep)
-        {
-            return;
-        }
-
-        Long floor = stream.entries.keySet().stream().skip(size - Math.max(0, keep) - 1L).findFirst().orElse(null);
-        if(floor != null)
-        {
-            this.trim(owner, floor);
-        }
     }
 
     /**
