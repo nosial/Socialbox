@@ -25,9 +25,12 @@ import java.util.UUID;
  *                  deletion). A device that kept it keeps it; one that did not asks the account's other devices.
  * @param passUuid The reach pass the delivery came with, null for none. The account's devices check that a
  *                 contact pass is the sealed sender's own, and revoke one that someone else used.
+ * @param body The sealed body of an alert, which no mailbox holds to fetch it from; null for every other item.
+ * @param passScope The scope of the pass when it works in one thread only, null otherwise. The account's devices drop the item when
+ *                  its thread is another.
  */
 public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
-                        long modseq, boolean deleted, InboxCategory category, boolean bot, boolean forgotten, UUID passUuid)
+                        long modseq, boolean deleted, InboxCategory category, boolean bot, boolean forgotten, UUID passUuid, byte[] body, UUID passScope)
 {
     /**
      * Makes an item that was not forgotten.
@@ -48,6 +51,6 @@ public record InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, Seale
     public InboxItem(UUID itemUuid, UUID deliveryUuid, long generation, SealedKey key, byte[] summary, long bodySize, String origin, long received,
                      long modseq, boolean deleted, InboxCategory category, boolean bot)
     {
-        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, category, bot, false, null);
+        this(itemUuid, deliveryUuid, generation, key, summary, bodySize, origin, received, modseq, deleted, category, bot, false, null, null, null);
     }
 }
