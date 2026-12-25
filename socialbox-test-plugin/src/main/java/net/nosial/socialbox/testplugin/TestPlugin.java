@@ -1,5 +1,6 @@
 package net.nosial.socialbox.testplugin;
 
+import net.nosial.socialbox.testplugin.reports.Reports;
 import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -65,6 +66,10 @@ public final class TestPlugin implements PluginInterface
             }
         }
 
+        Reports.register(registry);
+        MaliciousBehaviours.register(registry);
+        RegistrationChallenges.register(registry);
+
         registry.onSessionFlags((hello, account, registering, flags) ->
         {
             if(registering && account.username().startsWith(FLAG_PREFIX))
@@ -78,7 +83,7 @@ public final class TestPlugin implements PluginInterface
             Challenge standard = ChallengeProviders.describe(session, flag);
             ChallengeInput input = standard.input();
             return new Challenge(flag, standard.method(), standard.parameters(), standard.optional(), new ChallengeInput(input.type(),
-                    input.parameter(), greeting, input.description(), input.length(), input.contentType(), input.url()));
+                    input.parameter(), input.length(), input.contentType(), greeting));
         });
     }
 }
