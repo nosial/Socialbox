@@ -4,12 +4,12 @@ import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.chats.ChatRosterEventType;
 import net.nosial.socialbox.enums.chats.ChatServiceType;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
-import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.spaces.SpaceProperty;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -76,7 +76,7 @@ public record ChatServiceMessage(ChatServiceType type, PeerAddress actor, List<P
                 ChatSettings previous = before.getSettings();
                 ChatSettings next = entry.settings();
                 yield new ChatServiceMessage(ChatServiceType.SETTINGS_CHANGED, entry.actor(), null, null,
-                        SpaceProperty.changes(previous.properties(), next.properties()), !Picture.same(previous.picture(), next.picture()), null, 0, entry.time());
+                        SpaceProperty.changes(previous.properties(), next.properties()), !Objects.equals(previous.picture(), next.picture()), null, 0, entry.time());
             }
             case INVITE -> make(entry, ChatServiceType.INVITED, entry.role());
             case JOIN -> roster(ChatServiceType.JOINED, List.of(entry.actor()), entry.time());
