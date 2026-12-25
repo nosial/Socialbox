@@ -1,5 +1,6 @@
 package net.nosial.socialbox.objects.contacts;
 
+import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.contacts.ReachPassType;
@@ -7,25 +8,41 @@ import net.nosial.socialbox.enums.contacts.TrustScope;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.UUID;
 
 /**
  * A pass to find an account that is not discoverable, and for contact and link passes to write to it.
  * Its token is a MAC under the account's reach key, which only the account and its home server hold, so the server
  * checks a pass without having stored it, and a pass of one type can never be shown as another.
+ * <p>
+ * Whoever holds a pass can make a scoped one from it, for others to write to the account in one thread. A scoped pass opens
+ * the mailbox and shows the account's keys, and never its profile. The account's devices drop what comes with it in any
+ * other thread.
  *
  * @param passUuid The pass, which for a contact pass is the trust grant's {@code grant_uuid}, so revoking either revokes both.
  * @param type What the pass allows.
  * @param token The MAC.
  * @param grant The trust grant of a contact pass, shown to resolve the account's CONTACTS fields; null otherwise, and
  *              always left out of a delivery, whose sender stays sealed.
+ * @param scope The scope of a pass for one thread ({@link #scopeOf}), null for a whole pass.
  */
-public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGrant grant)
+public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGrant grant, UUID scope)
 {
-    /**
-     * The length of a token and of a reach key.
-     */
     public static final int LENGTH = Cryptography.KEY_LENGTH;
+
+    /**
+     * Makes a whole pass of its parts.
+     *
+     * @param passUuid The pass.
+     * @param type What the pass allows.
+     * @param token The MAC.
+     * @param grant The trust grant of a contact pass, may be null.
+     */
+    public ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGrant grant)
+    {
+        this(passUuid, type, token, grant, null);
+    }
 
     /**
      * Makes a pass under an account's reach key.
@@ -55,6 +72,72 @@ public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGr
     }
 
     /**
+     * Returns the scope of a thread. It names the thread to nobody who does not know it.
+     *
+     * @param threadUuid The thread.
+     * @return The scope.
+     */
+    public static UUID scopeOf(UUID threadUuid)
+    {
+        return Uuids.of(Arrays.copyOf(Cryptography.hash(LpWriter.label(DomainLabel.REACH_SCOPE).uuid(threadUuid).toByteArray()), 16));
+    }
+
+    /**
+     * Makes a pass from this one that others may use to write to the account in one thread.
+     *
+     * @param threadUuid The thread.
+     * @return The scoped pass, without the grant.
+     * @throws IllegalStateException If this pass is scoped already.
+     */
+    public ReachPass scoped(UUID threadUuid)
+    {
+        if(this.scope != null)
+        {
+            throw new IllegalStateException("A scoped pass makes no other");
+        }
+
+        UUID scope = scopeOf(threadUuid);
+        return new ReachPass(this.passUuid, this.type, scopedToken(this.token, scope), null, scope);
+    }
+
+    /**
+     * Makes the pass the members of a private space hold. Its scope comes from the pass's own random id and never from
+     * the space, whose address the server hosting it knows, so no server learns from it who is a member.
+     *
+     * @return The scoped pass, without the grant.
+     */
+    public ReachPass forSpace()
+    {
+        return this.scoped(this.passUuid);
+    }
+
+    /**
+     * Returns whether this is a pass the members of a private space hold.
+     *
+     * @return True for a well formed one.
+     */
+    public boolean isForSpace()
+    {
+        return this.isFor(this.passUuid);
+    }
+
+    /**
+     * Returns whether the pass was made for a thread.
+     *
+     * @param threadUuid The thread, may be null.
+     * @return True for a well formed pass of the thread's scope.
+     */
+    public boolean isFor(UUID threadUuid)
+    {
+        return threadUuid != null && this.scope != null && this.isWellFormed() && this.scope.equals(scopeOf(threadUuid));
+    }
+
+    private static byte[] scopedToken(byte[] token, UUID scope)
+    {
+        return Cryptography.hmac(token, LpWriter.label(DomainLabel.REACH_SHARE).uuid(scope).toByteArray());
+    }
+
+    /**
      * Returns whether the pass is well formed: a type, a token of the right length, and a grant only on a contact
      * pass, about the same uuid and with the {@code reach} scope.
      *
@@ -65,6 +148,11 @@ public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGr
         if(this.passUuid == null || this.type == null || this.token == null || this.token.length != LENGTH)
         {
             return false;
+        }
+
+        if(this.scope != null)
+        {
+            return this.grant == null && Uuids.isValid(this.scope);
         }
 
         return this.grant == null || (this.type == ReachPassType.CONTACT && this.passUuid.equals(this.grant.grantUuid()) && this.grant.has(TrustScope.REACH));
@@ -78,7 +166,13 @@ public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGr
      */
     public boolean matches(byte[] reachKey)
     {
-        return reachKey != null && this.isWellFormed() && MessageDigest.isEqual(this.token, token(reachKey, this.type, this.passUuid));
+        if(reachKey == null || !this.isWellFormed())
+        {
+            return false;
+        }
+
+        byte[] whole = token(reachKey, this.type, this.passUuid);
+        return MessageDigest.isEqual(this.token, this.scope == null ? whole : scopedToken(whole, this.scope));
     }
 
     /**
@@ -88,6 +182,6 @@ public record ReachPass(UUID passUuid, ReachPassType type, byte[] token, TrustGr
      */
     public ReachPass withoutGrant()
     {
-        return this.grant == null ? this : new ReachPass(this.passUuid, this.type, this.token, null);
+        return this.grant == null ? this : new ReachPass(this.passUuid, this.type, this.token, null, this.scope);
     }
 }
