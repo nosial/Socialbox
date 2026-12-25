@@ -65,7 +65,7 @@ public record InboxSettings(boolean message, boolean share, boolean invitation, 
             case SHARE -> this.share;
             case INVITATION -> this.invitation;
             case NOTIFICATION -> this.notification;
-            case SYSTEM -> true;
+            case SYSTEM, ALERT -> true;
             case UNKNOWN -> false;
         };
     }
