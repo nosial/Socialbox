@@ -1,6 +1,6 @@
 package net.nosial.socialbox.classes;
 
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
@@ -357,7 +357,7 @@ public final class SpaceRoles
         }
 
         if(state.isPrivate() && !state.getInvited().contains(target) &&
-                state.size() + state.getInvited().size() >= ServerProperty.MAX_PRIVATE_MEMBERS.getMaximum())
+                state.size() + state.getInvited().size() >= ProtocolConstant.MAX_PRIVATE_MEMBERS.getValue())
         {
             return "The space holds as many members and invitations as the protocol allows";
         }
