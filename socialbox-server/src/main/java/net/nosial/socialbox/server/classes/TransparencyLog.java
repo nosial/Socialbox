@@ -42,6 +42,20 @@ public final class TransparencyLog
     }
 
     /**
+     * Takes an erased or deleted account out of the map, as a rebuild from the database would.
+     *
+     * @param address The local account.
+     */
+    public static synchronized void remove(PeerAddress address)
+    {
+        load();
+        if(HEADS.remove(address) != null && MAP.remove(Transparency.key(address)))
+        {
+            commit();
+        }
+    }
+
+    /**
      * Returns where a local account stands, with the proofs a client checks.
      *
      * @param address The local account.
