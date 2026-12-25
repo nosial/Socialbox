@@ -32,6 +32,7 @@ import java.util.List;
 public record ChatRosterBatch(ChatAddress chat, long modseq, long time, List<ChatRosterChange> changes, TypedKey signer, byte[] signature) implements SignedInterface
 {
     public static final int MAX_CHANGES = 1000;
+    public static final long MAX_WINDOW = 60_000L;
 
     /**
      * Normalizes the list.
