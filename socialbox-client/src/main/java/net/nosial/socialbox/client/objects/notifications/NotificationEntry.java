@@ -3,13 +3,15 @@ package net.nosial.socialbox.client.objects.notifications;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
 
 import java.util.UUID;
 import java.util.List;
 
 /**
- * One notification, which is an {@code inbox.notification} message of the mailbox, opened and checked like any message.
+ * One notification, which is an {@code inbox.notification} message of the mailbox or an {@code inbox.alert} held for the
+ * account's devices, opened and checked like any message.
  *
  * @param entry The mailbox entry.
  * @param content The notification, null if its body did not open or does not match what the sender signed.
@@ -28,6 +30,16 @@ public record NotificationEntry(MailboxEntry entry, NotificationContent content,
         return String.valueOf(this.entry.summary().messageUuid());
     }
 
+
+    /**
+     * Returns whether it is a device alert, which is dismissed instead of filed.
+     *
+     * @return True for an alert.
+     */
+    public boolean isAlert()
+    {
+        return this.entry.summary().type() == InboxMessageType.ALERT;
+    }
     /**
      * Returns the thread the notification stacks under.
      *
