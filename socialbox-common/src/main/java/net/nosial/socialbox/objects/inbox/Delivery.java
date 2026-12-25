@@ -32,9 +32,19 @@ import java.util.UUID;
 public record Delivery(UUID deliveryUuid, PeerAddress recipient, long generation, SealedKey key, byte[] summary, byte[] body, InboxCategory category, boolean bot, ReachPass pass)
 {
     public static final int SEALED_KEY_LENGTH = Cryptography.KEY_LENGTH + Cryptography.TAG_LENGTH;
+    public static final int MAX_ALERT_SIZE = 32 * 1024;
 
     /**
-     * A delivery without a reach pass, for a discoverable recipient or the sender's own copy.
+     * Creates a delivery for a recipient without a reach pass.
+     *
+     * @param deliveryUuid The random delivery identifier servers use to deduplicate the delivery.
+     * @param recipient The recipient address.
+     * @param generation The root secret generation of the recipient's encryption key the delivery is sealed to.
+     * @param key The sealed message key.
+     * @param summary The sealed summary and sender stamp.
+     * @param body The sealed message body.
+     * @param category The message category used by the recipient's server for incoming settings.
+     * @param bot Whether the sender is a bot.
      */
     public Delivery(UUID deliveryUuid, PeerAddress recipient, long generation, SealedKey key, byte[] summary, byte[] body, InboxCategory category, boolean bot)
     {
