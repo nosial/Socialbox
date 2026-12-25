@@ -15,7 +15,7 @@ public record CryptographyParameters(String sign, String kex, String kdf, String
      */
     public static final CryptographyParameters DEFAULT = new CryptographyParameters(Algorithm.ML_DSA_65.getName(),
             Algorithm.X25519_MLKEM768.getName(), Algorithm.HKDF_SHA256.getName(), Algorithm.CHACHA20_POLY1305.getName(),
-            Algorithm.SHA256.getName(), Algorithm.HMAC_SHA256.getName(), Algorithm.PBKDF2_SHA256.getName());
+            Algorithm.SHA256.getName(), Algorithm.HMAC_SHA256.getName(), Algorithm.ARGON2ID.getName());
 
     /**
      * Returns the algorithm configured for the given role.
