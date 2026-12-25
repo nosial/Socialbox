@@ -1,41 +1,41 @@
 package net.nosial.socialbox.objects.chats;
 
-import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.annotations.ClientSide;
 import net.nosial.socialbox.classes.Markup;
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.enums.TextFormat;
+import net.nosial.socialbox.interfaces.EncodedInterface;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.shareables.Shareable;
+import net.nosial.socialbox.objects.spaces.SpaceLogHead;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * The content of a chat message, MessagePack-encoded; the signed message covers the hash of its exact bytes.
- * <ul>
- *     <li>{@code text}: {@link TextFormat#RICH} markup, whose images are files of {@code items};</li>
- *     <li>{@code mentions}: the accounts the message mentions, so a public group's server notifies them;</li>
- *     <li>{@code files}: files of the chat's container (a direct chat's: of the sender's server);</li>
- *     <li>{@code forward}: a forwarded message, signed by its author;</li>
- *     <li>{@code reaction}: for reactions, one emoji of at most 64 bytes (empty to withdraw);</li>
- *     <li>{@code key} and {@code epoch}: for a direct chat's rekey, the next key.</li>
- * </ul>
+ * The content of a chat message. The signed message covers the hash of its encoded bytes.
  *
  * @param text The text, Rich markup, may be null.
  * @param mentions The accounts mentioned.
  * @param items What the message shares (files, media, contacts, spaces), hosted where the chat keeps its files.
  * @param forward A forwarded message, may be null.
  * @param reaction A reaction, may be null.
- * @param key A direct chat's next key, may be null.
+ * @param seals A direct chat's rekey secret, sealed to each of its two accounts, empty if none.
  * @param epoch The next key's epoch, 0 if none.
  * @param alias The identity of another network the message speaks for (a bridged sender), shown with the author;
  *              null if none.
  * @param call A direct call this {@code call} message records, null otherwise.
+ * @param logHead How far the author had read the group's log, set when it is sent, null in a direct chat.
+ * @param encoded The bytes it was read from, null for content made here.
  */
-public record ChatContent(String text, List<PeerAddress> mentions, List<Shareable> items, ChatForward forward, String reaction, byte[] key, long epoch, Alias alias, ChatCall call)
+public record ChatContent(String text, List<PeerAddress> mentions, List<Shareable> items, ChatForward forward, String reaction, List<ChatRekeySeal> seals, long epoch, Alias alias, ChatCall call,
+                          SpaceLogHead logHead, @ClientSide byte[] encoded) implements EncodedInterface
 {
     public static final int MAX_REACTION_BYTES = 64;
+    public static final int MAX_SEALS = 2;
 
     /**
      * Normalizes the lists.
@@ -44,6 +44,26 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
     {
         mentions = mentions == null ? List.of() : List.copyOf(mentions);
         items = items == null ? List.of() : List.copyOf(items);
+        seals = seals == null ? List.of() : List.copyOf(seals);
+    }
+
+    /**
+     * Creates content made here.
+     *
+     * @param text The text, Rich markup, may be null.
+     * @param mentions The accounts mentioned.
+     * @param items What the message shares.
+     * @param forward A forwarded message, may be null.
+     * @param reaction A reaction, may be null.
+     * @param seals A direct chat's rekey secret, empty if none.
+     * @param epoch The next key's epoch, 0 if none.
+     * @param alias The identity of another network the message speaks for, null if none.
+     * @param call A direct call the message records, null if none.
+     */
+    public ChatContent(String text, List<PeerAddress> mentions, List<Shareable> items, ChatForward forward, String reaction, List<ChatRekeySeal> seals,
+                       long epoch, Alias alias, ChatCall call)
+    {
+        this(text, mentions, items, forward, reaction, seals, epoch, alias, call, null, null);
     }
 
     /**
@@ -54,25 +74,14 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
      * @param items What the message shares.
      * @param forward A forwarded message, may be null.
      * @param reaction A reaction, may be null.
-     * @param key A direct chat's next key, may be null.
+     * @param seals A direct chat's rekey secret, sealed to each of its two accounts, empty if none.
      * @param epoch The next key's epoch, 0 if none.
      * @param alias The identity of another network the message speaks for, null if none.
      */
     public ChatContent(String text, List<PeerAddress> mentions, List<Shareable> items, ChatForward forward, String reaction,
-                       byte[] key, long epoch, Alias alias)
+                       List<ChatRekeySeal> seals, long epoch, Alias alias)
     {
-        this(text, mentions, items, forward, reaction, key, epoch, alias, null);
-    }
-
-    /**
-     * Creates the content of a {@code call} message.
-     *
-     * @param call The call.
-     * @return The content.
-     */
-    public static ChatContent forCall(ChatCall call)
-    {
-        return new ChatContent(null, null, null, null, null, null, 0, null, call);
+        this(text, mentions, items, forward, reaction, seals, epoch, alias, null);
     }
 
     /**
@@ -105,7 +114,19 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
      */
     public ChatContent withAlias(Alias alias)
     {
-        return new ChatContent(this.text, this.mentions, this.items, this.forward, this.reaction, this.key, this.epoch, alias, this.call);
+        return new ChatContent(this.text, this.mentions, this.items, this.forward, this.reaction, this.seals, this.epoch, alias, this.call,
+                this.logHead, null);
+    }
+
+    /**
+     * Returns the same content naming how far its author had read the group's log.
+     *
+     * @param head The head.
+     * @return The content.
+     */
+    public ChatContent withLogHead(SpaceLogHead head)
+    {
+        return new ChatContent(this.text, this.mentions, this.items, this.forward, this.reaction, this.seals, this.epoch, this.alias, this.call, head, null);
     }
 
     /**
@@ -130,17 +151,12 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
             return false;
         }
 
-        if(!Markup.isValid(this.text, TextFormat.RICH, this.items))
-        {
-            return false;
-        }
-
         if(this.reaction != null && this.reaction.getBytes(StandardCharsets.UTF_8).length > MAX_REACTION_BYTES)
         {
             return false;
         }
 
-        return this.key == null || (this.key.length == Cryptography.KEY_LENGTH && this.epoch > 0);
+        return this.seals.size() <= MAX_SEALS && this.seals.stream().allMatch(seal -> seal != null && seal.isWellFormed()) && (this.seals.isEmpty() || this.epoch > 0);
     }
 
     /**
@@ -165,13 +181,25 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
     }
 
     /**
-     * Returns the text as a reader shows it, parsed as Rich markup (literal text if it is invalid).
+     * Returns the text as a reader shows it, parsed as Rich markup. Its buttons are live only when a bot wrote it.
      *
+     * @param author The verified author, its signer and never an alias.
      * @return The nodes.
      */
-    public List<Markup.Node> body()
+    public List<Markup.Node> body(PeerAddress author)
     {
-        return Markup.render(this.text, TextFormat.RICH, this.items);
+        return Markup.render(this.text, TextFormat.RICH, this.items, author);
+    }
+
+    /**
+     * Returns the content as shown when nothing proves its author, which is its words alone. Nothing in it can be pressed,
+     * opened or fetched, and it names nobody.
+     *
+     * @return The content.
+     */
+    public ChatContent inert()
+    {
+        return ChatContent.text(this.plainText());
     }
 
     /**
@@ -182,5 +210,24 @@ public record ChatContent(String text, List<PeerAddress> mentions, List<Shareabl
     public String plainText()
     {
         return Markup.plainText(this.text, TextFormat.RICH);
+    }
+
+    @Override
+    public ChatContent withEncoded(byte[] bytes)
+    {
+        return new ChatContent(this.text, this.mentions, this.items, this.forward, this.reaction, this.seals, this.epoch, this.alias, this.call,
+                this.logHead, bytes);
+    }
+
+    @Override
+    public boolean equals(Object other)
+    {
+        return other instanceof ChatContent content && Arrays.equals(Capnp.encode(this), Capnp.encode(content));
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return Arrays.hashCode(Capnp.encode(this));
     }
 }
