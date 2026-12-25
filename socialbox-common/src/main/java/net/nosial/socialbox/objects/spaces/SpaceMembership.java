@@ -29,14 +29,14 @@ import java.util.Set;
  * @param banned The bans, including ones that have ended (callers ask with a time).
  * @param muted The mutes, including ones that have ended.
  * @param epochs The epoch commitments of a private space's CREATE and REKEY entries, by epoch.
+ * @param since When each account's current standing (owner, administrator, member or invitation) was given (ms). An
+ *              account whose account was created later than that holds an earlier account's standing which does not apply to it.
+ * @param rekeyed When the newest epoch started (ms), 0 for a public space.
  */
 public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermission>> admins, Set<PeerAddress> members,
                               Map<PeerAddress, SpaceInvitation> invited, Map<PeerAddress, SpaceRestriction> banned, Map<PeerAddress, SpaceRestriction> muted,
-                              NavigableMap<Long, byte[]> epochs)
+                              NavigableMap<Long, byte[]> epochs, Map<PeerAddress, Long> since, long rekeyed)
 {
-    /**
-     * The membership of a space before its first entry.
-     */
     public static final SpaceMembership EMPTY = owned(null);
 
     /**
@@ -47,7 +47,7 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
      */
     public static SpaceMembership owned(PeerAddress owner)
     {
-        return new SpaceMembership(owner, Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Collections.emptyNavigableMap());
+        return new SpaceMembership(owner, Map.of(), Set.of(), Map.of(), Map.of(), Map.of(), Collections.emptyNavigableMap(), Map.of(), 0);
     }
 
     /**
@@ -73,55 +73,79 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
         Map<PeerAddress, SpaceInvitation> invited = new HashMap<>(this.invited);
         Map<PeerAddress, SpaceRestriction> banned = new HashMap<>(this.banned);
         Map<PeerAddress, SpaceRestriction> muted = new HashMap<>(this.muted);
+        Map<PeerAddress, Long> since = new HashMap<>(this.since);
         banned.values().removeIf(restriction -> !restriction.holdsAt(time));
         muted.values().removeIf(restriction -> !restriction.holdsAt(time));
         switch(type)
         {
-            case "CREATE" -> owner = actor;
+            case "CREATE" ->
+            {
+                owner = actor;
+                since.put(actor, time);
+            }
             case "ROLE" ->
             {
-                // A role change answers for the account, and removal ends a pending invitation
                 admins.remove(target);
                 members.remove(target);
                 invited.remove(target);
+                since.remove(target);
                 if(role == SpaceRole.ADMIN)
                 {
                     admins.put(target, permissions(permissions));
+                    since.put(target, time);
                 }
                 else if(role == SpaceRole.MEMBER && keepsMembers)
                 {
                     members.add(target);
+                    since.put(target, time);
                 }
             }
             case "TRANSFER" ->
             {
-                // The old owner stays as an administrator holding every permission
                 admins.remove(target);
                 members.remove(target);
                 admins.put(owner, Collections.unmodifiableSet(EnumSet.complementOf(EnumSet.of(SpacePermission.UNKNOWN))));
                 owner = target;
+                since.put(target, time);
             }
-            case "INVITE" -> invited.put(target, new SpaceInvitation(actor, role == SpaceRole.ADMIN ? SpaceRole.ADMIN : SpaceRole.MEMBER,
-                    role == SpaceRole.ADMIN ? permissions(permissions) : Set.of()));
-            case "WITHDRAW" -> invited.remove(target);
-            case "DECLINE" -> invited.remove(actor);
+            case "INVITE" ->
+            {
+                invited.put(target, new SpaceInvitation(actor, role == SpaceRole.ADMIN ? SpaceRole.ADMIN : SpaceRole.MEMBER,
+                        role == SpaceRole.ADMIN ? permissions(permissions) : Set.of()));
+                since.put(target, time);
+            }
+            case "WITHDRAW" ->
+            {
+                invited.remove(target);
+                since.remove(target);
+            }
+            case "DECLINE" ->
+            {
+                invited.remove(actor);
+                since.remove(actor);
+            }
             case "JOIN" ->
             {
                 SpaceInvitation invitation = invited.remove(actor);
+                since.put(actor, time);
                 if(invitation != null && invitation.isAdmin())
                 {
-                    // An invitation as administrator applies its role and permissions as it is accepted
                     admins.put(actor, permissions(List.copyOf(invitation.permissions())));
                 }
                 else if(keepsMembers)
                 {
                     members.add(actor);
                 }
+                else
+                {
+                    since.remove(actor);
+                }
             }
             case "LEAVE" ->
             {
                 admins.remove(actor);
                 members.remove(actor);
+                since.remove(actor);
             }
             case "BAN" ->
             {
@@ -129,6 +153,7 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
                 members.remove(target);
                 invited.remove(target);
                 muted.remove(target);
+                since.remove(target);
                 banned.put(target, new SpaceRestriction(actor, time, until));
             }
             case "UNBAN" -> banned.remove(target);
@@ -140,20 +165,21 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
         }
 
         return new SpaceMembership(owner, Collections.unmodifiableMap(admins), Collections.unmodifiableSet(members), Collections.unmodifiableMap(invited),
-                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted), this.epochs);
+                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted), this.epochs, Collections.unmodifiableMap(since), this.rekeyed);
     }
 
     /**
      * Returns this membership with the commitment of the epoch a private space's CREATE or REKEY entry starts.
      *
      * @param epochKeys The commitment.
+     * @param time The entry's time (ms).
      * @return The membership.
      */
-    public SpaceMembership withEpoch(byte[] epochKeys)
+    public SpaceMembership withEpoch(byte[] epochKeys, long time)
     {
         TreeMap<Long, byte[]> next = new TreeMap<>(this.epochs);
         next.put(SpaceCryptography.epochOf(epochKeys), epochKeys);
-        return new SpaceMembership(this.owner, this.admins, this.members, this.invited, this.banned, this.muted, Collections.unmodifiableNavigableMap(next));
+        return new SpaceMembership(this.owner, this.admins, this.members, this.invited, this.banned, this.muted, Collections.unmodifiableNavigableMap(next), this.since, time);
     }
 
     /**
