@@ -1,5 +1,9 @@
 package net.nosial.socialbox.client.methods;
 
+import java.util.Arrays;
+import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.classes.AccountVerifier;
+import net.nosial.socialbox.client.enums.PortableStatus;
 import net.nosial.socialbox.exceptions.VerificationException;
 
 import net.nosial.socialbox.exceptions.CryptographyException;
@@ -9,6 +13,8 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
+import net.nosial.socialbox.enums.AuthorStatus;
+import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.enums.chats.ChatType;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.StandardError;
@@ -40,6 +46,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 public final class ArchiveMethods extends AbstractMethods
 {
@@ -88,13 +95,14 @@ public final class ArchiveMethods extends AbstractMethods
             thread.addAll(this.client.boards().listComments(board, postUuid));
         }
 
-        List<BoardItemView> chosen = thread.stream().filter(view -> !view.deleted() && !view.removed() && (postUuid.equals(view.item().itemUuid()) ||
+        List<BoardItemView> chosen = thread.stream().filter(view -> !view.deleted() && !view.removed() && view.author().isProven() && (postUuid.equals(view.item().itemUuid()) ||
                 commentUuids == null || commentUuids.contains(view.item().itemUuid()))).toList();
         if(chosen.stream().noneMatch(view -> postUuid.equals(view.item().itemUuid())))
         {
             throw new SocialboxException(StandardError.NOT_FOUND, "No such post");
         }
 
+        requireAnswered(thread.stream().map(BoardItemView::author));
         List<PostFileInterface.Signed> items = new ArrayList<>();
         Set<PeerAddress> authors = new LinkedHashSet<>();
         Map<UUID, FileReference> media = new LinkedHashMap<>();
@@ -114,7 +122,7 @@ public final class ArchiveMethods extends AbstractMethods
 
         List<EmbeddedFile> files = !attachments ? List.of() : this.embed(media.values(), reference -> board.isPrivate() ? this.privateBoardFile(board,
                 reference) : this.client.files().downloadBytes(reference));
-        return new PostFileInterface(board, board.isPrivate(), items, this.proofs(authors), files, System.currentTimeMillis());
+        return new PostFileInterface(board, board.isPrivate(), items, this.client.authorProofs(authors), files, System.currentTimeMillis());
     }
 
     /**
@@ -178,6 +186,63 @@ public final class ArchiveMethods extends AbstractMethods
     }
 
     /**
+     * Checks a portable file again with the account logs its authors' servers show now. A file checks out offline by the
+     * logs it carries, and whoever made it may have left out that a session was revoked.
+     *
+     * @param file The file, as {@link #read(byte[], String)} returned it.
+     * @return What it is worth.
+     */
+    public PortableStatus check(PortableFileInterface file)
+    {
+        boolean offline = false;
+        List<AuthorProof> proofs = new ArrayList<>();
+        for(AuthorProof carried : file.authors())
+        {
+            AccountState held = carried.state();
+            AuthorProof current = null;
+            if(held != null)
+            {
+                try
+                {
+                    current = this.client.currentProof(held, carried.address());
+                }
+                catch(VerificationException e)
+                {
+                    return PortableStatus.FORKED;
+                }
+                catch(SocialboxException e)
+                {
+                    offline = true;
+                    AuthorProof kept = this.client.getHistory() == null ? null : this.client.getHistory().author(carried.address());
+                    current = kept != null && kept.entries().size() >= carried.entries().size() ? kept : null;
+                }
+            }
+
+            AccountState now = current == null ? null : current.state();
+            if(now == null || !Arrays.equals(now.getAccountId(), held.getAccountId()))
+            {
+                offline = true;
+                proofs.add(carried);
+                continue;
+            }
+
+            if(AccountVerifier.resolve(held, now) == AccountVerifier.Fork.EQUIVOCATION)
+            {
+                return PortableStatus.FORKED;
+            }
+
+            proofs.add(current);
+        }
+
+        if(!file.withAuthors(proofs).check())
+        {
+            return PortableStatus.REVOKED;
+        }
+
+        return offline ? PortableStatus.OFFLINE : PortableStatus.CONFIRMED;
+    }
+
+    /**
      * Creates a {@code socialbox-chat} file from the selected chat message views.
      *
      * @param chat The chat identifier to store in the archive.
@@ -191,12 +256,13 @@ public final class ArchiveMethods extends AbstractMethods
      */
     private ChatFileInterface chatFile(String chat, ChatType type, List<ChatMessageView> views, Collection<UUID> messageUuids, boolean attachments, Function<FileReference, byte[]> download)
     {
+        requireAnswered(views.stream().map(ChatMessageView::author));
         List<ChatFileInterface.Signed> messages = new ArrayList<>();
         Set<PeerAddress> authors = new LinkedHashSet<>();
         Map<UUID, FileReference> media = new LinkedHashMap<>();
         for(ChatMessageView view : views)
         {
-            if(view.deleted() || view.removed() || view.content() == null || (messageUuids != null && !messageUuids.contains(view.message().messageUuid())))
+            if(view.deleted() || view.removed() || view.content() == null || !view.author().isProven() || (messageUuids != null && !messageUuids.contains(view.message().messageUuid())))
             {
                 continue;
             }
@@ -214,7 +280,7 @@ public final class ArchiveMethods extends AbstractMethods
         }
 
         List<EmbeddedFile> files = attachments ? this.embed(media.values(), download) : List.of();
-        return new ChatFileInterface(chat, type, messages, this.proofs(authors), files, System.currentTimeMillis());
+        return new ChatFileInterface(chat, type, messages, this.client.authorProofs(authors), files, System.currentTimeMillis());
     }
 
     /**
@@ -272,20 +338,14 @@ public final class ArchiveMethods extends AbstractMethods
     }
 
     /**
-     * Creates author proofs for the given authors.
-     *
-     * @param authors The authors to create proofs for.
-     * @return The author proofs.
+     * Refuses to save while an author's server does not answer, so nothing is left out of a file only for that.
      */
-    private List<AuthorProof> proofs(Set<PeerAddress> authors)
+    private static void requireAnswered(Stream<AuthorStatus> authors)
     {
-        List<AuthorProof> proofs = new ArrayList<>();
-        for(PeerAddress author : authors)
+        if(authors.anyMatch(status -> status == AuthorStatus.UNAVAILABLE))
         {
-            proofs.add(this.client.authorProof(author));
+            throw new TransportException("The server of an author does not answer, so not everything can be saved now");
         }
-
-        return proofs;
     }
 
     /**
