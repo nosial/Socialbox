@@ -309,16 +309,29 @@ public final class SyncCryptography
     }
 
     /**
-     * Computes a record identifier.
+     * Derives the key that sums collections up under a generation, so a session that was left out can forge no sum.
+     *
+     * @param address The account.
+     * @param generation The generation number.
+     * @param rootSecret The generation's root secret.
+     * @return The 32 byte key.
+     */
+    public static byte[] digestKey(PeerAddress address, long generation, byte[] rootSecret)
+    {
+        return Cryptography.deriveKey(DomainLabel.SYNC_DIGEST, new LpWriter().str(address.toString()).integer(generation).toByteArray(), rootSecret);
+    }
+
+    /**
+     * Computes the identifier of a collection's head record, so a device finds the head of a collection it knows nothing of
+     * yet. Every other record has a random identifier.
      *
      * @param indexKey The index key.
      * @param collection The collection.
-     * @param name The name within the collection, empty for the head record.
      * @return The 32 byte identifier.
      */
-    public static byte[] recordId(byte[] indexKey, String collection, String name)
+    public static byte[] headId(byte[] indexKey, String collection)
     {
-        return Cryptography.hmac(indexKey, LpWriter.label(DomainLabel.SYNC_INDEX).str(collection).str(name).toByteArray());
+        return Cryptography.hmac(indexKey, LpWriter.label(DomainLabel.SYNC_INDEX).str(collection).toByteArray());
     }
 
     /**
@@ -460,14 +473,14 @@ public final class SyncCryptography
     /**
      * Returns the digest term of one record revision.
      *
-     * @param indexKey The index key.
+     * @param digestKey The key of the head's generation ({@link #digestKey}).
      * @param recordId The record identifier.
      * @param revision The revision.
      * @return The 32 byte term.
      */
-    public static byte[] digestTerm(byte[] indexKey, byte[] recordId, long revision)
+    public static byte[] digestTerm(byte[] digestKey, byte[] recordId, long revision)
     {
-        return Cryptography.hmac(indexKey, LpWriter.label(DomainLabel.SYNC_DIGEST).lp(recordId).integer(revision).toByteArray());
+        return Cryptography.hmac(digestKey, LpWriter.label(DomainLabel.SYNC_DIGEST).lp(recordId).integer(revision).toByteArray());
     }
 
     /**
