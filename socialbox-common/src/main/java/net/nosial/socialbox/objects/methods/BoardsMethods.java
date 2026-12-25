@@ -16,17 +16,8 @@ import net.nosial.socialbox.objects.boards.BoardVote;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * The parameter records of the {@code boards} function set's methods, mirroring {@code objects/methods/boards.capnp}.
- * Each record is named after its method, so method {@code fooBar} takes {@code BoardsMethods.FooBar},
- * bound to the struct {@code FooBarParameters}.
- */
 public final class BoardsMethods
 {
-    private BoardsMethods()
-    {
-    }
-
     /**
      * The parameters of {@code boardsAppend}.
      *
@@ -57,7 +48,7 @@ public final class BoardsMethods
      * @param itemUuids The items.
      */
     public record BoardsGetItems(@Param("board") BoardAddress board,
-                                 @Param(value = "item_uuids", maxItems = 100) List<UUID> itemUuids)
+                                 @Param(value = "item_uuids", maxItems = 5000) List<UUID> itemUuids)
             implements MethodParametersInterface<List<BoardItemView>>
     {
     }
@@ -83,7 +74,7 @@ public final class BoardsMethods
      * @param itemUuids The items.
      */
     public record BoardsGetMyVotes(@Param("board") BoardAddress board,
-                                   @Param(value = "item_uuids", maxItems = 100) List<UUID> itemUuids)
+                                   @Param(value = "item_uuids", maxItems = 5000) List<UUID> itemUuids)
             implements MethodParametersInterface<List<BoardVote>>
     {
     }
@@ -107,11 +98,13 @@ public final class BoardsMethods
      * @param postUuid The post.
      * @param after The creation time after which to start, omitted for the first comments.
      * @param limit The page size.
+     * @param afterUuid The last comment seen, which breaks ties among comments written in the same millisecond.
      */
     public record BoardsListComments(@Param("board") BoardAddress board,
                                      @Param("post_uuid") UUID postUuid,
                                      @Param(value = "after", required = false, min = 0) Long after,
-                                     @Param(value = "limit", required = false, min = 1) Integer limit)
+                                     @Param(value = "limit", required = false, min = 1) Integer limit,
+                                     @Param(value = "after_uuid", required = false) UUID afterUuid)
             implements MethodParametersInterface<List<BoardItemView>>
     {
     }
