@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.classes.managers;
 
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.server.objects.AccountRow;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -17,15 +19,18 @@ import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.objects.SessionInfo;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.protocol.SessionKeys;
+import net.nosial.socialbox.objects.protocol.Visit;
+import net.nosial.socialbox.objects.protocol.TransportKey;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.MoveDelivery;
 import net.nosial.socialbox.server.classes.PushWakes;
 import net.nosial.socialbox.server.classes.UpdateHub;
 import net.nosial.socialbox.server.classes.rpc.SessionRpc;
 import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.classes.WriteBehind;
 import net.nosial.socialbox.server.classes.rpc.ChallengeProviders;
+import net.nosial.socialbox.server.objects.PendingHandshake;
 import net.nosial.socialbox.server.objects.SessionRow;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,8 +41,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 public final class SessionManager
 {
@@ -65,14 +73,16 @@ public final class SessionManager
         session.setReservedClientSeq(Configuration.getLimitsConfiguration().get(ProtocolConstant.REPLAY_WINDOW));
         session.setReservedServerSeq(SERVER_SEQ_BLOCK);
         MISSING.invalidate(session.getUuid());
-        DatabaseConnection.update("INSERT INTO sessions (uuid, address, account_uuid, identity_key, identity_key_hash, client_name, client_version, session_keys, flags, authenticated, client_seq_reserved, server_seq_reserved, standing_expires, created, last_request) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        DatabaseConnection.update("INSERT INTO sessions (uuid, address, account_uuid, identity_key, identity_key_hash, client_name, client_version, session_keys, flags, authenticated, client_seq_reserved, server_seq_reserved, standing_expires, created, last_request, keys_created, device_uuid, previous_uuid, visit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 session.getUuid().toString(), session.getAddress() == null ? null : session.getAddress().toString(),
                 session.getAccountUuid() == null ? null : session.getAccountUuid().toString(),
                 session.getIdentityKey() == null ? null : session.getIdentityKey().toString(),
                 session.getIdentityKey() == null ? null : session.getIdentityKey().fingerprint(), session.getClientName(),
-                session.getClientVersion(), encryptKeys(session.getUuid(), session.getKeys()), session.serializeFlags(),
+                session.getClientVersion(), encryptKeys(session), session.serializeFlags(),
                 session.isAuthenticated(), session.getReservedClientSeq(), session.getReservedServerSeq(), session.getStandingExpires(),
-                session.getCreated(), session.getLastRequest());
+                session.getCreated(), session.getLastRequest(), session.getKeysCreated(),
+                session.getDeviceUuid().toString(), session.getPreviousUuid() == null ? null : session.getPreviousUuid().toString(),
+                session.getVisit() == null ? null : Codec.encode(Encoding.MSGPACK, session.getVisit()));
         SESSIONS.put(session.getUuid(), session);
     }
 
@@ -108,6 +118,98 @@ public final class SessionManager
         }
 
         return session;
+    }
+
+    /**
+     * Returns the session a client may renew by a name it knows, which is the session itself or, if its client missed the
+     * answer to an earlier renewal, the one that replaced it.
+     *
+     * @param uuid The session identifier the client knows.
+     * @return The session, null if it ended.
+     */
+    public static SessionRow getRenewable(UUID uuid)
+    {
+        SessionRow session = getSession(uuid);
+        if(session == null || session.isClosed())
+        {
+            session = successors(uuid).stream().filter(successor -> !successor.isClosed()).findFirst().orElse(null);
+        }
+
+        return session == null || isExpired(session) ? null : session;
+    }
+
+    private static List<SessionRow> successors(UUID uuid)
+    {
+        return DatabaseConnection.query("SELECT uuid FROM sessions WHERE previous_uuid=? ORDER BY keys_created DESC", resultSet -> UUID.fromString(resultSet.getString("uuid")),
+                uuid.toString()).stream().map(SessionManager::getSession).filter(Objects::nonNull).toList();
+    }
+
+    /**
+     * Continues a session under new keys. The new session has the old one's flags, age, device, push endpoint and update
+     * selection. The old one ends once the client used the new one ({@link #confirm}), and an earlier renewal the client never
+     * used ends at once.
+     *
+     * @param old The session to renew.
+     * @param handshake The finished handshake.
+     * @param standingExpires When the standing of a remote peer expires, 0 otherwise.
+     * @return The new session.
+     * @throws SocialboxException With SESSION_EXPIRED if the old session ended meanwhile.
+     */
+    public static SessionRow renew(SessionRow old, PendingHandshake handshake, long standingExpires)
+    {
+        SessionRow session;
+        synchronized(old)
+        {
+            successors(old.getUuid()).forEach(SessionManager::closeSession);
+            long now = System.currentTimeMillis();
+            session = new SessionRow(handshake.sessionUuid(), old.getAddress(), old.getAccountUuid(), old.getIdentityKey(), handshake.finish().clientName(),
+                    handshake.finish().clientVersion(), new TransportKey(0, handshake.keys().clientToServer()), new TransportKey(0, handshake.keys().serverToClient()),
+                    old.getFlags(), old.isAuthenticated(), 1, 1, standingExpires, old.getCreated(), now, false, old.getDeviceUuid(), old.getUuid(), now);
+            session.setUpdates(old.getUpdates());
+            session.setVisit(old.getAccountUuid() == null ? handshake.finish().visit() : null);
+            createSession(session);
+            DatabaseConnection.update("UPDATE sessions AS renewed JOIN sessions AS old ON old.uuid=renewed.previous_uuid SET renewed.push=old.push, renewed.updates=old.updates WHERE renewed.uuid=?",
+                    session.getUuid().toString());
+        }
+
+        // Whoever closed the old session meanwhile did not find this one
+        if(old.isClosed())
+        {
+            closeSession(session);
+            throw new SocialboxException(StandardError.SESSION_EXPIRED, "The session to renew ended");
+        }
+
+        PushWakes.forget(session.getAccountUuid());
+        return session;
+    }
+
+    /**
+     * Ends the session another one renewed, once the client used the new one.
+     *
+     * @param session The new session.
+     */
+    public static void confirm(SessionRow session)
+    {
+        if(session.isConfirmed())
+        {
+            return;
+        }
+
+        SessionRow old = getSession(session.getPreviousUuid());
+        if(old != null && !old.isClosed())
+        {
+            synchronized(old)
+            {
+                if(session.isClosed())
+                {
+                    throw new SocialboxException(StandardError.SESSION_EXPIRED, "Another renewal took the place of this one");
+                }
+
+                end(old);
+            }
+        }
+
+        session.confirm();
     }
 
     /**
@@ -176,7 +278,7 @@ public final class SessionManager
             }
 
             long reserved = seq + Configuration.getLimitsConfiguration().get(ProtocolConstant.REPLAY_WINDOW);
-            DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=GREATEST(client_seq_reserved, ?) WHERE uuid=?", reserved,
+            DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=GREATEST(client_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved, encryptKeys(session),
                     session.getUuid().toString());
             session.setReservedClientSeq(reserved);
         }
@@ -200,7 +302,7 @@ public final class SessionManager
                 if(seq > session.getReservedServerSeq())
                 {
                     long reserved = seq + SERVER_SEQ_BLOCK;
-                    DatabaseConnection.update("UPDATE sessions SET server_seq_reserved=GREATEST(server_seq_reserved, ?) WHERE uuid=?", reserved,
+                    DatabaseConnection.update("UPDATE sessions SET server_seq_reserved=GREATEST(server_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved, encryptKeys(session),
                             session.getUuid().toString());
                     session.setReservedServerSeq(reserved);
                 }
@@ -249,8 +351,8 @@ public final class SessionManager
             {
                 synchronized(session.getReservationLock())
                 {
-                    DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=?, server_seq_reserved=?, last_request=GREATEST(last_request, ?) WHERE uuid=?",
-                            session.getReplayWindow().getHighest(), session.getServerSeq(), session.getLastRequest(), session.getUuid().toString());
+                    DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=?, server_seq_reserved=?, session_keys=?, last_request=GREATEST(last_request, ?) WHERE uuid=?",
+                            session.getReplayWindow().getHighest(), session.getServerSeq(), encryptKeys(session), session.getLastRequest(), session.getUuid().toString());
                 }
             }
             catch(RuntimeException e)
@@ -261,15 +363,19 @@ public final class SessionManager
     }
 
     /**
-     * Deletes sessions inactive for longer than the inactivity limit.
+     * Deletes sessions inactive for longer than the inactivity limit, and the transport keys of those that have to be renewed.
      *
      * @return The number of deleted sessions.
      */
     public static int prune()
     {
         long now = System.currentTimeMillis();
-        long inactivityCutoff = now - Configuration.getPoliciesConfiguration().sessionInactivity() * 1000L;
+        long inactivityCutoff = now - Configuration.getAccountsConfiguration().sessionInactivity();
         long lifetimeCutoff = now - Configuration.getLimitsConfiguration().get(ServerProperty.SESSION_LIFETIME);
+        DatabaseConnection.update("UPDATE sessions SET session_keys=NULL WHERE keys_created<? AND session_keys IS NOT NULL",
+                now - Configuration.getLimitsConfiguration().get(ProtocolConstant.TRANSPORT_KEY_LIFETIME));
+        Stream.concat(SESSIONS.asMap().values().stream(), ATTACHED.values().stream().map(Attachment::session)).filter(session -> !session.hasKeys())
+                .forEach(SessionRow::dropKeys);
         return pruneWhere("last_request < ?", lifetimeCutoff) +
                 pruneWhere("last_request < ? AND account_uuid IS NULL", inactivityCutoff);
     }
@@ -298,11 +404,17 @@ public final class SessionManager
     }
 
     /**
-     * Closes a session.
+     * Closes a session, and a renewal of it that the client did not use yet.
      *
      * @param session The session.
      */
     public static void closeSession(SessionRow session)
+    {
+        end(session);
+        successors(session.getUuid()).forEach(SessionManager::closeSession);
+    }
+
+    private static void end(SessionRow session)
     {
         session.close();
         // A closed session is deleted at once. Its closed copy in memory still answers late requests with SESSION_EXPIRED
@@ -339,9 +451,36 @@ public final class SessionManager
     public static void closeSessionsOfAccount(UUID accountUuid)
     {
         DatabaseConnection.update("DELETE FROM sessions WHERE account_uuid=?", accountUuid.toString());
+        // Only once the rows are gone for everyone, or a session could be loaded again in between
+        DatabaseConnection.afterCommit(() -> endSessionsOfAccount(accountUuid));
+    }
+
+    private static void endSessionsOfAccount(UUID accountUuid)
+    {
         PushWakes.forget(accountUuid);
         SESSIONS.asMap().values().stream().filter(session -> accountUuid.equals(session.getAccountUuid())).forEach(SessionRow::close);
         ATTACHED.values().stream().map(Attachment::session).filter(session -> accountUuid.equals(session.getAccountUuid())).forEach(session ->
+        {
+            session.close();
+            UpdateHub.removeSession(session);
+            SessionRpc.remove(session.getUuid());
+        });
+    }
+
+    /**
+     * Closes the sessions of other domains' accounts and servers that match, open connections included, e.g. once the
+     * server blocked them.
+     *
+     * @param matches Decides on a session's address.
+     */
+    public static void closeRemoteSessions(Predicate<PeerAddress> matches)
+    {
+        DatabaseConnection.query("SELECT DISTINCT address FROM sessions WHERE account_uuid IS NULL AND address IS NOT NULL", resultSet -> resultSet.getString("address"))
+                .stream().filter(address -> matches.test(PeerAddress.parse(address)))
+                .forEach(address -> DatabaseConnection.update("DELETE FROM sessions WHERE account_uuid IS NULL AND address=?", address));
+        Predicate<SessionRow> remote = session -> session.getAccountUuid() == null && session.getAddress() != null && matches.test(session.getAddress());
+        SESSIONS.asMap().values().stream().filter(remote).forEach(SessionRow::close);
+        ATTACHED.values().stream().map(Attachment::session).filter(remote).forEach(session ->
         {
             session.close();
             UpdateHub.removeSession(session);
@@ -381,7 +520,7 @@ public final class SessionManager
     private static long inactivityLimit(SessionRow session)
     {
         return session.getAccountUuid() != null ? Configuration.getLimitsConfiguration().get(ServerProperty.SESSION_LIFETIME) :
-                Configuration.getPoliciesConfiguration().sessionInactivity() * 1000L;
+                Configuration.getAccountsConfiguration().sessionInactivity();
     }
 
     /**
@@ -394,20 +533,76 @@ public final class SessionManager
      */
     public static void updateFlow(SessionRow session, SessionFlag... completed)
     {
-        session.removeFlags(completed);
-        if(!session.isAuthenticated() && !session.hasPendingChallenges())
+        // A step can finish from outside a request (an extension's task), so two completions never both finish the registration
+        synchronized(session)
         {
-            boolean registered = session.hasFlag(SessionFlag.REGISTRATION_REQUIRED);
-            session.removeFlags(SessionFlag.REGISTRATION_REQUIRED, SessionFlag.AUTHENTICATION_REQUIRED);
-            session.setAuthenticated(true);
-            if(registered)
+            session.removeFlags(completed);
+            if(!session.isAuthenticated() && !session.hasPendingChallenges())
             {
-                AccountManager.updateStatus(session.getAccountUuid(), AccountStatus.ACTIVE);
-                log.debug("Registration of session {} completed", session.getUuid());
+                boolean registered = session.hasFlag(SessionFlag.REGISTRATION_REQUIRED);
+                AccountRow registering = registered ? AccountManager.getAccount(session.getAccountUuid()) : null;
+                // An import whose move was undone meanwhile is over as well
+                if(registered && (registering == null || registering.status() != AccountStatus.PENDING))
+                {
+                    closeSession(session);
+                    throw new SocialboxException(StandardError.SESSION_EXPIRED, "The registration ended, or another one of this username took its place");
+                }
+
+                if(registered && !InvitationManager.redeem(registering))
+                {
+                    // Its invitation was deleted or used up while it took too long; it needs another one
+                    session.addFlag(SessionFlag.VER_INVITATION);
+                    updateSession(session);
+                    return;
+                }
+
+                session.removeFlags(SessionFlag.REGISTRATION_REQUIRED, SessionFlag.AUTHENTICATION_REQUIRED);
+                session.setAuthenticated(true);
+                if(registered)
+                {
+                    AccountManager.updateStatus(session.getAccountUuid(), AccountStatus.ACTIVE);
+                    // Only now, since an abandoned import must not end the account at its old home
+                    MoveDelivery.queueArrival(registering);
+                    log.debug("Registration of session {} completed", session.getUuid());
+                }
             }
+
+            updateSession(session);
+        }
+    }
+
+    /**
+     * Finishes a session's step from outside any request, for an extension challenge whose task is done elsewhere
+     * (core section 11.1), such as a web page or a bot telling the server.
+     *
+     * @param sessionUuid The session.
+     * @param flag The flag; only extension challenges are finished this way.
+     * @return True if the step was pending and is now done, false if the session or step is gone.
+     * @throws IllegalArgumentException If the flag is not an extension challenge.
+     */
+    public static boolean completeChallenge(UUID sessionUuid, SessionFlag flag)
+    {
+        if(!flag.isExtension())
+        {
+            throw new IllegalArgumentException(flag.getName() + " is not an extension challenge");
         }
 
-        updateSession(session);
+        SessionRow session = getRenewable(sessionUuid);
+        if(session == null)
+        {
+            return false;
+        }
+
+        synchronized(session)
+        {
+            if(!session.hasFlag(flag))
+            {
+                return false;
+            }
+
+            updateFlow(session, flag);
+            return true;
+        }
     }
 
     /**
@@ -438,13 +633,21 @@ public final class SessionManager
         String accountUuid = resultSet.getString("account_uuid");
         String identityKey = resultSet.getString("identity_key");
         byte[] updates = resultSet.getBytes("updates");
+        byte[] sealedKeys = resultSet.getBytes("session_keys");
+        LpReader keys = sealedKeys == null ? null : decryptKeys(uuid, sealedKeys);
+        TransportKey clientKey = keys == null ? null : new TransportKey(keys.integer(), keys.lp());
+        TransportKey serverKey = keys == null ? null : new TransportKey(keys.integer(), keys.lp());
+        String previousUuid = resultSet.getString("previous_uuid");
         SessionRow session = new SessionRow(uuid, address == null ? null : PeerAddress.parse(address),
                 accountUuid == null ? null : UUID.fromString(accountUuid), identityKey == null ? null : TypedKey.parse(identityKey),
                 resultSet.getString("client_name"), resultSet.getString("client_version"),
-                decryptKeys(uuid, resultSet.getBytes("session_keys")), SessionRow.parseFlags(resultSet.getString("flags")),
+                clientKey, serverKey, SessionRow.parseFlags(resultSet.getString("flags")),
                 resultSet.getBoolean("authenticated"), resultSet.getLong("client_seq_reserved"),
                 resultSet.getLong("server_seq_reserved"), resultSet.getLong("standing_expires"),
-                resultSet.getLong("created"), resultSet.getLong("last_request"), false);
+                resultSet.getLong("created"), resultSet.getLong("last_request"), false,
+                UUID.fromString(resultSet.getString("device_uuid")), previousUuid == null ? null : UUID.fromString(previousUuid), resultSet.getLong("keys_created"));
+        byte[] visit = resultSet.getBytes("visit");
+        session.setVisit(visit == null ? null : Codec.decode(Encoding.MSGPACK, visit, Visit.class));
         if(updates != null)
         {
             try
@@ -482,22 +685,29 @@ public final class SessionManager
     public static void setPush(SessionRow session, String endpoint)
     {
         // Sealed, so a copy of the database does not tie devices to their push accounts
-        DatabaseConnection.update("UPDATE sessions SET push=? WHERE uuid=?", endpoint == null ? null : PushWakes.sealEndpoint(session.getUuid(), endpoint),
+        DatabaseConnection.update("UPDATE sessions SET push=? WHERE uuid=?", endpoint == null ? null : PushWakes.sealEndpoint(session.getDeviceUuid(), endpoint),
                 session.getUuid().toString());
         PushWakes.forget(session.getAccountUuid());
     }
 
     /**
-     * Encrypts session keys for storage.
+     * Seals a session's transport keys for storage. They are the oldest kept ones, since the keys only move forward, and they
+     * are written with every reservation, so the database never holds the keys of much older envelopes.
      *
-     * @param uuid The session identifier (bound as additional data).
-     * @param keys The session keys.
-     * @return The encrypted keys.
+     * @param session The session.
+     * @return The sealed keys, null once they are too old to keep.
      */
-    private static byte[] encryptKeys(UUID uuid, SessionKeys keys)
+    private static byte[] encryptKeys(SessionRow session)
     {
-        byte[] plaintext = new LpWriter().lp(keys.clientToServer()).lp(keys.serverToClient()).toByteArray();
-        return Cryptography.seal(ServerIdentity.getInternalKey(), plaintext, LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray());
+        if(!session.hasKeys())
+        {
+            return null;
+        }
+
+        TransportKey client = session.getClientKey().oldest();
+        TransportKey server = session.getServerKey().oldest();
+        byte[] plaintext = new LpWriter().integer(client.getEpoch()).lp(client.getKey()).integer(server.getEpoch()).lp(server.getKey()).toByteArray();
+        return Cryptography.seal(ServerIdentity.getInternalKey(), plaintext, LpWriter.label(DomainLabel.SESSION_KEYS).uuid(session.getUuid()).toByteArray());
     }
 
     /**
@@ -505,13 +715,12 @@ public final class SessionManager
      *
      * @param uuid The session identifier.
      * @param encrypted The encrypted keys.
-     * @return The session keys.
+     * @return The epoch and key of what the client sends, then of what the server sends.
      */
-    private static SessionKeys decryptKeys(UUID uuid, byte[] encrypted)
+    private static LpReader decryptKeys(UUID uuid, byte[] encrypted)
     {
-        LpReader reader = new LpReader(Cryptography.unseal(ServerIdentity.getInternalKey(), encrypted,
+        return new LpReader(Cryptography.unseal(ServerIdentity.getInternalKey(), encrypted,
                 LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray()));
-        return new SessionKeys(reader.lp(), reader.lp());
     }
 
     /**
