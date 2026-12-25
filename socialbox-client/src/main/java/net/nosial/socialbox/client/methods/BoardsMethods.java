@@ -1,9 +1,12 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.classes.Uuids;
+import net.nosial.socialbox.objects.Standing;
+import net.nosial.socialbox.classes.Pictures;
 import net.nosial.socialbox.classes.encoding.Capnp;
-import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceMethods;
+import net.nosial.socialbox.enums.AuthorStatus;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.spaces.SpaceType;
@@ -17,6 +20,7 @@ import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
 import net.nosial.socialbox.client.classes.PrivateBoardReplay;
+import net.nosial.socialbox.client.classes.SpaceVouchers;
 import net.nosial.socialbox.client.objects.boards.PrivateBoardView;
 import net.nosial.socialbox.client.objects.boards.TimelineItem;
 import net.nosial.socialbox.client.enums.InvitationStatus;
@@ -28,12 +32,14 @@ import net.nosial.socialbox.enums.boards.BoardSort;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpacePropertyName;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Page;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
@@ -52,25 +58,25 @@ import net.nosial.socialbox.objects.boards.BoardState;
 import net.nosial.socialbox.objects.boards.BoardSubscription;
 import net.nosial.socialbox.objects.boards.BoardVote;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.files.FileEntry;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 import net.nosial.socialbox.objects.spaces.SpaceState;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, BoardRecord, BoardSubscription, PrivateBoardReplay>
@@ -79,6 +85,9 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
 
     private final Map<String, Long> cursors;
     private final Map<String, List<BoardItemView>> timeline;
+    private final Map<String, Long> cleanups = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> threadChanges = new ConcurrentHashMap<>();
+    private final Map<String, Long> pins = new ConcurrentHashMap<>();
 
     /**
      * Creates the method group.
@@ -117,14 +126,16 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         BoardState state = info.type() == BoardType.PERSONAL ? BoardState.personal(board) : BoardState.empty(board, BoardType.COMMUNITY);
         BoardSubscription subscription = this.getSubscription(board);
         AccountLogHead pin = subscription == null ? null : subscription.logHead();
+        SpaceVouchers vouchers = this.vouchers(board, () -> this.publicLogAfter(board, -1));
         long after = -1;
         while(true)
         {
-            List<BoardEntry> page = List.of(this.origin(board).call(StandardMethod.BOARDS_GET_LOG, parameters("board", board, "after", after),
-                    BoardEntry[].class));
+            List<BoardEntry> page = this.publicLog(board, after);
             for(BoardEntry entry : page)
             {
-                if(!this.isGenuine(entry.actor(), entry.signer(), entry.time()))
+                // Entries up to the pin are fixed by its hash, so an author whose account is gone since does not stop the log
+                boolean pinned = pin != null && entry.seq() <= pin.seq();
+                if(!pinned && !this.isGenuineIn(board, entry.actor(), entry.signer(), entry.time()) && !vouchers.covers(entry))
                 {
                     throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "A log entry is not signed by a session of " + entry.actor());
                 }
@@ -140,9 +151,40 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
 
             if(page.isEmpty())
             {
-                return state;
+                break;
             }
         }
+
+        if(pin != null && state.getSeq() < pin.seq())
+        {
+            throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The board's log is shorter than the one this account saw");
+        }
+
+        if(subscription != null && state.getHead() != null && (pin == null || state.getSeq() > pin.seq()))
+        {
+            this.putSubscription(new BoardSubscription(board, subscription.type(), subscription.added(), state.getHead(), null, null, null));
+        }
+
+        return state;
+    }
+
+    @Override
+    protected List<BoardEntry> publicLog(BoardAddress board, long after)
+    {
+        return List.of(this.origin(board).call(StandardMethod.BOARDS_GET_LOG, parameters("board", board, "after", after), BoardEntry[].class));
+    }
+
+    @Override
+    protected BoardState publicState(BoardAddress board)
+    {
+        return this.getState(board);
+    }
+
+    @Override
+    protected List<BoardAddress> knownSpaces()
+    {
+        // The account has its personal board without following it
+        return Stream.concat(super.knownSpaces().stream(), Stream.of(BoardAddress.personal(this.self()))).distinct().toList();
     }
 
     /**
@@ -169,16 +211,20 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         List<BoardItemView> comments = new ArrayList<>();
         long after = 0;
+        UUID last = null;
+        Set<UUID> seen = new HashSet<>();
         while(true)
         {
-            List<BoardItemView> page = List.of(this.origin(board).call(StandardMethod.BOARDS_LIST_COMMENTS, parameters("board", board, "post_uuid", post, "after", after), BoardItemView[].class));
+            List<BoardItemView> page = List.of(this.origin(board).call(StandardMethod.BOARDS_LIST_COMMENTS, parameters("board", board, "post_uuid", post, "after", after, "after_uuid", last), BoardItemView[].class));
             comments.addAll(this.genuine(board, page));
-            if(page.isEmpty() || page.getLast().item().time() <= after)
+            // A page that ends on a comment seen before would loop, so an origin cannot keep this client asking
+            if(page.isEmpty() || !seen.add(page.getLast().item().itemUuid()))
             {
                 return comments;
             }
 
             after = page.getLast().item().time();
+            last = page.getLast().item().itemUuid();
         }
     }
 
@@ -220,11 +266,40 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
+     * Returns what changed on a public or personal board after a change position ({@code modseq}, the board's update stream
+     * position). The changes are log entries, and items new or changed (edited, deleted, voted on), oldest change first.
+     *
+     * @param board The board.
+     * @param after The change position after which to read, 0 for everything.
+     * @return The changes; {@code cursor} is where to continue, {@code more} whether more wait.
+     */
+    public BoardChanges listChanges(BoardAddress board, long after)
+    {
+        List<BoardChanges> changes = List.of(this.origin(board).call(StandardMethod.BOARDS_LIST_CHANGES, parameters("cursors",
+                List.of(new BoardCursor(board, after))), BoardChanges[].class));
+        BoardChanges found = changes.stream().filter(change -> board.equals(change.board())).findFirst().orElse(null);
+        return found == null ? new BoardChanges(board, List.of(), List.of(), after, false) : new BoardChanges(board, found.entries(),
+                this.genuine(board, found.items()), found.cursor(), found.more());
+    }
+
+    /**
      * Keeps the items of a board that verify, so an origin cannot pass off forged or altered items.
      */
     private List<BoardItemView> genuine(BoardAddress board, List<BoardItemView> views)
     {
-        return views.stream().filter(view -> view != null && view.item() != null && board.equals(view.item().board()) && this.verify(view)).toList();
+        return views.stream().filter(view -> view != null && view.item() != null && board.equals(view.item().board())).map(this::labelled).filter(Objects::nonNull).toList();
+    }
+
+    /**
+     * Labels an item with what is known of its author.
+     *
+     * @param view The item as served.
+     * @return The labelled item, null if it is forged, altered or misplaced.
+     */
+    private BoardItemView labelled(BoardItemView view)
+    {
+        AuthorStatus status = this.statusOf(view);
+        return status == null ? null : view.withAuthor(status);
     }
 
     /**
@@ -236,35 +311,49 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Checks a post or comment. It must be signed by its author's session (by the author's account log), with the
-     * content it claims, and any edit must be signed by the same author.
+     * Checks a post or comment. It must be signed by its author's session (by the author's account log, or by the board's
+     * standings once the account is gone), with the content it claims, and any edit must be signed by the same author.
      *
      * @param view The item.
      * @return True if genuine.
      */
     public boolean verify(BoardItemView view)
     {
+        AuthorStatus status = this.statusOf(view);
+        return status != null && status.isProven();
+    }
+
+    /**
+     * Returns what is known of the author of a post or comment, going by the item and the edit or deletion shown with it. An
+     * edit the author is not shown to have made leaves the whole item unproven, since only its content is served.
+     *
+     * @param view The item as served.
+     * @return The status, null if it is forged, altered or misplaced.
+     */
+    private AuthorStatus statusOf(BoardItemView view)
+    {
         BoardItem item = view.item();
-        if(!item.verifySignature() || !this.isGenuine(item.author(), item.signer(), item.time()))
-        {
-            return false;
-        }
-
-        if(view.content() == null)
-        {
-            return true;
-        }
-
         BoardItem edit = view.edit();
-        if(edit != null && (edit.type() != BoardItemType.EDIT || !item.itemUuid().equals(edit.parentUuid()) || !item.board().equals(edit.board())))
+        boolean deleted = view.deleted() && !view.withheld();
+        if(!item.verifySignature() || (deleted && edit == null))
         {
-            // An edit counts only for the item it names, on the board it names, so an origin cannot move one
-            return false;
+            return null;
         }
 
+        boolean shown = !deleted && view.content() != null;
         BoardItem source = edit == null ? item : edit;
-        return (view.edit() == null || (view.edit().verifySignature() && view.edit().author().equals(item.author()) &&
-                this.isGenuine(item.author(), view.edit().signer(), view.edit().time()))) && source.matches(BoardItem.encode(view.content()));
+        if((shown && (!view.content().media().stream().allMatch(file -> file.isAt(item.board())) || !source.matches(BoardItem.encode(view.content())))) ||
+                ((deleted || shown) && edit != null && (edit.type() != (deleted ? BoardItemType.DELETE : BoardItemType.EDIT) ||
+                        !item.itemUuid().equals(edit.parentUuid()) || !item.board().equals(edit.board()) || !item.author().equals(edit.author()) ||
+                        !edit.verifySignature())))
+        {
+            return null;
+        }
+
+        AuthorStatus status = this.authorIn(item.board(), item.author(), item.signer(), item.time(), List.of());
+        status = status == null || edit == null || !(deleted || shown) ? status :
+                AuthorStatus.weaker(status, this.authorIn(item.board(), edit.author(), edit.signer(), edit.time(), List.of()));
+        return shown ? this.witnessed(item.board(), status, view.content().logHead()) : status;
     }
 
     /**
@@ -292,7 +381,9 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         this.requireNotBot();
         SocialboxClient origin = this.originForCreate(board, ServerProperty.BOARDS_REMOTE_CREATE);
         BoardEntry entry = BoardEntry.create(board, null, BoardEntryType.CREATE, this.self(), null, null, null, settings, null, this.session());
-        return origin.call(StandardMethod.BOARDS_CREATE, parameters("entry", entry), BoardInfo.class);
+        BoardInfo info = origin.call(StandardMethod.BOARDS_CREATE, parameters("entry", entry), BoardInfo.class);
+        this.follow(info);
+        return info;
     }
 
     /**
@@ -327,9 +418,28 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardInfo append(BoardAddress board, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, BoardSettings settings, UUID item, long until)
     {
+        return this.append(board, type, target, role, permissions, settings, item, until, null);
+    }
+
+    /**
+     * Appends an entry that may end (a ban or mute until a time) to a public or personal board's log, with a picture.
+     *
+     * @param board The board.
+     * @param type The type.
+     * @param target The account acted on, may be null.
+     * @param role The role given, may be null.
+     * @param permissions The administrator permissions, may be null.
+     * @param settings The settings, may be null.
+     * @param item The item acted on, may be null.
+     * @param until When a ban or mute ends (ms), 0 for never.
+     * @param picture A prepared picture, which is a bare JPEG XL codestream within the origin's limits, may be null.
+     * @return The board's information afterwards.
+     */
+    private BoardInfo append(BoardAddress board, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, BoardSettings settings, UUID item, long until, byte[] picture)
+    {
         BoardState state = this.getState(board);
         BoardEntry entry = BoardEntry.create(board, state.getSeq() < 0 ? null : state, type, this.self(), target, role, permissions, settings, item, until, this.session());
-        return this.origin(board).call(StandardMethod.BOARDS_APPEND, parameters("board", board, "entries", List.of(entry)), BoardInfo.class);
+        return this.origin(board).call(StandardMethod.BOARDS_APPEND, parameters("board", board, "entries", List.of(entry), "picture", picture), BoardInfo.class);
     }
 
     /**
@@ -345,23 +455,41 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Sets a board's display picture, as the owner or an administrator allowed to change the
-     * settings. The image is checked against the origin's rules, uploaded into the board's container and named in its
-     * settings. A public board's origin checks and decodes it before it accepts the settings, then publishes it; a
-     * private board's picture is checked by its members, and its origin keeps the file through Auto Cleanup.
+     * Sets one property of a board, such as its topic, as the owner or an administrator allowed to change the settings.
+     *
+     * @param board The board.
+     * @param name The property.
+     * @param value The value, null to remove it. The title cannot be removed.
+     */
+    public void setProperty(BoardAddress board, SpacePropertyName name, String value)
+    {
+        BoardSettings settings = (board.isPrivate() ? this.privateState(board) : this.getState(board)).getSettings();
+        this.applySettings(board, settings.withProperty(name, value));
+    }
+
+    /**
+     * Sets a board's display picture, as the owner or an administrator allowed to change the settings. The image is
+     * checked against the origin's rules and sent with the settings that name it. A public board's origin checks and
+     * decodes it before it accepts the settings. A private board's is sealed, and its members check it.
      *
      * @param board The board.
      * @param image A prepared picture, which is a bare JPEG XL codestream within the origin's limits.
-     * @return The picture's reference.
+     * @return The picture.
      */
-    public FileReference setPicture(BoardAddress board, Path image)
+    public Picture setPicture(BoardAddress board, Path image)
     {
-        PrivateSpaceSession<BoardRecord> session = board.isPrivate() ? this.privateSession(board) : null;
-        SocialboxClient origin = session == null ? this.origin(board) : session.getClient();
-        PicturesMethods.requireValid(image, origin.getServer().information());
-        BoardSettings settings = (session == null ? this.getState(board) : this.readPrivate(board).state()).getSettings();
-        FileReference picture = this.uploadFile(board, image, "Picture.jxl", Protocol.PICTURE_CONTENT_TYPE);
-        this.applySettings(board, settings.withPicture(picture));
+        SocialboxClient origin = board.isPrivate() ? this.privateSession(board).getClient() : this.origin(board);
+        byte[] bytes = PicturesMethods.requireValid(image);
+        BoardSettings settings = (board.isPrivate() ? this.privateState(board) : this.getState(board)).getSettings();
+        if(board.isPrivate())
+        {
+            Picture picture = this.putPrivatePicture(board, settings.cleanup(), bytes);
+            this.applySettings(board, settings.withPicture(picture));
+            return picture;
+        }
+
+        Picture picture = Pictures.describe(bytes, null);
+        this.append(board, BoardEntryType.SETTINGS, null, null, null, settings.withPicture(picture), null, 0, bytes);
         return picture;
     }
 
@@ -380,7 +508,10 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Writes new settings to a public or private board.
+     * Applies settings to a board, either by appending them to its log or by sealing them for its members to replay.
+     *
+     * @param board The board.
+     * @param settings The settings.
      */
     private void applySettings(BoardAddress board, BoardSettings settings)
     {
@@ -436,7 +567,23 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardInfo join(BoardAddress board)
     {
-        return this.append(board, BoardEntryType.JOIN, null, null, null, null, null);
+        BoardInfo info = this.append(board, BoardEntryType.JOIN, null, null, null, null, null);
+        this.follow(info);
+        return info;
+    }
+
+    /**
+     * Follows a board, which is what subscribing does on this account's devices. This is done when joining a board, and
+     * when creating one.
+     *
+     * @param info The board's information.
+     */
+    private void follow(BoardInfo info)
+    {
+        if(this.getSubscription(info.board()) == null)
+        {
+            this.putSubscription(new BoardSubscription(info.board(), info.type(), System.currentTimeMillis(), info.logHead(), null, null, null));
+        }
     }
 
     /**
@@ -473,63 +620,17 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Lists the files of a public or personal board's library, newest first.
+     * Lists the posts and comments of a public or personal board that carry files, newest first.
      *
      * @param board The board.
      * @param page The page, from 1.
-     * @return The files, each a {@code file} item whose content holds the file's reference.
+     * @return The posts and comments.
      */
     public Page<BoardItemView> listFiles(BoardAddress board, int page)
     {
         return this.genuine(board, this.origin(board).call(StandardMethod.BOARDS_LIST_FILES, parameters("board", board, "page", page),
                 new TypeReference<Page<BoardItemView>>() {})
         );
-    }
-
-    /**
-     * Adds a file to a public or personal board's library. It uploads the file into the board's container on its origin
-     * and signs a {@code file} item. Whoever may post may add files, while the board takes media.
-     *
-     * @param board The board.
-     * @param file The file.
-     * @param title A title, may be null.
-     * @param text A description, may be null.
-     * @return The library entry as served.
-     */
-    public BoardItemView addFile(BoardAddress board, Path file, String title, String text)
-    {
-        BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, List.of(file)));
-        return this.submit(board, BoardItem.create(board, BoardItemType.FILE, null, null, this.self(), content, this.session()), content);
-    }
-
-    /**
-     * Shares one of this account's own files to a public or personal board's library. The board cannot read this
-     * account's file, so the file is copied. It is downloaded, sealed again under a new key and uploaded into the
-     * board's container.
-     *
-     * @param board The board.
-     * @param entry The account's file.
-     * @param text A description, may be null.
-     * @return The library entry as served.
-     */
-    public BoardItemView shareFile(BoardAddress board, FileEntry entry, String text)
-    {
-        Path copy = this.client.files().downloadToTemporary(entry.reference());
-        try
-        {
-            Path named = copy.resolveSibling(entry.reference().name());
-            Files.move(copy, named, StandardCopyOption.REPLACE_EXISTING);
-            copy = named;
-            return this.addFile(board, copy, null, text);
-        }
-        catch(IOException e)
-        {
-            throw new UncheckedIOException(e);
-        }
-        finally
-        {
-            FilesMethods.deleteQuietly(copy);
-        }
     }
 
     /**
@@ -556,7 +657,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardItemView post(BoardAddress board, String title, String text, List<Path> media)
     {
         BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, media));
-        return this.submit(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
+        return this.submit(board, BoardItemType.POST, null, null, content);
     }
 
     /**
@@ -569,7 +670,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public BoardItemView post(BoardAddress board, BoardContent content)
     {
-        return this.submit(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
+        return this.submit(board, BoardItemType.POST, null, null, content);
     }
 
     /**
@@ -584,7 +685,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         BoardContent content = BoardContent.of(null, text, null);
         UUID root = parent.item().rootUuid() == null ? parent.item().itemUuid() : parent.item().rootUuid();
-        return this.submit(board, BoardItem.create(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, this.self(), content, this.session()), content);
+        return this.submit(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, content);
     }
 
     /**
@@ -598,7 +699,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardItemView edit(BoardAddress board, BoardItemView target, BoardContent content)
     {
         UUID root = target.item().rootUuid() == null ? target.item().itemUuid() : target.item().rootUuid();
-        return this.submit(board, BoardItem.create(board, BoardItemType.EDIT, target.item().itemUuid(), root, this.self(), content, this.session()), content);
+        return this.submit(board, BoardItemType.EDIT, target.item().itemUuid(), root, content);
     }
 
     /**
@@ -611,7 +712,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardItemView deleteItem(BoardAddress board, BoardItemView target)
     {
         UUID root = target.item().rootUuid() == null ? target.item().itemUuid() : target.item().rootUuid();
-        return this.submit(board, BoardItem.create(board, BoardItemType.DELETE, target.item().itemUuid(), root, this.self(), null, this.session()), null);
+        return this.submit(board, BoardItemType.DELETE, target.item().itemUuid(), root, null);
     }
 
     /**
@@ -629,12 +730,16 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Submits a signed item and its content to the origin.
+     * Signs an item and submits it with its content to the origin.
      */
-    private BoardItemView submit(BoardAddress board, BoardItem item, BoardContent content)
+    private BoardItemView submit(BoardAddress board, BoardItemType type, UUID parent, UUID root, BoardContent typed)
     {
-        return this.origin(board).call(StandardMethod.BOARDS_SEND, parameters("board", board, "item", item, "content",
-                content == null ? null : Capnp.encode(content)), BoardItemView.class);
+        return this.sendWithHead(board, head ->
+        {
+            BoardContent content = typed == null ? null : typed.withLogHead(head);
+            return this.origin(board).call(StandardMethod.BOARDS_SEND, parameters("board", board, "item", BoardItem.create(board, type, parent, root,
+                    this.self(), content, this.session()), "content", content == null ? null : Capnp.encode(content)), BoardItemView.class);
+        });
     }
 
     /**
@@ -661,7 +766,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
      */
     public boolean notificationsOn(BoardAddress board, UUID postUuid)
     {
-        return this.client.notifications().listMuted(board.domain(), List.of(NotificationsMethods.threadUuid(board.domain(), board.thread(postUuid)))).isEmpty();
+        return !this.client.inbox().isThreadMuted(NotificationsMethods.threadUuid(board.domain(), board.thread(postUuid)), PeerAddress.host(board.domain()));
     }
 
     /**
@@ -738,19 +843,19 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         }
 
         List<TimelineItem> items = new ArrayList<>();
-        this.timeline.forEach((address, views) -> views.stream().filter(view -> view.item().type() == BoardItemType.POST && !view.deleted())
-                .forEach(view -> items.add(new TimelineItem(BoardAddress.parse(address), view, this.verify(view)))));
+        this.timeline.forEach((address, views) ->
+        {
+            BoardAddress board = BoardAddress.parse(address);
+            // Items of public boards are kept as served and checked here, so an author who could not be reached is asked for again
+            views.stream().filter(view -> view.item().type() == BoardItemType.POST && !view.deleted()).map(view -> board.isPrivate() ? view : this.labelled(view))
+                    .filter(Objects::nonNull).forEach(view -> items.add(new TimelineItem(board, view, view.author().isProven())));
+        });
         items.sort(Comparator.comparingLong((TimelineItem item) -> item.view().item().time()).reversed());
         return items.size() > limit ? items.subList(0, limit) : items;
     }
 
     /**
      * Refreshes the local timeline and cursor state for the specified board subscriptions.
-     *
-     * Retrieves board changes from the origin associated with the first subscribed board, starting from
-     * the currently stored cursor for each board or from zero when no cursor is available. Merges returned
-     * item views into the local timeline by item UUID, updates each board cursor, and continues requesting
-     * changes while any board reports that more changes are available.
      *
      * @param boards the board subscriptions to refresh
      */
@@ -772,9 +877,15 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
                 Map<String, BoardItemView> known = new LinkedHashMap<>();
                 this.timeline.getOrDefault(key, List.of()).forEach(view -> known.put(String.valueOf(view.item().itemUuid()), view));
                 change.items().forEach(view -> known.put(String.valueOf(view.item().itemUuid()), view));
+                long now = System.currentTimeMillis();
+                change.items().forEach(view -> this.threadChanges.put(threadOf(view), now));
+                change.entries().stream().filter(entry -> entry.settings() != null).forEach(entry -> this.cleanups.put(key, entry.settings().cleanup()));
+                this.dropCleaned(key, known, now);
                 this.timeline.put(key, List.copyOf(known.values()));
+                long before = this.cursors.getOrDefault(key, 0L);
                 this.cursors.put(key, change.cursor());
-                if(change.more())
+                // An origin that says there is more without moving the cursor is not asked again, so it cannot loop this client
+                if(change.more() && change.cursor() > before)
                 {
                     next.add(new BoardCursor(change.board(), change.cursor()));
                     more = true;
@@ -783,6 +894,47 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
 
             cursors = next;
         }
+    }
+
+    /**
+     * Returns the thread of a post or comment, which is its root post's id.
+     *
+     * @param view The item.
+     * @return The thread.
+     */
+    private static UUID threadOf(BoardItemView view)
+    {
+        return view.item().rootUuid() == null ? view.item().itemUuid() : view.item().rootUuid();
+    }
+
+    /**
+     * Drops posts and comments that have been deleted or not edited for longer than the board's cleanup time, unless
+     * they are pinned.
+     *
+     * @param board The board.
+     * @param known The items known to this client.
+     * @param now The current time (ms).
+     */
+    private void dropCleaned(String board, Map<String, BoardItemView> known, long now)
+    {
+        long cleanup = this.cleanups.getOrDefault(board, 0L);
+        if(cleanup <= 0)
+        {
+            return;
+        }
+
+        Set<UUID> gone = new HashSet<>();
+        known.values().forEach(view ->
+        {
+            UUID thread = threadOf(view);
+            BoardItemView post = known.get(String.valueOf(thread));
+            if((post == null || !post.pinned()) && now - this.threadChanges.getOrDefault(thread, now) > cleanup)
+            {
+                gone.add(thread);
+            }
+        });
+        known.values().removeIf(view -> gone.contains(threadOf(view)));
+        gone.forEach(this.threadChanges::remove);
     }
 
     /**
@@ -796,6 +948,8 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardAddress createPrivate(String domain, BoardSettings settings)
     {
         this.requireNotBot();
+        requireNoPicture(settings);
+        this.requirePrivateSpaces(domain);
         byte[] nonce = Cryptography.randomBytes(SpaceCryptography.NONCE_LENGTH);
         SpaceSecrets secrets = new SpaceSecrets(1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
         TypedKey access = SpaceCryptography.accessKey(SpaceType.BOARD, nonce, 1, secrets.member()).publicKey();
@@ -805,12 +959,13 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         BoardAddress board = new BoardAddress(SpaceCryptography.name(SpaceType.BOARD, domain, nonce, access, admin), domain);
         PrivateSpaceSession<BoardRecord> session = new PrivateSpaceSession<>(this.client, board, nonce, List.of(secrets), ownerSecret, BoardRecord.class, AbstractSpaceMethods::classOf);
         session.create(owner);
-        session.setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
+        session.setPolicy(settings.cleanup(), null, null);
         this.privateSessions.put(board.toString(), session);
 
         BoardEntry create = BoardEntry.create(board, null, BoardEntryType.CREATE, this.self(), null, null, null, settings, null, 0,
                 SpaceCryptography.epochKeys(1, access, admin), this.session());
-        session.put(List.of(new BoardRecord(create, null, null, null)));
+        Standing standing = this.client.getOwnStanding();
+        session.put(List.of(new BoardRecord(create, null, null, null, standing, this.passBeside(board, standing), null)));
         this.putSubscription(new BoardSubscription(board, BoardType.PRIVATE, System.currentTimeMillis(), BoardState.empty(board, BoardType.PRIVATE)
                 .apply(create).getHead(), nonce, List.of(secrets), ownerSecret));
         return board;
@@ -837,21 +992,37 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
         synchronized(session)
         {
+            BoardSubscription subscription = this.getSubscription(board);
+            AccountLogHead pin = subscription == null ? null : subscription.logHead();
+            this.pins.put(board.toString(), pin == null ? -1L : pin.seq());
             PrivateBoardReplay replay;
             synchronized(this.replays)
             {
-                replay = this.replays.computeIfAbsent(board.toString(), key -> new PrivateBoardReplay(board, this::isGenuine));
+                replay = this.replays.computeIfAbsent(board.toString(), key -> new PrivateBoardReplay(board, this.signers(board),
+                        () -> this.pins.getOrDefault(key, -1L)));
             }
 
             replay.update(session);
             BoardState state = replay.getState();
-            BoardSubscription subscription = this.getSubscription(board);
-            if(subscription != null && subscription.logHead() != null && state.getSeq() < subscription.logHead().seq())
+            if(!session.isOffline())
             {
-                throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The board's log is shorter than the one this account saw");
+                // This device may have received less than another one that moved the pin
+                requirePinned(replay, pin, state.getSeq());
             }
 
+            this.settle(board, session, state);
+            this.movePin(board, pin, state.getHead());
+
             return new PrivateBoardView(state, items ? replay.views() : List.of());
+        }
+    }
+
+    @Override
+    protected PrivateBoardReplay replayOf(BoardAddress board)
+    {
+        synchronized(this.replays)
+        {
+            return this.replays.get(board.toString());
         }
     }
 
@@ -895,6 +1066,27 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardState appendPrivate(BoardAddress board, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions,
                                     BoardSettings settings, UUID item, long until)
     {
+        return this.appendPrivate(board, type, target, role, permissions, settings, item, until, null);
+    }
+
+    /**
+     * Appends a sealed log entry that may end (a ban or mute until a time) to a private board, with a secret for the
+     * target account to read it.
+     *
+     * @param board The board.
+     * @param type The type.
+     * @param target The account acted on, may be null.
+     * @param role The role given, may be null.
+     * @param permissions The administrator permissions, may be null.
+     * @param settings The settings, may be null.
+     * @param item The item acted on, may be null.
+     * @param until When a ban or mute ends (ms), 0 for never.
+     * @param secret A secret for the target to read this entry, may be null.
+     * @return The board's state afterwards.
+     */
+    private BoardState appendPrivate(BoardAddress board, BoardEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions,
+                                     BoardSettings settings, UUID item, long until, byte[] secret)
+    {
         PrivateBoardView view = this.readPrivate(board);
         BoardState state = view.state();
         if(BoardRules.actsOnItem(type) && target == null && item != null)
@@ -903,19 +1095,19 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
                     existing.item().author()).orElseThrow(() -> new SocialboxException(StandardError.NOT_FOUND, "No such item"));
         }
 
-        // A rekey names the keys of the epoch it starts, so members take only those secrets, whoever sends them
         PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
-        byte[] epochKeys = type == BoardEntryType.REKEY ? SpaceCryptography.epochKeys(SpaceType.BOARD, session.getNonce(), session.current()) : null;
-        BoardEntry entry = BoardEntry.create(board, state, type, this.self(), target, role, permissions, settings, item, until, epochKeys, this.session());
+        BoardEntry entry = BoardEntry.create(board, state, type, this.self(), target, role, permissions, settings, item, until, null, this.session());
         BoardState next = state.apply(entry);
-        // A pin carries what it pins. Governance is kept for good, so pinned posts outlive the board's Auto Cleanup
         BoardItemView pinned = type != BoardEntryType.PIN || item == null ? null : view.items().stream().filter(existing ->
                 existing.item().itemUuid().equals(item) && existing.edit() == null && existing.content() != null).findFirst().orElse(null);
-        this.privateSession(board).put(List.of(new BoardRecord(entry, pinned == null ? null : pinned.item(), pinned == null ? null : pinned.content(),
-                null)));
+        Standing standing = this.client.getOwnStanding();
+        SpaceSecrets secrets = session.current();
+        UUID recordUuid = Uuids.generate();
+        session.put(secrets, recordUuid, new BoardRecord(entry, pinned == null ? null : pinned.item(), pinned == null ? null : pinned.content(),
+                null, standing, this.passBeside(board, standing), this.sealBeside(board, state, secrets.epoch(), recordUuid, target, secret)));
         if(type == BoardEntryType.SETTINGS && settings != null)
         {
-            this.privateSession(board).setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
+            this.privateSession(board).setPolicy(settings.cleanup(), settings.picture(), null);
         }
 
         this.pinPrivate(board, next);
@@ -935,7 +1127,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         PrivateSpaceSession<BoardRecord> session = this.privateSession(board);
         BoardContent content = BoardContent.of(title, text, this.uploadMedia(board, media));
-        return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.POST, null, null, this.self(), content, this.session()), content);
+        return this.putPrivateItem(board, BoardItemType.POST, null, null, content);
     }
 
     /**
@@ -950,7 +1142,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         BoardContent content = BoardContent.of(null, text, null);
         UUID root = parent.item().rootUuid() == null ? parent.item().itemUuid() : parent.item().rootUuid();
-        return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, this.self(), content, this.session()), content);
+        return this.putPrivateItem(board, BoardItemType.COMMENT, parent.item().itemUuid(), root, content);
     }
 
     /**
@@ -964,7 +1156,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     public BoardItem editPrivate(BoardAddress board, BoardItemView target, BoardContent content)
     {
         UUID root = target.item().rootUuid() == null ? target.item().itemUuid() : target.item().rootUuid();
-        return this.putPrivateItem(board, BoardItem.create(board, BoardItemType.EDIT, target.item().itemUuid(), root, this.self(), content, this.session()), content);
+        return this.putPrivateItem(board, BoardItemType.EDIT, target.item().itemUuid(), root, content);
     }
 
     /**
@@ -978,7 +1170,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     {
         UUID root = target.item().rootUuid() == null ? target.item().itemUuid() : target.item().rootUuid();
         BoardItem item = BoardItem.create(board, BoardItemType.DELETE, target.item().itemUuid(), root, this.self(), null, this.session());
-        this.privateSession(board).put(List.of(new BoardRecord(null, item, null, null)));
+        this.putContent(board, new BoardRecord(null, item, null, null, this.dueStanding(board)));
         return item;
     }
 
@@ -1024,7 +1216,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
             throw new SocialboxException(StandardError.FORBIDDEN, "Not allowed to vote on this board");
         }
 
-        this.privateSession(board).put(List.of(new BoardRecord(null, null, null, BoardVote.create(board, itemUuid, this.self(), value, this.session()))));
+        this.putContent(board, new BoardRecord(null, null, null, BoardVote.create(board, itemUuid, this.self(), value, this.session()), this.dueStanding(board)));
     }
 
     /**
@@ -1068,7 +1260,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
             return InvitationStatus.DECLINED;
         }
 
-        return this.privateInvitationStatus(invite.board(), answer);
+        return this.privateInvitationStatus(invite.board(), invite, answer);
     }
 
     /**
@@ -1090,11 +1282,20 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     /**
-     * Seals and stores a private item, after checking the rules as every member will.
+     * Posts on a private board, checking the rules and signing the item and its content.
+     *
+     * @param board The board.
+     * @param type The item type.
+     * @param parent The post or comment answered, may be null.
+     * @param root The root post of the discussion, may be null.
+     * @param typed The content, with a title for posts.
+     * @return The signed item.
      */
-    private BoardItem putPrivateItem(BoardAddress board, BoardItem item, BoardContent content)
+    private BoardItem putPrivateItem(BoardAddress board, BoardItemType type, UUID parent, UUID root, BoardContent typed)
     {
         PrivateBoardView view = this.readPrivate(board);
+        BoardContent content = typed.withLogHead(this.privateSession(board).getLogHead());
+        BoardItem item = BoardItem.create(board, type, parent, root, this.self(), content, this.session());
         BoardItemView target = item.parentUuid() == null ? null : view.items().stream().filter(existing -> Objects.equals(existing.item().itemUuid(),
                 item.parentUuid())).findFirst().orElse(null);
         String refusal = BoardRules.checkItem(view.state().at(item.time()), item, target == null ? null : new BoardRules.Target(target.item().author(),
@@ -1109,21 +1310,11 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
             throw new SocialboxException(StandardError.FORBIDDEN, refusal);
         }
 
-        this.privateSession(board).put(List.of(new BoardRecord(null, item, content, null)));
+        Standing standing = this.dueStanding(board);
+        this.putContent(board, new BoardRecord(null, item, content, null, standing, this.passBeside(board, standing), null));
         return item;
     }
 
-    /**
-     * Opens and validates a board invite carried by the specified opened message.
-     * The message must match the expected inbox message type, have a verified entry,
-     * and contain a valid private board invite with secrets and a nonce.
-     *
-     * @param message the opened message containing the invite data to validate and decode
-     * @param type the expected inbox message type for the invite
-     * @return the decoded and validated board invite
-     * @throws SocialboxException if the message type does not match, the message is not verified, or the invite content
-     * is missing required board invite data
-     */
     @Override
     protected BoardInvite openInvite(OpenedMessage message, InboxMessageType type)
     {
@@ -1212,21 +1403,24 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
     }
 
     @Override
-    protected BoardState appendGovernance(BoardAddress board, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    protected BoardState appendGovernance(BoardAddress board, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until, byte[] secret)
     {
-        return this.appendPrivate(board, BoardEntryType.valueOf(type), target, role, permissions, null, null, until);
+        return this.appendPrivate(board, BoardEntryType.valueOf(type), target, role, permissions, null, null, until, secret);
+    }
+
+    @Override
+    protected BoardRecord rekeyRecord(BoardAddress board, SpaceState<?, ?, ?> state, byte[] epochKeys)
+    {
+        BoardEntry entry = BoardEntry.create(board, (BoardState) state, BoardEntryType.REKEY, this.self(), null, null, null, null, null, 0, epochKeys, this.session());
+        ((BoardState) state).apply(entry);
+        Standing standing = this.client.getOwnStanding();
+        return new BoardRecord(entry, null, null, null, standing, this.passBeside(board, standing), null);
     }
 
     @Override
     protected void appendPublic(BoardAddress board, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
     {
         this.append(board, BoardEntryType.valueOf(type), target, role, permissions, null, null, until);
-    }
-
-    @Override
-    protected InboxMessageType rekeyType()
-    {
-        return InboxMessageType.BOARD_REKEY;
     }
 
     @Override
