@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
@@ -59,6 +60,7 @@ public final class SyncMethods extends AbstractMethods
 
     private final Object lock;
     private final Map<String, Cached> records;
+    private final Map<String, Map<String, String>> names;
     private final Map<String, Long> heads;
     private volatile Map<String, Long> expected = Map.of();
     private volatile List<Heartbeat.CollectionHead> verified = List.of();
@@ -81,6 +83,7 @@ public final class SyncMethods extends AbstractMethods
         super(client);
         this.lock = new Object();
         this.records = new HashMap<>();
+        this.names = new HashMap<>();
         this.tombstones = new HashMap<>();
         this.stale = true;
         this.heads = heads;
@@ -172,7 +175,7 @@ public final class SyncMethods extends AbstractMethods
             }
 
             this.cursor = after;
-            this.verify(indexKey);
+            this.verify(ring);
             if(this.pulled == 0)
             {
                 this.client.checkFirstPull(this.records.values().stream().map(Cached::entry).filter(entry -> !entry.isHead() &&
@@ -183,8 +186,9 @@ public final class SyncMethods extends AbstractMethods
             this.updated = this.pulled;
             this.trusted = true;
             this.stale = false;
-            this.client.contacts().onSynced(this.peek(indexKey, ContactsMethods.RELATIONSHIPS, ContactsMethods.PIN_BLOCKS),
-                    this.peek(indexKey, ContactsMethods.RELATIONSHIPS, ContactsMethods.PIN_REVOCATIONS));
+            this.indexAll();
+            this.client.contacts().onSynced(this.peek(ContactsMethods.RELATIONSHIPS, ContactsMethods.PIN_BLOCKS),
+                    this.peek(ContactsMethods.RELATIONSHIPS, ContactsMethods.PIN_REVOCATIONS));
             Map<String, byte[]> accepted = new HashMap<>();
             this.records.values().stream().filter(cached -> cached.entry().collection().equals(HOST_KEYS) && !cached.entry().isHead())
                     .forEach(cached -> accepted.put(cached.entry().name(), cached.entry().value()));
@@ -272,6 +276,7 @@ public final class SyncMethods extends AbstractMethods
 
         KeyRing ring = this.client.readingKeyRing();
         this.records.clear();
+        this.names.clear();
         this.tombstones.clear();
         this.cursor = 0;
         replica.collections().forEach((collection, records) -> records.forEach((name, value) -> this.hold(ring, new SyncEntry(collection, name, value))));
@@ -294,8 +299,10 @@ public final class SyncMethods extends AbstractMethods
      */
     private void hold(KeyRing ring, SyncEntry entry)
     {
-        byte[] recordId = SyncCryptography.recordId(ring.indexKey(), entry.collection(), entry.name());
-        this.records.put(HEX.formatHex(recordId), new Cached(new SyncRecord(recordId, 0, ring.getGeneration(), new byte[0], 0), entry));
+        byte[] recordId = entry.isHead() ? SyncCryptography.headId(ring.indexKey(), entry.collection()) : newRecordId();
+        String key = HEX.formatHex(recordId);
+        this.records.put(key, new Cached(new SyncRecord(recordId, 0, ring.getGeneration(), new byte[0], 0), entry));
+        this.index(key, entry);
     }
 
     /**
@@ -346,59 +353,14 @@ public final class SyncMethods extends AbstractMethods
     }
 
     /**
-     * Writes a replica into the empty store of a server the account moved to. Every record is written
-     * at revision 1, and each collection's head counter continues from the replica's, so the pins of the account's
-     * other devices still check.
+     * Writes a replica into the store of a server the account moved to. Each collection's head counter continues from the
+     * replica's, so the pins of the account's other devices still check. What an attempt that broke off left there stays.
      *
      * @param replica The replica.
-     * @throws SocialboxException With SYNC_CONFLICT if the store is not empty.
      */
     public void restore(Replica replica)
     {
-        synchronized(this.lock)
-        {
-            KeyRing ring = this.client.requireKeyRing();
-            PeerAddress origin = this.client.requireOrigin();
-            byte[] indexKey = ring.indexKey();
-            long generation = ring.getGeneration();
-            byte[] syncKey = ring.syncKey(generation);
-            Map<String, Map<String, byte[]>> collections = new HashMap<>(replica.collections());
-            replica.heads().keySet().forEach(name -> collections.putIfAbsent(name, Map.of()));
-            for(Map.Entry<String, Map<String, byte[]>> collection : collections.entrySet())
-            {
-                byte[] digest = new byte[32];
-                List<SyncWrite> writes = new ArrayList<>();
-                for(Map.Entry<String, byte[]> record : collection.getValue().entrySet())
-                {
-                    byte[] recordId = SyncCryptography.recordId(indexKey, collection.getKey(), record.getKey());
-                    digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, recordId, 1));
-                    writes.add(new SyncWrite(recordId, 0, generation, SyncCryptography.sealRecord(syncKey, origin, recordId, 1, generation,
-                            new SyncEntry(collection.getKey(), record.getKey(), record.getValue()))));
-                    if(writes.size() == RESTORE_BATCH)
-                    {
-                        this.put(writes);
-                        writes = new ArrayList<>();
-                    }
-                }
-
-                // The head goes last, so the collection checks only once all of it is in
-                long counter = replica.heads().getOrDefault(collection.getKey(), 0L) + 1;
-                byte[] headId = SyncCryptography.recordId(indexKey, collection.getKey(), "");
-                Head head = new Head(counter, collection.getValue().size(), digest);
-                writes.add(new SyncWrite(headId, 0, generation, SyncCryptography.sealRecord(syncKey, origin, headId, 1, generation,
-                        new SyncEntry(collection.getKey(), "", head.encode()))));
-                this.put(writes);
-            }
-
-            this.records.clear();
-            this.tombstones.clear();
-            this.cursor = 0;
-            this.kept = false;
-            this.trusted = false;
-            this.stale = true;
-        }
-
-        this.pull();
+        this.repair(replica);
     }
 
     /**
@@ -456,11 +418,13 @@ public final class SyncMethods extends AbstractMethods
         byte[] indexKey = ring.indexKey();
         long generation = ring.getGeneration();
         byte[] syncKey = ring.syncKey(generation);
+        byte[] digestKey = ring.digestKey(generation);
         Map<String, SyncRecord> stored = this.listAll();
         Map<String, Long> counters = new HashMap<>(this.heads);
         held.heads().forEach((collection, head) -> counters.merge(collection, head, Math::max));
         Map<String, Map<String, Long>> members = new HashMap<>();
-        Set<String> intact = new HashSet<>();
+        Map<String, Set<String>> names = new HashMap<>();
+        Set<String> kept = new HashSet<>();
         stored.forEach((key, record) ->
         {
             if(record.isDeleted())
@@ -471,7 +435,7 @@ public final class SyncMethods extends AbstractMethods
             try
             {
                 SyncEntry entry = open(record, ring, origin, indexKey);
-                intact.add(key);
+                kept.add(key);
                 if(entry.isHead())
                 {
                     counters.merge(entry.collection(), Head.decode(entry.value()).head(), Math::max);
@@ -479,26 +443,24 @@ public final class SyncMethods extends AbstractMethods
                 else
                 {
                     members.computeIfAbsent(entry.collection(), collection -> new HashMap<>()).put(key, record.revision());
+                    names.computeIfAbsent(entry.collection(), collection -> new HashSet<>()).add(entry.name());
                 }
             }
             catch(VerificationException e)
             {
-                // Replaced or deleted below
+                // Deleted below, and written again under a new identifier if this device has it
             }
         });
 
         List<SyncWrite> writes = new ArrayList<>();
-        Set<String> kept = new HashSet<>(intact);
         held.collections().forEach((collection, records) -> records.forEach((name, value) ->
         {
-            byte[] recordId = SyncCryptography.recordId(indexKey, collection, name);
-            String key = HEX.formatHex(recordId);
-            if(kept.add(key))
+            if(names.computeIfAbsent(collection, ignored -> new HashSet<>()).add(name))
             {
-                long expected = stored.containsKey(key) ? stored.get(key).revision() : 0;
-                writes.add(new SyncWrite(recordId, expected, generation, SyncCryptography.sealRecord(syncKey, origin, recordId, expected + 1, generation,
+                byte[] recordId = newRecordId();
+                writes.add(new SyncWrite(recordId, 0, generation, SyncCryptography.sealRecord(syncKey, origin, recordId, 1, generation,
                         new SyncEntry(collection, name, value))));
-                members.computeIfAbsent(collection, ignored -> new HashMap<>()).put(key, expected + 1);
+                members.computeIfAbsent(collection, ignored -> new HashMap<>()).put(HEX.formatHex(recordId), 1L);
             }
         }));
         Set<String> collections = new HashSet<>(members.keySet());
@@ -510,10 +472,10 @@ public final class SyncMethods extends AbstractMethods
             Map<String, Long> records = members.getOrDefault(collection, Map.of());
             for(Map.Entry<String, Long> record : records.entrySet())
             {
-                digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, HEX.parseHex(record.getKey()), record.getValue()));
+                digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(digestKey, HEX.parseHex(record.getKey()), record.getValue()));
             }
 
-            byte[] headId = SyncCryptography.recordId(indexKey, collection, "");
+            byte[] headId = SyncCryptography.headId(indexKey, collection);
             String key = HEX.formatHex(headId);
             kept.add(key);
             long expected = stored.containsKey(key) ? stored.get(key).revision() : 0;
@@ -571,17 +533,16 @@ public final class SyncMethods extends AbstractMethods
 
     /**
      * Retrieves a copy of the value associated with the specified record, if it exists,
-     * based on the provided index key, collection, and name. The method accesses in-memory
+     * based on the provided collection and name. The method accesses in-memory
      * cached records for optimized retrieval.
      *
-     * @param indexKey A byte array representing the cryptographic key used to compute the record identifier for retrieval.
      * @param collection The name of the collection that contains the record.
      * @param name The name of the record within the collection.
      * @return A copy of the record's value as a byte array, or null if the record is not found.
      */
-    private byte[] peek(byte[] indexKey, String collection, String name)
+    private byte[] peek(String collection, String name)
     {
-        Cached cached = this.records.get(HEX.formatHex(SyncCryptography.recordId(indexKey, collection, name)));
+        Cached cached = this.find(collection, name);
         return cached == null ? null : cached.entry().value().clone();
     }
 
@@ -617,7 +578,7 @@ public final class SyncMethods extends AbstractMethods
      * @param record the synchronization record to be opened
      * @param ring the key ring containing the necessary cryptographic keys
      * @param address the peer address associated with the record
-     * @param indexKey the index key for computing record identifiers
+     * @param indexKey the index key for computing the identifiers of heads
      * @return the SyncEntry object representing the opened synchronization record
      * @throws VerificationException if the integrity check fails or the record cannot be opened
      */
@@ -634,9 +595,9 @@ public final class SyncMethods extends AbstractMethods
             throw new VerificationException(VerificationException.Reason.INTEGRITY, "A sync record does not open: " + e.getMessage());
         }
 
-        if(!Arrays.equals(record.recordId(), SyncCryptography.recordId(indexKey, entry.collection(), entry.name())))
+        if(entry.isHead() && !Arrays.equals(record.recordId(), SyncCryptography.headId(indexKey, entry.collection())))
         {
-            throw new VerificationException(VerificationException.Reason.INTEGRITY, "A sync record is stored under another record's identifier");
+            throw new VerificationException(VerificationException.Reason.INTEGRITY, "A collection head is stored under another record's identifier");
         }
 
         return entry;
@@ -683,7 +644,7 @@ public final class SyncMethods extends AbstractMethods
         {
             this.refresh();
             KeyRing ring = this.client.readingKeyRing();
-            Cached cached = this.records.get(HEX.formatHex(SyncCryptography.recordId(ring.indexKey(), collection, name)));
+            Cached cached = this.find(collection, name);
             Opened opened = cached == null ? null : this.open(ring, cached.entry());
             return opened == null ? null : opened.value();
         }
@@ -702,16 +663,14 @@ public final class SyncMethods extends AbstractMethods
             this.refresh();
             KeyRing ring = this.client.readingKeyRing();
             Map<String, byte[]> values = new LinkedHashMap<>();
-            this.records.values().stream().filter(cached -> cached.entry().collection().equals(collection) && !cached.entry().isHead())
-                    .sorted((a, b) -> a.entry().name().compareTo(b.entry().name()))
-                    .forEach(cached ->
-                    {
-                        Opened opened = this.open(ring, cached.entry());
-                        if(opened != null)
-                        {
-                            values.put(cached.entry().name(), opened.value());
-                        }
-                    });
+            new TreeMap<>(this.names.getOrDefault(collection, Map.of())).forEach((name, key) ->
+            {
+                Opened opened = this.open(ring, this.records.get(key).entry());
+                if(opened != null)
+                {
+                    values.put(name, opened.value());
+                }
+            });
             return values;
         }
     }
@@ -793,8 +752,12 @@ public final class SyncMethods extends AbstractMethods
     }
 
     /**
-     * Writes or deletes a record and its head, retrying when another session changed them in between. Each attempt
-     * computes the value from the record as it is then, and waits a little longer (with jitter) than the last.
+     * Writes a record and its collection's head in one atomic call, retrying when the local copy is behind.
+     *
+     * @param collection The collection.
+     * @param name The name.
+     * @param next Computes the new value from the current one (null if there is none); it may run several times.
+     * @return True if the record was written or deleted, false if it was absent and left absent.
      */
     private boolean write(String collection, String name, UnaryOperator<byte[]> next)
     {
@@ -818,13 +781,7 @@ public final class SyncMethods extends AbstractMethods
                 }
 
                 KeyRing ring = this.client.requireKeyRing();
-                PeerAddress address = this.client.requireOrigin();
-                byte[] indexKey = ring.indexKey();
-                long generation = ring.getGeneration();
-                byte[] recordId = SyncCryptography.recordId(indexKey, collection, name);
-                byte[] headId = SyncCryptography.recordId(indexKey, collection, "");
-                Cached existing = this.records.get(HEX.formatHex(recordId));
-                Cached headRecord = this.records.get(HEX.formatHex(headId));
+                Cached existing = this.find(collection, name);
                 Opened opened = existing == null ? null : this.open(ring, existing.entry());
                 byte[] value = next.apply(opened == null ? null : opened.value());
                 if(value == null && existing == null)
@@ -832,85 +789,228 @@ public final class SyncMethods extends AbstractMethods
                     return false;
                 }
 
-                if(value != null && opened != null && Arrays.equals(value, opened.value()) && opened.generation() == generation)
+                if(value != null && opened != null && Arrays.equals(value, opened.value()) && opened.generation() == ring.getGeneration())
                 {
-                    // Nothing changed, so the collection's head, which every device writes, is left alone
                     return true;
                 }
 
-                byte[] stored = value == null ? new byte[0] : this.seal(ring, collection, name, value);
-                Head head = headRecord == null ? new Head(0, 0, new byte[32]) : Head.decode(headRecord.entry().value());
-                long expected = existing != null ? existing.record().revision() : this.tombstones.getOrDefault(HEX.formatHex(recordId), 0L);
-                long revision = expected + 1;
-                byte[] digest = head.digest();
-                long count = head.count();
-                if(existing != null)
-                {
-                    digest = SyncCryptography.digestSubtract(digest, SyncCryptography.digestTerm(indexKey, recordId, expected));
-                    count--;
-                }
-
-                if(value != null)
-                {
-                    digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, recordId, revision));
-                    count++;
-                }
-
-                Head newHead = new Head(head.head() + 1, count, digest);
-                long headExpected = headRecord == null ? 0 : headRecord.record().revision();
-                SyncEntry recordEntry = new SyncEntry(collection, name, stored);
-                SyncEntry headEntry = new SyncEntry(collection, "", newHead.encode());
-                byte[] sealedRecord = value == null ? null : SyncCryptography.sealRecord(ring.syncKey(generation), address, recordId, revision, generation,
-                        recordEntry);
-                byte[] sealedHead = SyncCryptography.sealRecord(ring.syncKey(generation), address, headId, headExpected + 1, generation, headEntry);
-                List<SyncWrite> writes = List.of(new SyncWrite(recordId, expected, generation, sealedRecord),
-                        new SyncWrite(headId, headExpected, generation, sealedHead));
-                List<SyncChange> changes;
                 try
                 {
-                    changes = this.put(writes);
+                    this.commit(ring, collection, List.of(new Change(existing == null ? newRecordId() : existing.record().recordId(),
+                            value == null ? null : new SyncEntry(collection, name, this.seal(ring, collection, name, value)))));
+                    return true;
                 }
                 catch(SocialboxException e)
                 {
-                    if(e.getError() == StandardError.SYNC_CONFLICT && attempt < MAX_ATTEMPTS)
+                    if(e.getError() != StandardError.SYNC_CONFLICT || attempt >= MAX_ATTEMPTS)
                     {
-                        behind = this.rebase(e.getData("current"));
-                        if(attempt > 1 || behind)
-                        {
-                            try
-                            {
-                                Thread.sleep((long) (Math.min(2_000L, 20L << Math.min(7, attempt - 1)) * ThreadLocalRandom.current().nextDouble()));
-                            }
-                            catch(InterruptedException interrupted)
-                            {
-                                Thread.currentThread().interrupt();
-                                throw e;
-                            }
-                        }
-
-                        continue;
+                        throw e;
                     }
 
-                    throw e;
+                    behind = this.rebase(e.getData("current"));
+                    if(attempt > 1 || behind)
+                    {
+                        try
+                        {
+                            Thread.sleep((long) (Math.min(2_000L, 20L << Math.min(7, attempt - 1)) * ThreadLocalRandom.current().nextDouble()));
+                        }
+                        catch(InterruptedException interrupted)
+                        {
+                            Thread.currentThread().interrupt();
+                            throw e;
+                        }
+                    }
                 }
-
-                // The local copy follows at once; the cursor stays, so the next pull sees these changes again harmlessly
-                if(value == null)
-                {
-                    this.records.remove(HEX.formatHex(recordId));
-                    this.tombstones.put(HEX.formatHex(recordId), revision);
-                }
-                else
-                {
-                    this.tombstones.remove(HEX.formatHex(recordId));
-                    this.records.put(HEX.formatHex(recordId), new Cached(new SyncRecord(recordId, revision, generation, sealedRecord, changes.getFirst().modseq()), recordEntry));
-                }
-
-                this.records.put(HEX.formatHex(headId), new Cached(new SyncRecord(headId, headExpected + 1, generation, sealedHead, changes.getLast().modseq()), headEntry));
-                this.heads.put(collection, newHead.head());
-                return true;
             }
         }
+    }
+
+    /**
+     * A record to write.
+     *
+     * @param recordId Its identifier.
+     * @param entry What it holds, null to delete it.
+     */
+    private record Change(byte[] recordId, SyncEntry entry)
+    {
+    }
+
+    /**
+     * Writes changes to one collection together with its head in one atomic call, and to the local copy once the server took
+     * them. The first head of a generation sums the collection up again, because the sum's key changes with it.
+     *
+     * @throws SocialboxException With SYNC_CONFLICT if the local copy is behind.
+     */
+    private void commit(KeyRing ring, String collection, List<Change> changes)
+    {
+        PeerAddress origin = this.client.requireOrigin();
+        long generation = ring.getGeneration();
+        byte[] syncKey = ring.syncKey(generation);
+        byte[] digestKey = ring.digestKey(generation);
+        byte[] headId = SyncCryptography.headId(ring.indexKey(), collection);
+        String headKey = HEX.formatHex(headId);
+        Cached headRecord = this.records.get(headKey);
+        long headExpected = headRecord != null ? headRecord.record().revision() : this.tombstones.getOrDefault(headKey, 0L);
+        Head head = headRecord == null ? new Head(headExpected, 0, new byte[Cryptography.HASH_LENGTH]) : Head.decode(headRecord.entry().value());
+        byte[] digest = headRecord == null || headRecord.record().generation() == generation ? head.digest() : digest(digestKey, this.members(collection));
+        long count = head.count();
+        List<SyncWrite> writes = new ArrayList<>();
+        for(Change change : changes)
+        {
+            Cached existing = this.records.get(HEX.formatHex(change.recordId()));
+            long expected = existing == null ? 0 : existing.record().revision();
+            if(existing != null)
+            {
+                digest = SyncCryptography.digestSubtract(digest, SyncCryptography.digestTerm(digestKey, change.recordId(), expected));
+                count--;
+            }
+
+            if(change.entry() != null)
+            {
+                digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(digestKey, change.recordId(), expected + 1));
+                count++;
+            }
+
+            writes.add(new SyncWrite(change.recordId(), expected, generation, change.entry() == null ? null :
+                    SyncCryptography.sealRecord(syncKey, origin, change.recordId(), expected + 1, generation, change.entry())));
+        }
+
+        Head newHead = new Head(head.head() + 1, count, digest);
+        SyncEntry headEntry = new SyncEntry(collection, "", newHead.encode());
+        writes.add(new SyncWrite(headId, headExpected, generation, SyncCryptography.sealRecord(syncKey, origin, headId, headExpected + 1, generation, headEntry)));
+        List<SyncChange> written = this.put(writes);
+
+        // The local copy follows at once; the cursor stays, so the next pull sees these changes again harmlessly
+        for(int i = 0; i < writes.size(); i++)
+        {
+            SyncWrite write = writes.get(i);
+            SyncEntry entry = i < changes.size() ? changes.get(i).entry() : headEntry;
+            String key = HEX.formatHex(write.recordId());
+            Cached before = entry == null ? this.records.remove(key) : this.records.put(key, new Cached(new SyncRecord(write.recordId(), write.expectedRevision() + 1,
+                    generation, write.value(), written.get(i).modseq()), entry));
+            if(entry == null)
+            {
+                this.tombstones.put(key, write.expectedRevision() + 1);
+                if(before != null && this.names.containsKey(collection))
+                {
+                    this.names.get(collection).remove(before.entry().name(), key);
+                }
+            }
+            else
+            {
+                this.tombstones.remove(key);
+                this.index(key, entry);
+            }
+        }
+
+        this.heads.put(collection, newHead.head());
+    }
+
+    private static byte[] newRecordId()
+    {
+        return Cryptography.randomBytes(SyncCryptography.RECORD_ID_LENGTH);
+    }
+
+    /**
+     * Finds a record by its collection and name.
+     *
+     * @param collection The collection.
+     * @param name The name.
+     * @return The record, null if there is none.
+     */
+    private Cached find(String collection, String name)
+    {
+        String key = this.names.getOrDefault(collection, Map.of()).get(name);
+        return key == null ? null : this.records.get(key);
+    }
+
+    /**
+     * Returns every record of a collection except its head.
+     *
+     * @param collection The collection.
+     * @return The records.
+     */
+    private List<Cached> members(String collection)
+    {
+        return this.records.values().stream().filter(cached -> cached.entry().collection().equals(collection) && !cached.entry().isHead()).toList();
+    }
+
+    /**
+     * Computes the digest of a collection's members, which is the sum of every member's identifier and revision.
+     *
+     * @param digestKey The key to compute the digest with.
+     * @param members The records to include in the digest.
+     * @return The digest.
+     */
+    private static byte[] digest(byte[] digestKey, List<Cached> members)
+    {
+        byte[] digest = new byte[Cryptography.HASH_LENGTH];
+        for(Cached cached : members)
+        {
+            digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(digestKey, cached.record().recordId(), cached.record().revision()));
+        }
+
+        return digest;
+    }
+
+    /**
+     * Indexes a record by its collection and name, ensuring that only one record per name is kept in the index.
+     * If a record with the same name already exists, the method compares their keys and retains the one with the higher key.
+     *
+     * @param key The unique identifier of the record to be indexed.
+     * @param entry The SyncEntry containing the collection and name information for indexing.
+     * @return The key of the record that was replaced in the index, or null if no replacement occurred.
+     */
+    private String index(String key, SyncEntry entry)
+    {
+        if(entry.isHead())
+        {
+            return null;
+        }
+
+        Map<String, String> collection = this.names.computeIfAbsent(entry.collection(), name -> new HashMap<>());
+        String other = collection.putIfAbsent(entry.name(), key);
+        if(other == null || other.equals(key))
+        {
+            return null;
+        }
+
+        if(other.compareTo(key) < 0)
+        {
+            return key;
+        }
+
+        collection.put(entry.name(), key);
+        return other;
+    }
+
+    /**
+     * Indexes the whole local copy by name again, and deletes the records that lose to another of the same name.
+     */
+    private void indexAll()
+    {
+        this.names.clear();
+        Map<String, List<Change>> losers = new HashMap<>();
+        this.records.forEach((key, cached) ->
+        {
+            String loser = this.index(key, cached.entry());
+            if(loser != null)
+            {
+                losers.computeIfAbsent(cached.entry().collection(), collection -> new ArrayList<>()).add(new Change(HEX.parseHex(loser), null));
+            }
+        });
+
+        losers.forEach((collection, changes) ->
+        {
+            try
+            {
+                this.commit(this.client.requireKeyRing(), collection, changes.subList(0, Math.min(changes.size(), RESTORE_BATCH)));
+            }
+            catch(SocialboxException e)
+            {
+                // Another device was faster, or the server is gone. The next pull finds what is left
+            }
+        });
     }
 
     /**
@@ -1132,64 +1232,27 @@ public final class SyncMethods extends AbstractMethods
     private void replace(String collection, List<byte[]> ids, BiFunction<KeyRing, SyncEntry, byte[]> next)
     {
         KeyRing ring = this.client.requireKeyRing();
-        PeerAddress origin = this.client.requireOrigin();
-        byte[] indexKey = ring.indexKey();
-        long generation = ring.getGeneration();
-        byte[] syncKey = ring.syncKey(generation);
-        byte[] headId = SyncCryptography.recordId(indexKey, collection, "");
-        Cached headRecord = this.records.get(HEX.formatHex(headId));
-        if(headRecord == null)
-        {
-            return;
-        }
-
-        Head head = Head.decode(headRecord.entry().value());
-        byte[] digest = head.digest();
-        List<SyncWrite> writes = new ArrayList<>();
-        List<SyncEntry> entries = new ArrayList<>();
+        List<Change> changes = new ArrayList<>();
         for(byte[] recordId : ids)
         {
             Cached cached = this.records.get(HEX.formatHex(recordId));
             byte[] stored = cached == null ? null : next.apply(ring, cached.entry());
-            if(stored == null)
+            if(stored != null)
             {
-                continue;
+                changes.add(new Change(recordId, new SyncEntry(collection, cached.entry().name(), stored)));
             }
-
-            long revision = cached.record().revision();
-            SyncEntry entry = new SyncEntry(collection, cached.entry().name(), stored);
-            digest = SyncCryptography.digestSubtract(digest, SyncCryptography.digestTerm(indexKey, recordId, revision));
-            digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, recordId, revision + 1));
-            writes.add(new SyncWrite(recordId, revision, generation, SyncCryptography.sealRecord(syncKey, origin, recordId, revision + 1, generation, entry)));
-            entries.add(entry);
         }
 
-        if(writes.isEmpty())
+        if(!changes.isEmpty())
         {
-            return;
+            this.commit(ring, collection, changes);
         }
-
-        long headRevision = headRecord.record().revision();
-        Head newHead = new Head(head.head() + 1, head.count(), digest);
-        SyncEntry headEntry = new SyncEntry(collection, "", newHead.encode());
-        writes.add(new SyncWrite(headId, headRevision, generation, SyncCryptography.sealRecord(syncKey, origin, headId, headRevision + 1, generation, headEntry)));
-        entries.add(headEntry);
-        List<SyncChange> changes = this.put(writes);
-        for(int i = 0; i < writes.size(); i++)
-        {
-            SyncWrite write = writes.get(i);
-            this.records.put(HEX.formatHex(write.recordId()), new Cached(new SyncRecord(write.recordId(), write.expectedRevision() + 1, generation, write.value(),
-                    changes.get(i).modseq()), entries.get(i)));
-        }
-
-        this.heads.put(collection, newHead.head());
     }
 
     /**
-     * Applies a {@code SYNC_CONFLICT}'s current revisions to the local copy. For a name this copy holds no live value
-     * of, the server's word is taken directly. Revision 0 means it no longer has the name (its tombstone was purged),
-     * so the tombstone is forgotten and the name written as new; any other revision is read by identifier. A live
-     * record (or head) at another revision means another session wrote first, so the copy catches up.
+     * Compares a {@code SYNC_CONFLICT}'s current revisions with the local copy. Revision 0 means the server no longer has a
+     * record or head this copy knows only as deleted (its tombstone was purged), so the tombstone is forgotten. Any other
+     * difference means another session wrote first, so the copy catches up.
      *
      * @param current The revisions by hexadecimal record identifier, as the error's data names them.
      * @return Whether the local copy is behind and must catch up before trying again.
@@ -1202,41 +1265,18 @@ public final class SyncMethods extends AbstractMethods
         }
 
         boolean behind = false;
-        List<byte[]> unknown = new ArrayList<>();
         for(Map.Entry<?, ?> entry : revisions.entrySet())
         {
             String key = String.valueOf(entry.getKey()).toLowerCase(Locale.ROOT);
             long revision = entry.getValue() instanceof Number number ? number.longValue() : -1;
             Cached cached = this.records.get(key);
-            if(cached != null)
-            {
-                behind |= revision != cached.record().revision();
-            }
-            else if(revision == 0)
+            if(cached == null && revision == 0)
             {
                 this.tombstones.remove(key);
             }
-            else if(revision != this.tombstones.getOrDefault(key, 0L))
+            else
             {
-                try
-                {
-                    unknown.add(HEX.parseHex(key));
-                }
-                catch(IllegalArgumentException e)
-                {
-                    behind = true;
-                }
-            }
-        }
-
-        if(!unknown.isEmpty())
-        {
-            KeyRing ring = this.client.requireKeyRing();
-            PeerAddress address = this.client.requireOrigin();
-            byte[] indexKey = ring.indexKey();
-            for(SyncRecord record : this.get(unknown))
-            {
-                this.apply(record, ring, address, indexKey);
+                behind |= revision != (cached == null ? this.tombstones.getOrDefault(key, 0L) : cached.record().revision());
             }
         }
 
@@ -1250,20 +1290,21 @@ public final class SyncMethods extends AbstractMethods
      * validates the collection head against its members, and checks for
      * rollback conditions against previously seen heads.
      *
-     * @param indexKey A byte array serving as the cryptographic key used to compute the digests for record validation
-     *                 during the verification process.
+     * @param ring The keys the collections are summed up with.
      * @throws VerificationException If a verification issue arises, such as a collection missing its head, records not
      *                               matching their head, or a collection being rolled back.
      */
-    private void verify(byte[] indexKey)
+    private void verify(KeyRing ring)
     {
         Map<String, Head> collectionHeads = new HashMap<>();
+        Map<String, Long> generations = new HashMap<>();
         Map<String, List<Cached>> collections = new HashMap<>();
         for(Cached cached : this.records.values())
         {
             if(cached.entry().isHead())
             {
                 collectionHeads.put(cached.entry().collection(), Head.decode(cached.entry().value()));
+                generations.put(cached.entry().collection(), cached.record().generation());
             }
             else
             {
@@ -1281,13 +1322,8 @@ public final class SyncMethods extends AbstractMethods
 
         for(Map.Entry<String, Head> entry : collectionHeads.entrySet())
         {
-            byte[] digest = new byte[32];
             List<Cached> members = collections.getOrDefault(entry.getKey(), List.of());
-            for(Cached cached : members)
-            {
-                digest = SyncCryptography.digestAdd(digest, SyncCryptography.digestTerm(indexKey, cached.record().recordId(), cached.record().revision()));
-            }
-
+            byte[] digest = digest(ring.digestKey(generations.get(entry.getKey())), members);
             if(members.size() != entry.getValue().count() || !Arrays.equals(digest, entry.getValue().digest()))
             {
                 throw new VerificationException(VerificationException.Reason.INTEGRITY, String.format("The collection %s does not match its head: records were dropped, replayed or injected",
