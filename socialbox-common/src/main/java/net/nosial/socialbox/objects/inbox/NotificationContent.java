@@ -6,6 +6,7 @@ import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
@@ -18,26 +19,21 @@ import java.util.UUID;
  * The content of an {@code inbox.notification} message. A notification is a message like any other (sealed, stamped,
  * filed and synced like mail) that a host or a bot sends about something the recipient takes part in, and that clients
  * render as a notification. Its parts work as follows.
- * <ul>
- *     <li>Notifications about one topic of one sender share the message's {@code thread_uuid}
- *     ({@link #threadUuid(PeerAddress, String)}), so clients stack them, and the recipient unsubscribes from the thread.
- *     Servers never see it.</li>
- *     <li>{@code count} sums up what the sender gathered since its last notification of the thread (three new
- *     comments, for example); the people it names travel as the message's participant aliases.</li>
- *     <li>{@code actions} are buttons that open the link, run a client command, or answer the sender (see
- *     {@link NotificationAction}).</li>
- * </ul>
  *
  * @param category What happened, namespaced by the function set (e.g. {@code boards.reply}).
- * @param title A short title, plain text ({@link TextFormat#NONE}).
- * @param text An excerpt, {@link TextFormat#BASIC} markup; may be null.
+ * @param title The name of what it is about (a space or a post), or a bot's own title; plain text
+ *              ({@link TextFormat#NONE}), may be null. A host writes no sentence here.
+ * @param text An excerpt of what someone wrote, or a bot's own text; {@link TextFormat#BASIC} markup, may be null.
  * @param count How many events it sums up, at least 1.
  * @param link What it is about, may be null.
  * @param unsubscribable Whether the sender stops sending the thread when asked.
  * @param actions The buttons, at most {@link #MAX_ACTIONS}.
+ * @param details The values of what happened, null if the category says it all.
  */
-public record NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions)
+public record NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions,
+                                  NotificationDetails details)
 {
+    private static final String ACCOUNT_PREFIX = "account.";
     public static final int MAX_CATEGORY = 64;
     public static final int MAX_TITLE = 500;
     public static final int MAX_TEXT = 10_000;
@@ -54,6 +50,22 @@ public record NotificationContent(String category, String title, String text, in
     }
 
     /**
+     * Creates content without details.
+     *
+     * @param category What happened.
+     * @param title The title, may be null.
+     * @param text The text, may be null.
+     * @param count How many events it sums up.
+     * @param link What it is about, may be null.
+     * @param unsubscribable Whether the sender stops sending the thread when asked.
+     * @param actions The buttons.
+     */
+    public NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions)
+    {
+        this(category, title, text, count, link, unsubscribable, actions, null);
+    }
+
+    /**
      * Returns the thread id that notifications about one topic of one sender stack under, which is
      * {@code H(str("SB notification-thread") || str(sender) || str(topic))} as a name-based UUID (its first 16 bytes,
      * version 8).
@@ -67,6 +79,25 @@ public record NotificationContent(String category, String title, String text, in
         return Uuids.fromHash(Cryptography.hash(LpWriter.label(DomainLabel.NOTIFICATION_THREAD).str(sender.toString()).str(topic).toByteArray()));
     }
 
+
+    /**
+     * Returns whether a sender may send this as a notification for the mailbox. Only hosts and bots send notifications.
+     * The categories of the function sets are the hosts' alone, those about the account itself belong to its own
+     * server's host, and those of alerts never come as mail. What it links to is the sender's own, except that a plain
+     * account may be anywhere (a report names whom it is about).
+     *
+     * @param sender The verified sender.
+     * @param recipient The account it reached.
+     * @return True if it may.
+     */
+    public boolean mayComeFrom(PeerAddress sender, PeerAddress recipient)
+    {
+        NotificationCategory known = NotificationCategory.of(this.category);
+        boolean linksToOwn = this.link == null || this.link.target().domain().equals(sender.domain()) ||
+                (this.link.target() instanceof PeerAddress && this.link.fileUuid() == null);
+        return (sender.isHost() || (sender.isBot() && known == null)) && (known == null || !known.isAlert()) && linksToOwn &&
+                (!this.category.startsWith(ACCOUNT_PREFIX) || sender.domain().equals(recipient.domain()));
+    }
     /**
      * Returns whether the content is well formed, with bounded sizes and actions with distinct
      * identifiers.
@@ -75,10 +106,9 @@ public record NotificationContent(String category, String title, String text, in
      */
     public boolean isWellFormed()
     {
-        if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || this.title == null ||
-                this.title.length() > MAX_TITLE || (this.text != null && this.text.length() > MAX_TEXT) ||
-                !Markup.isValid(this.text, TextFormat.BASIC, null) || this.count < 1 ||
-                this.actions.size() > MAX_ACTIONS)
+        if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || (this.title != null &&
+                this.title.length() > MAX_TITLE) || (this.text != null && this.text.length() > MAX_TEXT) || this.count < 1 ||
+                this.actions.size() > MAX_ACTIONS || (this.details != null && !this.details.isWellFormed()))
         {
             return false;
         }
@@ -107,13 +137,13 @@ public record NotificationContent(String category, String title, String text, in
     }
 
     /**
-     * Returns the text as a reader shows it, parsed as Basic markup (literal text if it is invalid).
+     * Returns the text as a reader shows it, parsed as Basic markup.
      *
      * @return The nodes.
      */
     public List<Markup.Node> body()
     {
-        return Markup.render(this.text, TextFormat.BASIC, null);
+        return Markup.parse(this.text, TextFormat.BASIC, null);
     }
 
     /**
