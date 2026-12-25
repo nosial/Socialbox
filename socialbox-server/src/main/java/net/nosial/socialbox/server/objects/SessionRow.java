@@ -4,9 +4,12 @@ import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.classes.protocol.ReplayWindow;
 import net.nosial.socialbox.enums.SessionFlag;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.protocol.SessionKeys;
+import net.nosial.socialbox.objects.protocol.Visit;
+import net.nosial.socialbox.objects.protocol.TransportKey;
 import net.nosial.socialbox.objects.updates.UpdateSelection;
 
 import java.util.Arrays;
@@ -23,7 +26,9 @@ public final class SessionRow
     private final TypedKey identityKey;
     private final String clientName;
     private final String clientVersion;
-    private final SessionKeys keys;
+    private final UUID deviceUuid;
+    private final UUID previousUuid;
+    private final long keysCreated;
     private final long created;
     private final EnumSet<SessionFlag> flags;
     private final ReplayWindow replayWindow;
@@ -39,6 +44,21 @@ public final class SessionRow
     private volatile long reservedServerSeq;
     private volatile long persistedLastRequest;
     private volatile UpdateSelection updates;
+    private volatile Visit visit;
+    private volatile TransportKey clientKey;
+    private volatile TransportKey serverKey;
+    private volatile boolean confirmed;
+
+    /**
+     * Creates the record of a session that continues no other.
+     */
+    public SessionRow(UUID uuid, PeerAddress address, UUID accountUuid, TypedKey identityKey, String clientName,
+                         String clientVersion, TransportKey clientKey, TransportKey serverKey, Set<SessionFlag> flags, boolean authenticated, long clientSeqFloor,
+                         long serverSeq, long standingExpires, long created, long lastRequest, boolean closed)
+    {
+        this(uuid, address, accountUuid, identityKey, clientName, clientVersion, clientKey, serverKey, flags, authenticated, clientSeqFloor, serverSeq,
+                standingExpires, created, lastRequest, closed, uuid, null, created);
+    }
 
     /**
      * Creates a session record.
@@ -46,10 +66,11 @@ public final class SessionRow
      * @param uuid The session identifier.
      * @param address The address the session acts as, null when anonymous.
      * @param accountUuid The local account, null for anonymous sessions and sessions of other domains.
-     * @param identityKey The key that signs requests, null when anonymous.
+     * @param identityKey The key the client proved in the handshake, null when anonymous.
      * @param clientName The client name.
      * @param clientVersion The client version.
-     * @param keys The session keys.
+     * @param clientKey The key of what the client sends, null once it was deleted.
+     * @param serverKey The key of what the server sends, null once it was deleted.
      * @param flags The session flags.
      * @param authenticated Whether every challenge is completed.
      * @param clientSeqFloor The client sequence number up to which every number is rejected. This is the persisted
@@ -60,18 +81,27 @@ public final class SessionRow
      * @param created When the session was created, in milliseconds.
      * @param lastRequest When the session was last used, in milliseconds.
      * @param closed Whether the session was closed.
+     * @param deviceUuid The first session identifier of the device, which renewals keep.
+     * @param previousUuid The session this one renewed, null if none.
+     * @param keysCreated When the handshake that made the keys ended, in milliseconds.
      */
     public SessionRow(UUID uuid, PeerAddress address, UUID accountUuid, TypedKey identityKey, String clientName,
-                         String clientVersion, SessionKeys keys, Set<SessionFlag> flags, boolean authenticated, long clientSeqFloor,
-                         long serverSeq, long standingExpires, long created, long lastRequest, boolean closed)
+                         String clientVersion, TransportKey clientKey, TransportKey serverKey, Set<SessionFlag> flags, boolean authenticated, long clientSeqFloor,
+                         long serverSeq, long standingExpires, long created, long lastRequest, boolean closed,
+                         UUID deviceUuid, UUID previousUuid, long keysCreated)
     {
         this.uuid = uuid;
+        this.deviceUuid = deviceUuid;
+        this.previousUuid = previousUuid;
+        this.keysCreated = keysCreated;
+        this.confirmed = previousUuid == null;
         this.address = address;
         this.accountUuid = accountUuid;
         this.identityKey = identityKey;
         this.clientName = clientName;
         this.clientVersion = clientVersion;
-        this.keys = keys;
+        this.clientKey = clientKey;
+        this.serverKey = serverKey;
         this.flags = flags.isEmpty() ? EnumSet.noneOf(SessionFlag.class) : EnumSet.copyOf(flags);
         this.authenticated = authenticated;
         this.replayWindow = new ReplayWindow(clientSeqFloor, Configuration.getLimitsConfiguration().getInt(ProtocolConstant.REPLAY_WINDOW));
@@ -97,6 +127,45 @@ public final class SessionRow
     }
 
     /**
+     * Returns the identifier of the device behind the session, which stays the same when the session is renewed. What a
+     * device acknowledged and used of its budgets is kept under it.
+     *
+     * @return The first session identifier of the device.
+     */
+    public UUID getDeviceUuid()
+    {
+        return this.deviceUuid;
+    }
+
+    /**
+     * Returns the session this one renewed.
+     *
+     * @return Its identifier, null if this one renewed none.
+     */
+    public UUID getPreviousUuid()
+    {
+        return this.previousUuid;
+    }
+
+    /**
+     * Returns whether the client used this session, which is what ends the one it renewed.
+     *
+     * @return True once it did, and for a session that renewed none.
+     */
+    public boolean isConfirmed()
+    {
+        return this.confirmed;
+    }
+
+    /**
+     * Records that the client used this session.
+     */
+    public void confirm()
+    {
+        this.confirmed = true;
+    }
+
+    /**
      * Returns whether the session has no identity.
      *
      * @return True for anonymous sessions.
@@ -107,10 +176,10 @@ public final class SessionRow
     }
 
     /**
-     * Returns whether the session acts as an identity of another domain, which is a remote peer or a host. Such
+     * Returns whether the session acts as an identity without an account here, which is a remote peer or a host. Such
      * sessions are authenticated during the handshake and never carry flags.
      *
-     * @return True for sessions of other domains.
+     * @return True for sessions without a local account.
      */
     public boolean isExternal()
     {
@@ -118,7 +187,7 @@ public final class SessionRow
     }
 
     /**
-     * Returns whether the session is another server acting as {@code host@domain}.
+     * Returns whether the session acts as {@code host@domain}, which is another server or this server's operator.
      *
      * @return True for host sessions.
      */
@@ -148,7 +217,7 @@ public final class SessionRow
     }
 
     /**
-     * Returns the key that signs the session's requests.
+     * Returns the key the client proved in the handshake.
      *
      * @return The identity key, null when anonymous.
      */
@@ -178,13 +247,64 @@ public final class SessionRow
     }
 
     /**
-     * Returns the session keys.
+     * Returns the key of what the client sends.
      *
-     * @return The session keys.
+     * @return The key.
+     * @throws SocialboxException With SESSION_EXPIRED once the keys are too old.
      */
-    public SessionKeys getKeys()
+    public TransportKey getClientKey()
     {
-        return this.keys;
+        return this.requireLive(this.clientKey);
+    }
+
+    /**
+     * Returns the key of what the server sends.
+     *
+     * @return The key.
+     * @throws SocialboxException With SESSION_EXPIRED once the keys are too old.
+     */
+    public TransportKey getServerKey()
+    {
+        return this.requireLive(this.serverKey);
+    }
+
+    private TransportKey requireLive(TransportKey key)
+    {
+        if(key == null || !this.hasKeys())
+        {
+            throw new SocialboxException(StandardError.SESSION_EXPIRED, "The session has to be renewed");
+        }
+
+        return key;
+    }
+
+    /**
+     * Returns when the handshake that made the transport keys ended.
+     *
+     * @return The time in milliseconds.
+     */
+    public long getKeysCreated()
+    {
+        return this.keysCreated;
+    }
+
+    /**
+     * Returns whether the session still has transport keys. Without them it can only be renewed.
+     *
+     * @return True if it has.
+     */
+    public boolean hasKeys()
+    {
+        return this.clientKey != null && System.currentTimeMillis() - this.keysCreated < Configuration.getLimitsConfiguration().get(ProtocolConstant.TRANSPORT_KEY_LIFETIME);
+    }
+
+    /**
+     * Deletes the transport keys.
+     */
+    public void dropKeys()
+    {
+        this.clientKey = null;
+        this.serverKey = null;
     }
 
     /**
@@ -235,6 +355,16 @@ public final class SessionRow
     public synchronized void removeFlags(SessionFlag... removed)
     {
         Arrays.asList(removed).forEach(this.flags::remove);
+    }
+
+    /**
+     * Adds a flag.
+     *
+     * @param flag The flag.
+     */
+    public synchronized void addFlag(SessionFlag flag)
+    {
+        this.flags.add(flag);
     }
 
     /**
@@ -482,5 +612,25 @@ public final class SessionRow
     public void setUpdates(UpdateSelection updates)
     {
         this.updates = updates;
+    }
+
+    /**
+     * Returns what lets this server ask the session's home server about it.
+     *
+     * @return The visit, null for a session of this server or of no account.
+     */
+    public Visit getVisit()
+    {
+        return this.visit;
+    }
+
+    /**
+     * Sets the visit the session came with.
+     *
+     * @param visit The visit, may be null.
+     */
+    public void setVisit(Visit visit)
+    {
+        this.visit = visit;
     }
 }
