@@ -7,7 +7,7 @@ import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.client.interfaces.UpdateListenerInterface;
 import net.nosial.socialbox.enums.EventType;
 import net.nosial.socialbox.enums.FunctionSet;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.TransportException;
@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class UpdateStream implements AutoCloseable
 {
+    private static final Set<String> OWN = Set.of(UpdateStreams.INBOX, UpdateStreams.ALERTS, UpdateStreams.DIRECT, UpdateStreams.P2P);
     public static final int WAIT_TIMEOUT = 25;
     private static final long ERROR_DELAY = 5_000L;
     private static final long WATCHDOG_INTERVAL = 60_000L;
@@ -57,8 +58,9 @@ public final class UpdateStream implements AutoCloseable
     }
 
     /**
-     * Returns the account's own streams a server runs. These are the journal and sync store always, and the mailbox and
+     * Returns the account's own streams a server runs. These are the journal and sync store always, and the mailbox, device alerts and
      * direct chats when it runs the inbox and chats, and its call signals when it runs p2p.
+     * All of them before the server was reached, and the follower drops those it turns out not to run.
      *
      * @param client The connected client.
      * @return The stream names.
@@ -66,22 +68,28 @@ public final class UpdateStream implements AutoCloseable
     public static List<String> ownStreams(SocialboxClient client)
     {
         List<String> streams = new ArrayList<>(List.of(UpdateStreams.ACCOUNT, UpdateStreams.SYNC));
-        if(client.getServer().information().supports(FunctionSet.INBOX))
+        if(runs(client, FunctionSet.INBOX))
         {
             streams.add(UpdateStreams.INBOX);
+            streams.add(UpdateStreams.ALERTS);
         }
 
-        if(client.getServer().information().supports(FunctionSet.CHATS))
+        if(runs(client, FunctionSet.CHATS))
         {
             streams.add(UpdateStreams.DIRECT);
         }
 
-        if(client.getServer().information().supports(FunctionSet.P2P))
+        if(runs(client, FunctionSet.P2P))
         {
             streams.add(UpdateStreams.P2P);
         }
 
         return streams;
+    }
+
+    private static boolean runs(SocialboxClient client, FunctionSet functionSet)
+    {
+        return !client.isServerKnown() || client.getServer().information().supports(functionSet);
     }
 
     /**
@@ -175,6 +183,7 @@ public final class UpdateStream implements AutoCloseable
     }
 
     private volatile long subscribed = -1;
+    private boolean pruned;
 
     /**
      * Executes the main loop of the update stream follower. This method is responsible for maintaining the
@@ -193,12 +202,21 @@ public final class UpdateStream implements AutoCloseable
                     throw new TransportException(StandardError.SERVER_UNAVAILABLE, "Not connected");
                 }
 
+                if(!this.pruned)
+                {
+                    List<String> run = ownStreams(this.client);
+                    synchronized(this)
+                    {
+                        this.cursors.keySet().removeIf(stream -> OWN.contains(stream) && !run.contains(stream));
+                    }
+
+                    this.pruned = true;
+                }
+
                 this.learnPositions();
                 long generation = this.client.getConnectionGeneration();
                 if(this.subscribed != generation)
                 {
-                    // A new connection or RPC knows nothing of this follower. Subscribe from where every stream stands,
-                    // so the server pushes what was missed meanwhile, and then whatever comes
                     for(List<UpdateCursor> part : this.chunks(this.cursorList(null)))
                     {
                         this.client.updates().subscribe(part, null);
@@ -207,7 +225,6 @@ public final class UpdateStream implements AutoCloseable
                     this.subscribed = generation;
                 }
 
-                // The watchdog, and the catch-up of streams a pushed page showed to be behind
                 String only = this.behind.size() == 1 ? this.behind.iterator().next() : null;
                 this.behind.clear();
                 this.catchUp(only);
@@ -422,7 +439,7 @@ public final class UpdateStream implements AutoCloseable
      */
     private List<List<UpdateCursor>> chunks(List<UpdateCursor> cursors)
     {
-        int size = (int) Math.max(1, this.client.getServer().information().getProperty(ServerProperty.UPDATES_MAX_STREAMS));
+        int size = ProtocolConstant.UPDATES_MAX_STREAMS.getInt();
         List<List<UpdateCursor>> parts = new ArrayList<>();
         for(int from = 0; from < cursors.size(); from += size)
         {
