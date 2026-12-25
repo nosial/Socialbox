@@ -180,8 +180,20 @@ public record IdentityFile(PeerAddress address, SigningKeyPair accountKeyPair, l
      */
     public AccountLogEntry addSession(AccountState head, SessionIdentity session)
     {
-        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_ADD, session.signingKeyPair().publicKey(),
-                session.kexKeyPair().publicKey(), null, this.accountKeyPair);
+        return this.addSession(head, session.signingKeyPair().publicKey(), session.kexKeyPair().publicKey());
+    }
+
+    /**
+     * Signs an entry that adds a session of another install to the account log.
+     *
+     * @param head The account log so far.
+     * @param sessionKey The session's signing key.
+     * @param kexKey The session's key exchange key.
+     * @return The signed entry.
+     */
+    public AccountLogEntry addSession(AccountState head, TypedKey sessionKey, TypedKey kexKey)
+    {
+        return AccountLogEntry.create(head, this.address, AccountLogEntryType.SESSION_ADD, sessionKey, kexKey, null, this.accountKeyPair);
     }
 
     /**
