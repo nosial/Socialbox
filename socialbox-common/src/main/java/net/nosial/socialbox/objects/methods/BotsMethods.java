@@ -1,6 +1,7 @@
 package net.nosial.socialbox.objects.methods;
 
 import net.nosial.socialbox.annotations.Param;
+import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.interfaces.MethodParametersInterface;
@@ -13,6 +14,7 @@ import net.nosial.socialbox.objects.bots.BotProfile;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * The parameter records of the {@code bots} function set's methods, mirroring {@code objects/methods/bots.capnp}.
@@ -60,6 +62,19 @@ public final class BotsMethods
      */
     public record BotsList(@Param(value = "page", required = false) Integer page)
             implements MethodParametersInterface<List<BotInfo>>
+    {
+    }
+
+    /**
+     * The parameters of {@code botsPress}.
+     */
+    public record BotsPress(@Param("bot") PeerAddress bot,
+                            @Param(value = "action", maxLength = Markup.MAX_ACTION) String action,
+                            @Param("message_uuid") UUID messageUuid,
+                            @Param(value = "chat_uuid", required = false) UUID chatUuid,
+                            @Param(value = "space", required = false, maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
+                            @Param(value = "content_sha256", required = false) byte[] contentSha256)
+            implements MethodParametersInterface<Boolean>
     {
     }
 
