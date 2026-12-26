@@ -1,10 +1,12 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.objects.Standing;
 import com.fasterxml.jackson.core.type.TypeReference;
-import net.nosial.socialbox.Protocol;
+import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.classes.ChatMentions;
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.classes.Markup;
+import net.nosial.socialbox.classes.Pictures;
 import net.nosial.socialbox.classes.SpaceRoles;
 import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.Uuids;
@@ -19,13 +21,17 @@ import net.nosial.socialbox.client.classes.ChatTypists;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.classes.PrivateChatReplay;
 import net.nosial.socialbox.client.classes.PrivateSpaceSession;
+import net.nosial.socialbox.client.classes.SpaceVouchers;
 import net.nosial.socialbox.client.interfaces.UpdateListenerInterface;
 import net.nosial.socialbox.client.enums.InvitationStatus;
+import net.nosial.socialbox.client.objects.chats.ChatDraft;
 import net.nosial.socialbox.client.objects.chats.DirectChatView;
 import net.nosial.socialbox.client.objects.chats.PrivateChatView;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
+import net.nosial.socialbox.enums.AuthorStatus;
 import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.files.archive.ArchiveRecord;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.ServerProperty;
@@ -40,6 +46,7 @@ import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.enums.notifications.NotificationCommand;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpacePropertyName;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.exceptions.CryptographyException;
@@ -49,7 +56,10 @@ import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Page;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.server.HostKey;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -64,9 +74,11 @@ import net.nosial.socialbox.objects.chats.ChatLive;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
 import net.nosial.socialbox.objects.chats.ChatRecord;
+import net.nosial.socialbox.objects.chats.ChatRekeySeal;
 import net.nosial.socialbox.objects.chats.ChatRosterBatch;
 import net.nosial.socialbox.enums.chats.ChatRosterEventType;
 import net.nosial.socialbox.objects.chats.ChatRosterChange;
+import net.nosial.socialbox.objects.chats.ChatService;
 import net.nosial.socialbox.objects.chats.ChatServiceMessage;
 import net.nosial.socialbox.objects.chats.ChatSettings;
 import net.nosial.socialbox.objects.chats.ChatSignal;
@@ -76,7 +88,9 @@ import net.nosial.socialbox.objects.chats.ChatTyping;
 import net.nosial.socialbox.objects.chats.DirectChat;
 import net.nosial.socialbox.objects.chats.DirectChatResult;
 import net.nosial.socialbox.objects.chats.DirectEvent;
+import net.nosial.socialbox.objects.chats.KeptDirectEvent;
 import net.nosial.socialbox.objects.chats.DirectPull;
+import net.nosial.socialbox.objects.contacts.Contact;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -102,6 +116,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -111,6 +126,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -120,20 +137,27 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     public static final String DIRECT = FunctionSet.CHATS.collection("direct");
     public static final String READ = FunctionSet.CHATS.collection("read");
     public static final String HANDOFF = FunctionSet.CHATS.collection("handoff");
+    public static final String DRAFTS = FunctionSet.CHATS.collection("drafts");
+    public static final String ARRIVALS = FunctionSet.CHATS.collection("arrivals");
+    private static final int MAX_ARRIVALS_PER_DAY = 20_000;
+    private static final long ARRIVALS_KEPT = 90L * 86_400_000;
+    private static final int MAX_REQUESTED_EVENTS = 10_000;
     private static final int CACHE_CAPACITY = 10_000;
     public static final long DIRECT_START_GRACE = 60_000L;
     private static final int MAX_PRIVATE_NOTIFIED = 50;
 
     private final Map<String, ChatCache> caches;
     private final Map<UUID, long[]> sealed;
-    private final List<ChatEnvelope> relayed;
+    private final List<KeptDirectEvent> relayed;
     private final Map<SocialboxClient, UpdateListenerInterface> listening;
     private static final String DIRECT_TOPIC = UpdateStreams.DIRECT;
     private final Object liveLock = new Object();
     private final Set<String> liveChats = ConcurrentHashMap.newKeySet();
     private final Map<SocialboxClient, Set<String>> subscribed = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<SocialboxClient, Long> generations = Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<String, Long> pins = new ConcurrentHashMap<>();
     private final Map<String, Long> liveCursors = new ConcurrentHashMap<>();
+    private final Map<String, Long> liveEpochs = new ConcurrentHashMap<>();
     private final Set<String> everSubscribed = ConcurrentHashMap.newKeySet();
     private final Set<String> renewedLater = ConcurrentHashMap.newKeySet();
     private final Set<String> catchingUp = ConcurrentHashMap.newKeySet();
@@ -148,7 +172,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     private volatile Consumer<ChatLive> liveListener;
     private volatile Consumer<ChatSignal> signalListener;
     private final ChatTypists typists = new ChatTypists();
-    private final Map<String, ChatState> serviceStates = new ConcurrentHashMap<>();
+    private final Map<String, PublicLog> logs = new ConcurrentHashMap<>();
     private long directCursor;
     private long directAcked;
     private final TreeMap<Long, Unopened> unopened = new TreeMap<>();
@@ -219,67 +243,88 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public ChatState getState(ChatAddress chat)
     {
-        return this.replayPublic(chat, null);
+        return this.replayPublic(chat, new PublicLog(chat));
     }
 
     /**
-     * Returns a group chat's service messages, oldest first. They tell what its signed log entries
-     * record (settings, joins and leaves of a private chat's members, invitations, role changes and kicks, bans and
-     * mutes with their end, pins, transfers, deletion), each checked against its actor's account log. A public chat's
-     * roster joins and leaves are not in the log. They come with its changes
-     * ({@link #listServiceMessages(ChatChanges)}) and live pushes ({@link ChatLive#services()}).
+     * A public chat's log as replayed so far, with the service message each entry makes.
+     */
+    private static final class PublicLog
+    {
+        private final Map<Long, Logged> entries = new HashMap<>();
+        private ChatState state;
+
+        private PublicLog(ChatAddress chat)
+        {
+            this.state = ChatState.empty(chat);
+        }
+
+        private record Logged(byte[] hash, ChatServiceMessage service)
+        {
+        }
+    }
+
+    /**
+     * Reads what a public chat's service messages say. Each is checked as its source demands. A log entry must be the one
+     * the chat's verified log holds at its place, and a roster batch must be signed by the chat's host with every change
+     * signed by its member, so neither the origin nor anyone else makes one up. A join or leave the origin signed into a
+     * second batch is told once.
      *
      * @param chat The chat.
-     * @return The service messages.
-     * @throws SocialboxException With SPACE_LOG_INVALID if a public chat's log is not genuine.
+     * @param views Messages of the chat, oldest first; those that are no service messages are passed over.
+     * @return What each says by its {@link ChatMessageView#seq() position}, usually one service message and more for a
+     *         batch of both joins and leaves. One that is not genuine is missing.
      */
-    public List<ChatServiceMessage> listServiceMessages(ChatAddress chat)
+    public Map<Long, List<ChatServiceMessage>> readServiceMessages(ChatAddress chat, List<ChatMessageView> views)
     {
-        if(chat.isPrivate())
+        Map<Long, List<ChatServiceMessage>> read = new LinkedHashMap<>();
+        Set<ByteBuffer> seen = new HashSet<>();
+        for(ChatMessageView view : views)
         {
-            return this.replayPrivate(chat, false).services();
+            ChatService service = view.service();
+            if(service == null || !service.isWellFormed() || view.author() == AuthorStatus.UNAVAILABLE)
+            {
+                continue;
+            }
+
+            List<ChatServiceMessage> says;
+            if(service.entry() != null)
+            {
+                ChatServiceMessage logged = this.loggedService(chat, service.entry());
+                says = logged == null ? List.of() : List.of(logged);
+            }
+            else
+            {
+                ChatRosterBatch batch = service.roster();
+                says = !this.verifyRoster(chat, batch) ? List.of() : ChatServiceMessage.of(new ChatRosterBatch(chat, batch.modseq(), batch.time(),
+                        batch.changes().stream().filter(change -> this.isShown(chat, change) && seen.add(ByteBuffer.wrap(change.signature()))).toList(), batch.signer(), batch.signature()));
+            }
+
+            if(!says.isEmpty())
+            {
+                read.put(view.seq(), says);
+            }
         }
 
-        List<ChatServiceMessage> services = new ArrayList<>();
-        this.replayPublic(chat, services);
-        return services;
+        return read;
     }
 
     /**
-     * Returns the service messages of a public chat's changes, from its log entries (checked against their actors'
-     * account logs and replayed on the state this client knows) and its roster events (checked against the origin's
-     * host keys). Entries and events that are not genuine are left out, so neither the origin nor anyone else makes up
-     * a line.
+     * Returns the service message a log entry makes, read from the chat's verified log, which is brought up to the entry
+     * first.
      *
-     * @param changes The changes.
-     * @return The service messages, in change order.
+     * @return The service message, null if the log holds another entry there or is not genuine.
      */
-    public List<ChatServiceMessage> listServiceMessages(ChatChanges changes)
+    private ChatServiceMessage loggedService(ChatAddress chat, ChatEntry entry)
     {
-        List<ChatServiceMessage> services = new ArrayList<>();
-        if(changes == null || changes.chat() == null || changes.chat().isPrivate())
-        {
-            return services;
-        }
-
-        ChatAddress chat = changes.chat();
-        String key = chat.toString();
-        Set<ByteBuffer> seen = new HashSet<>();
-        for(ChatEntry entry : changes.entries())
+        PublicLog log = this.logs.computeIfAbsent(chat.toString(), key -> new PublicLog(chat));
+        synchronized(log)
         {
             try
             {
-                if(!chat.equals(entry.chat()) || !entry.verifySignature() || !this.isGenuine(entry.actor(), entry.signer(), entry.time()))
+                if(log.state.getSeq() < entry.seq())
                 {
-                    continue;
-                }
-
-                ChatState known = this.serviceStates.get(key);
-                ChatState before = known != null && known.getSeq() == entry.seq() - 1 ? known : null;
-                services.addAll(ChatServiceMessage.of(entry, before));
-                if(before != null)
-                {
-                    this.serviceStates.put(key, before.apply(entry));
+                    this.replayPublic(chat, log);
                 }
             }
             catch(TransportException e)
@@ -288,39 +333,39 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             }
             catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException ignored)
             {
-                // Not genuine, so no line
+                // What was replayed before the entry that is not genuine still stands
             }
-        }
 
-        for(ChatRosterBatch batch : changes.roster())
-        {
-            if(this.verifyRoster(chat, batch))
-            {
-                services.addAll(rosterLines(batch, seen));
-            }
+            PublicLog.Logged logged = log.entries.get(entry.seq());
+            return logged != null && entry.isWellFormed() && Arrays.equals(logged.hash(), entry.hash()) ? logged.service() : null;
         }
+    }
 
-        services.sort(Comparator.comparingLong(ChatServiceMessage::time));
-        return services;
+    @Override
+    public void startOver(String domain)
+    {
+        super.startOver(domain);
+        this.logs.keySet().removeIf(chat -> chat.endsWith("@" + domain));
     }
 
     /**
-     * Returns the lines of a verified roster batch, leaving out changes already shown, since the origin signs batches and
-     * could put an old join or leave in a new one.
+     * Returns whether a public chat's roster change is shown to this account, which means the account is a member at the
+     * time of the change and its signature can be checked.
      *
-     * @param batch The batch.
-     * @param seen The signatures of the changes shown so far, added to.
-     * @return The lines.
+     * @param chat The chat.
+     * @param change The change.
+     * @return True if shown.
      */
-    private static List<ChatServiceMessage> rosterLines(ChatRosterBatch batch, Set<ByteBuffer> seen)
+    private boolean isShown(ChatAddress chat, ChatRosterChange change)
     {
-        List<ChatRosterChange> fresh = batch.changes().stream().filter(change -> seen.add(ByteBuffer.wrap(change.signature()))).toList();
-        return ChatServiceMessage.of(new ChatRosterBatch(batch.chat(), batch.modseq(), batch.time(), fresh, batch.signer(), batch.signature()));
+        AuthorStatus status = this.authorIn(chat, change.account(), change.signer(), change.time(), List.of());
+        return status != null && status.isProven();
     }
 
     /**
      * Returns whether a public chat's roster batch is genuine, which means it is for that chat, well formed (at most
-     * {@link ChatRosterBatch#MAX_CHANGES} changes), and signed by a trusted host key of the chat's domain.
+     * {@link ChatRosterBatch#MAX_CHANGES} changes), and signed by a trusted host key of the chat's domain. A member who cannot
+     * be checked, because the account is gone or its server does not answer, does not hide the others.
      *
      * @param chat The chat.
      * @param batch The batch.
@@ -332,7 +377,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         {
             return batch != null && chat.equals(batch.chat()) && batch.verifySignature() && this.client.getResolver().isTrustedKey(chat.domain(), batch.signer()) &&
                     batch.changes().stream().allMatch(change -> chat.equals(change.chat()) && change.time() <= batch.time() + ProtocolConstant.MAX_CLOCK_SKEW.getValue() &&
-                            change.verifySignature() && this.isGenuine(change.account(), change.signer(), change.time()));
+                            change.time() >= batch.time() - ChatRosterBatch.MAX_WINDOW - ProtocolConstant.MAX_CLOCK_SKEW.getValue() &&
+                            change.verifySignature() && this.authorIn(chat, change.account(), change.signer(), change.time(), List.of()) != null);
         }
         catch(TransportException e)
         {
@@ -344,56 +390,67 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         }
     }
 
-    /**
-     * Replays the public log for the specified chat from the beginning, verifies each
-     * entry, applies it to a reconstructed chat state, and optionally collects service
-     * messages produced while replaying the log.
-     *
-     * @param chat the address of the chat whose public log is replayed
-     * @param services the optional list to receive service messages derived from replayed entries,
-     *        or null if service messages should not be collected
-     * @return the reconstructed and verified chat state after replaying the public log
-     * @throws VerificationException if a log entry has an invalid signature or if the
-     *         chat log differs from the previously pinned subscription head
-     */
-    private ChatState replayPublic(ChatAddress chat, List<ChatServiceMessage> services)
+    @Override
+    protected List<ChatEntry> publicLog(ChatAddress chat, long after)
     {
-        ChatState state = ChatState.empty(chat);
+        return List.of(this.origin(chat).call(StandardMethod.CHATS_GET_LOG, parameters("chat", chat, "after", after), ChatEntry[].class));
+    }
+
+    @Override
+    protected ChatState publicState(ChatAddress chat)
+    {
+        return this.getState(chat);
+    }
+
+    /**
+     * Replays a public chat's log from where a replay stands, checking each entry against its actor's account log and the
+     * whole against the head this account saw last.
+     *
+     * @param chat The chat.
+     * @param log The replay to bring up to date.
+     * @return The state.
+     * @throws VerificationException If an entry is not genuine or the log was rewritten.
+     */
+    private ChatState replayPublic(ChatAddress chat, PublicLog log)
+    {
         ChatSubscription subscription = this.getSubscription(chat);
         AccountLogHead pin = subscription == null ? null : subscription.logHead();
-        long after = -1;
+        SpaceVouchers vouchers = this.vouchers(chat, () -> this.publicLogAfter(chat, -1));
         while(true)
         {
-            List<ChatEntry> page = List.of(this.origin(chat).call(StandardMethod.CHATS_GET_LOG, parameters("chat", chat, "after", after), ChatEntry[].class));
+            List<ChatEntry> page = this.publicLog(chat, log.state.getSeq());
             for(ChatEntry entry : page)
             {
-                if(!this.isGenuine(entry.actor(), entry.signer(), entry.time()))
+                // Entries up to the pin are fixed by its hash, so an author whose account is gone since does not stop the log
+                boolean pinned = pin != null && entry.seq() <= pin.seq();
+                if(!pinned && !this.isGenuineIn(chat, entry.actor(), entry.signer(), entry.time()) && !vouchers.covers(entry))
                 {
                     throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "A log entry is not signed by a session of " + entry.actor());
                 }
 
-                if(services != null)
-                {
-                    services.addAll(ChatServiceMessage.of(entry, state));
-                }
-
-                state = state.apply(entry);
+                ChatState state = log.state.apply(entry);
+                log.entries.put(entry.seq(), new PublicLog.Logged(state.getHash(), ChatServiceMessage.of(entry, log.state)));
+                log.state = state;
                 if(pin != null && state.getSeq() == pin.seq() && !Arrays.equals(state.getHash(), pin.hash()))
                 {
                     throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The chat's log was rewritten since this account saw it");
                 }
-
-                after = entry.seq();
             }
 
             if(page.isEmpty())
             {
+                ChatState state = log.state;
+                if(pin != null && state.getSeq() < pin.seq())
+                {
+                    // A shorter log could undo a ban, a demotion or a removal this account already saw
+                    throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The chat's log is shorter than the one this account saw");
+                }
+
                 if(subscription != null && state.getHead() != null && (pin == null || state.getSeq() > pin.seq()))
                 {
                     this.putSubscription(new ChatSubscription(chat, subscription.added(), state.getHead(), subscription.nonce(), subscription.secrets(), subscription.ownerSecret()));
                 }
 
-                this.serviceStates.put(chat.toString(), state);
                 return state;
             }
         }
@@ -480,9 +537,29 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public ChatState append(ChatAddress chat, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, ChatSettings settings, UUID message, long until)
     {
+        return this.append(chat, type, target, role, permissions, settings, message, until, null);
+    }
+
+    /**
+     * Appends a governance entry that may end (a ban or mute until a time), as {@link #append(ChatAddress, ChatEntryType,
+     * PeerAddress, SpaceRole, List, ChatSettings, UUID)} does. A picture is attached to the entry.
+     *
+     * @param chat The chat.
+     * @param type The type.
+     * @param target The account acted on, may be null.
+     * @param role The role given, may be null.
+     * @param permissions The administrator permissions, may be null.
+     * @param settings The settings, may be null.
+     * @param message The message acted on, may be null.
+     * @param until When a ban or mute ends (ms), 0 for never.
+     * @param picture The picture bytes, may be null.
+     * @return The chat's state afterwards.
+     */
+    private ChatState append(ChatAddress chat, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, ChatSettings settings, UUID message, long until, byte[] picture)
+    {
         if(chat.isPrivate())
         {
-            return this.appendPrivate(chat, type, target, role, permissions, settings, message, until);
+            return this.appendPrivate(chat, type, target, role, permissions, settings, message, until, null);
         }
 
         if(ChatRules.actsOnMessage(type) && target == null)
@@ -493,7 +570,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         ChatState state = this.getState(chat);
         ChatEntry entry = ChatEntry.create(chat, state.getSeq() < 0 ? null : state, type, this.self(), target, role, permissions, settings, message, until, this.session());
-        this.origin(chat).call(StandardMethod.CHATS_APPEND, parameters("chat", chat, "entries", List.of(entry)), ChatInfo.class);
+        this.origin(chat).call(StandardMethod.CHATS_APPEND, parameters("chat", chat, "entries", List.of(entry), "picture", picture), ChatInfo.class);
         return state.apply(entry);
     }
 
@@ -625,34 +702,6 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Returns the joins and leaves of a public chat before a change position, as service messages, oldest first. The
-     * first load of a chat shows these besides its newest messages ({@link #listHistory}), since the chat's changes
-     * from its current position never hold them. Batches not signed by a trusted host key of the chat's domain are left
-     * out.
-     *
-     * @param chat The chat.
-     * @param before The change position ({@code modseq}) before which to read, null for the newest.
-     * @param limit The most batches (each holds the joins and leaves of one short window).
-     * @return The service messages, oldest first.
-     */
-    public List<ChatServiceMessage> listRosterHistory(ChatAddress chat, Long before, int limit)
-    {
-        List<ChatRosterBatch> batches = List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_ROSTER_HISTORY, parameters("chat", chat, "before", before, "limit", limit), ChatRosterBatch[].class));
-        Set<ByteBuffer> seen = new HashSet<>();
-        List<ChatServiceMessage> services = new ArrayList<>();
-        for(ChatRosterBatch batch : batches)
-        {
-            if((before == null || batch.modseq() < before) && this.verifyRoster(chat, batch))
-            {
-                services.addAll(rosterLines(batch, seen));
-            }
-        }
-
-        services.sort(Comparator.comparingLong(ChatServiceMessage::time));
-        return services;
-    }
-
-    /**
      * Returns what changed in a public chat after a change position ({@code modseq}, the chat's update stream position
      * and {@link ChatMessageView#modseq()}). The changes are log entries, and messages new or changed (edited, deleted,
      * reacted to), oldest change first. Only participants read a chat's changes.
@@ -667,8 +716,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         List<ChatChanges> changes = List.of(this.origin(chat).call(StandardMethod.CHATS_LIST_CHANGES, parameters("cursors",
                 List.of(new ChatCursor(chat, after)), "limit", limit), ChatChanges[].class));
         ChatChanges found = changes.stream().filter(change -> chat.equals(change.chat())).findFirst().orElse(null);
-        return found == null ? new ChatChanges(chat, List.of(), List.of(), after, false, List.of()) : new ChatChanges(chat, found.entries(),
-                this.genuine(chat, found.messages()), found.cursor(), found.more(), found.roster());
+        return found == null ? new ChatChanges(chat, List.of(), List.of(), after, false) : new ChatChanges(chat, found.entries(),
+                this.genuine(chat, found.messages()), found.cursor(), found.more());
     }
 
     /**
@@ -684,44 +733,102 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Keeps the messages of a chat that verify, so an origin cannot pass off forged or altered messages.
+     * Returns the messages that are genuine, which means they are signed by a session of their author, whose account may be
+     * gone since, and their content (or newest edit's content) is the one signed. A service message is genuine if
+     * {@link #readServiceMessages} tells what it says.
+     *
+     * @param chat The chat.
+     * @param views The messages as served.
+     * @return The genuine messages.
      */
     private List<ChatMessageView> genuine(ChatAddress chat, List<ChatMessageView> views)
     {
-        return views == null ? List.of() : views.stream().filter(view -> view != null && view.message() != null &&
-                chat.toString().equals(view.message().chat()) && this.verify(view)).toList();
+        List<ChatMessageView> labelled = new ArrayList<>();
+        boolean logAnswers = true;
+        for(ChatMessageView view : views == null ? List.<ChatMessageView>of() : views)
+        {
+            AuthorStatus status = null;
+            if(view != null && view.service() != null)
+            {
+                try
+                {
+                    // Every entry is read from the same log, so once its replay cannot go on none is asked for again
+                    status = !logAnswers && view.service().entry() != null ? AuthorStatus.UNAVAILABLE :
+                            this.readServiceMessages(chat, List.of(view)).isEmpty() ? null : AuthorStatus.VERIFIED;
+                }
+                catch(TransportException e)
+                {
+                    logAnswers = false;
+                    status = AuthorStatus.UNAVAILABLE;
+                }
+            }
+            else if(view != null && view.message() != null && chat.toString().equals(view.message().chat()))
+            {
+                status = this.statusOf(view);
+            }
+
+            if(status != null)
+            {
+                labelled.add(view.withAuthor(status));
+            }
+        }
+
+        return labelled;
     }
 
     /**
-     * Returns whether a public chat's message is genuine, which means it is signed by a session of its author and its
-     * content (or newest edit's content) is the one signed.
+     * Returns whether a public chat's message is genuine, which means it is signed by a session of its author, whose
+     * account may be gone since, and its content (or newest edit's content) is the one signed. A service message is genuine
+     * if {@link #readServiceMessages} tells what it says.
      *
      * @param view The message as served.
      * @return True if genuine.
      */
     public boolean verify(ChatMessageView view)
     {
+        if(view.service() != null)
+        {
+            ChatService service = view.service();
+            ChatAddress chat = service.entry() != null ? service.entry().chat() : service.roster() == null ? null : service.roster().chat();
+            return chat != null && !this.readServiceMessages(chat, List.of(view)).isEmpty();
+        }
+
+        AuthorStatus status = this.statusOf(view);
+        return status != null && status.isProven();
+    }
+
+    /**
+     * Returns what is known of the author of a public chat's message, going by the message and the edit or deletion shown
+     * with it. An edit the author is not shown to have made leaves the whole message unproven, since only its content is served.
+     *
+     * @param view The message as served.
+     * @return The status, null if it is forged, altered or misplaced.
+     */
+    private AuthorStatus statusOf(ChatMessageView view)
+    {
         ChatMessage message = view.message();
-        if(!message.verifySignature() || !this.isGenuine(message.author(), message.signer(), message.time()))
-        {
-            return false;
-        }
-
-        if(view.content() == null)
-        {
-            return true;
-        }
-
+        ChatAddress chat = ChatAddress.parse(message.chat());
         ChatMessage edit = view.edit();
-        if(edit != null && (edit.type() != ChatMessageType.EDIT || !message.messageUuid().equals(edit.targetUuid()) || !message.chat().equals(edit.chat())))
+        boolean deleted = view.deleted() && !view.withheld();
+        if(!message.verifySignature() || (deleted && edit == null))
         {
-            // An edit counts only for the message it names, in the chat it names, so an origin cannot move one
-            return false;
+            return null;
         }
 
+        boolean shown = !deleted && view.content() != null;
         ChatMessage source = edit != null ? edit : message;
-        return (source == message || (source.verifySignature() && source.author().equals(message.author()) &&
-                this.isGenuine(source.author(), source.signer(), source.time()))) && source.matches(ChatMessage.encode(view.content()));
+        if((shown && (!view.content().files().stream().allMatch(file -> file.isAt(chat)) || !source.matches(ChatMessage.encode(view.content())))) ||
+                ((deleted || shown) && edit != null && (edit.type() != (deleted ? ChatMessageType.DELETE : ChatMessageType.EDIT) ||
+                        !message.messageUuid().equals(edit.targetUuid()) || !message.chat().equals(edit.chat()) || !message.author().equals(edit.author()) ||
+                        !edit.verifySignature())))
+        {
+            return null;
+        }
+
+        AuthorStatus status = this.authorIn(chat, message.author(), message.signer(), message.time(), List.of());
+        status = status == null || edit == null || !(deleted || shown) ? status :
+                AuthorStatus.weaker(status, this.authorIn(chat, edit.author(), edit.signer(), edit.time(), List.of()));
+        return shown ? this.witnessed(chat, status, view.content().logHead()) : status;
     }
 
     /**
@@ -750,23 +857,36 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Sets a group chat's display picture, as the owner or an administrator allowed to change the
-     * settings. The image is checked against the origin's rules, uploaded into the chat's container and named in its
-     * settings. A public chat's origin checks and decodes it before it accepts the settings, then publishes it, so
-     * anyone may see it; a private chat's picture is checked by its members, and its origin keeps the file through Auto
-     * Cleanup.
+     * Sets one property of a group chat, such as its topic, as the owner or an administrator allowed to change the
+     * settings.
+     *
+     * @param chat The chat.
+     * @param name The property.
+     * @param value The value, null to remove it. The title cannot be removed.
+     * @return The chat's state after the change.
+     */
+    public ChatState setProperty(ChatAddress chat, SpacePropertyName name, String value)
+    {
+        ChatSettings settings = (chat.isPrivate() ? this.privateState(chat) : this.getState(chat)).getSettings();
+        return this.append(chat, ChatEntryType.SETTINGS, null, null, null, settings.withProperty(name, value), null);
+    }
+
+    /**
+     * Sets a group chat's display picture, as the owner or an administrator allowed to change the settings. The image is
+     * checked against the origin's rules and sent with the settings that name it. A public chat's origin checks and
+     * decodes it before it accepts the settings. A private chat's is sealed, and its members check it.
      *
      * @param chat The chat.
      * @param image A prepared picture, which is a bare JPEG XL codestream within the origin's limits.
-     * @return The picture's reference.
+     * @return The picture.
      */
-    public FileReference setPicture(ChatAddress chat, Path image)
+    public Picture setPicture(ChatAddress chat, Path image)
     {
         SocialboxClient origin = chat.isPrivate() ? this.privateSession(chat).getClient() : this.origin(chat);
-        PicturesMethods.requireValid(image, origin.getServer().information());
-        ChatSettings settings = (chat.isPrivate() ? this.readPrivate(chat).state() : this.getState(chat)).getSettings();
-        FileReference picture = this.uploadFile(chat, image, "Picture.jxl", Protocol.PICTURE_CONTENT_TYPE);
-        this.append(chat, ChatEntryType.SETTINGS, null, null, null, settings.withPicture(picture), null);
+        byte[] bytes = PicturesMethods.requireValid(image);
+        ChatSettings settings = (chat.isPrivate() ? this.privateState(chat) : this.getState(chat)).getSettings();
+        Picture picture = chat.isPrivate() ? this.putPrivatePicture(chat, settings.cleanup(), bytes) : Pictures.describe(bytes, null);
+        this.append(chat, ChatEntryType.SETTINGS, null, null, null, settings.withPicture(picture), null, 0, chat.isPrivate() ? null : bytes);
         return picture;
     }
 
@@ -809,6 +929,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     public ChatAddress createPrivate(String domain, ChatSettings settings)
     {
         this.requireNotBot();
+        requireNoPicture(settings);
+        this.requirePrivateSpaces(domain);
         byte[] nonce = Cryptography.randomBytes(SpaceCryptography.NONCE_LENGTH);
         SpaceSecrets secrets = new SpaceSecrets(1, SpaceCryptography.generateSecret(), SpaceCryptography.generateSecret());
         TypedKey access = SpaceCryptography.accessKey(SpaceType.CHAT, nonce, 1, secrets.member()).publicKey();
@@ -817,12 +939,13 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         ChatAddress chat = new ChatAddress(SpaceCryptography.name(SpaceType.CHAT, domain, nonce, access, admin), domain);
         PrivateSpaceSession<ChatRecord> session = new PrivateSpaceSession<>(this.client, chat, nonce, List.of(secrets), ownerSecret, ChatRecord.class, AbstractSpaceMethods::classOf);
         session.create(SpaceCryptography.ownerKey(SpaceType.CHAT, nonce, ownerSecret).publicKey());
-        session.setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
+        session.setPolicy(settings.cleanup(), null, null);
         this.privateSessions.put(chat.toString(), session);
 
         ChatEntry create = ChatEntry.create(chat, null, ChatEntryType.CREATE, this.self(), null, null, null, settings, null, 0,
                 SpaceCryptography.epochKeys(1, access, admin), this.session());
-        session.put(List.of(new ChatRecord(create, null, null)));
+        Standing standing = this.client.getOwnStanding();
+        session.put(List.of(new ChatRecord(create, null, null, standing, this.passBeside(chat, standing), null)));
         this.putSubscription(new ChatSubscription(chat, System.currentTimeMillis(), ChatState.empty(chat).apply(create).getHead(), nonce, List.of(secrets), ownerSecret));
         return chat;
     }
@@ -839,9 +962,15 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         return this.replayPrivate(chat, true);
     }
 
-    /**
-     * Returns a private chat's replayed state, without building its messages' views.
-     */
+    @Override
+    protected PrivateChatReplay replayOf(ChatAddress chat)
+    {
+        synchronized(this.replays)
+        {
+            return this.replays.get(chat.toString());
+        }
+    }
+
     @Override
     protected ChatState privateState(ChatAddress chat)
     {
@@ -862,24 +991,31 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
         synchronized(session)
         {
+            ChatSubscription subscription = this.getSubscription(chat);
+            AccountLogHead pin = subscription == null ? null : subscription.logHead();
+            this.pins.put(chat.toString(), pin == null ? -1L : pin.seq());
             PrivateChatReplay replay;
             synchronized(this.replays)
             {
-                replay = this.replays.computeIfAbsent(chat.toString(), key -> new PrivateChatReplay(chat, this::isGenuine, message ->
-                        this.typists.stopped(chat.toString(), message.author(), message.time()), CACHE_CAPACITY));
+                replay = this.replays.computeIfAbsent(chat.toString(), key -> new PrivateChatReplay(chat, this.signers(chat), message ->
+                        this.typists.stopped(chat.toString(), message.author(), message.time()), CACHE_CAPACITY,
+                        () -> this.pins.getOrDefault(key, -1L)));
             }
 
             replay.update(session);
             ChatState state = replay.getState();
-            ChatSubscription subscription = this.getSubscription(chat);
-            if(subscription != null && subscription.logHead() != null && state.getSeq() < subscription.logHead().seq())
+            if(!session.isOffline())
             {
-                throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The chat's log is shorter than the one this account saw");
+                // This device may have received less than another one that moved the pin
+                requirePinned(replay, pin, state.getSeq());
             }
+
+            this.settle(chat, session, state);
+            this.movePin(chat, pin, state.getHead());
 
             ChatCache cache = replay.getCache();
             this.caches.put(chat.toString(), cache);
-            return new PrivateChatView(state, views ? cache.views(state) : List.of(), replay.getServices());
+            return new PrivateChatView(state, views ? replay.views(state) : List.of(), replay.getServices());
         }
     }
 
@@ -897,7 +1033,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     private ChatState appendPrivate(ChatAddress chat, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, ChatSettings settings, UUID message)
     {
-        return this.appendPrivate(chat, type, target, role, permissions, settings, message, 0);
+        return this.appendPrivate(chat, type, target, role, permissions, settings, message, 0, null);
     }
 
     /**
@@ -913,30 +1049,34 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * @param settings the chat settings associated with the entry
      * @param message the UUID of the message affected by the entry
      * @param until the timestamp or duration limit associated with the entry
+     * @param secret a secret for the target, sealed to it beside the entry, null for none
      * @return the chat state resulting from applying the appended entry
      */
-    private ChatState appendPrivate(ChatAddress chat, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, ChatSettings settings, UUID message, long until)
+    private ChatState appendPrivate(ChatAddress chat, ChatEntryType type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, ChatSettings settings, UUID message, long until, byte[] secret)
     {
         PrivateChatView view = this.readPrivate(chat);
         ChatState state = view.state();
         if(ChatRules.actsOnMessage(type) && target == null && message != null)
         {
-            target = view.messages().stream().filter(existing -> existing.message().messageUuid().equals(message)).findFirst().map(existing ->
+            target = view.messages().stream().filter(existing -> existing.message() != null && existing.message().messageUuid().equals(message)).findFirst().map(existing ->
                     existing.message().author()).orElseThrow(() -> new SocialboxException(StandardError.NOT_FOUND, "No such message"));
         }
 
-        // A rekey names the keys of the epoch it starts, so members take only those secrets, whoever sends them
         PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
-        byte[] epochKeys = type == ChatEntryType.REKEY ? SpaceCryptography.epochKeys(SpaceType.CHAT, session.getNonce(), session.current()) : null;
-        ChatEntry entry = ChatEntry.create(chat, state, type, this.self(), target, role, permissions, settings, message, until, epochKeys, this.session());
+        ChatEntry entry = ChatEntry.create(chat, state, type, this.self(), target, role, permissions, settings, message, until, null, this.session());
         ChatState next = state.apply(entry);
         // A pin carries what it pins. Governance is kept for good, so pinned messages outlive the space's Auto Cleanup
         ChatMessageView pinned = type != ChatEntryType.PIN || message == null ? null : view.messages().stream().filter(existing ->
-                existing.message().messageUuid().equals(message) && existing.edit() == null && existing.content() != null).findFirst().orElse(null);
-        this.privateSession(chat).put(List.of(new ChatRecord(entry, pinned == null ? null : pinned.message(), pinned == null ? null : pinned.content())));
+                existing.message() != null && existing.message().messageUuid().equals(message) && existing.edit() == null && existing.content() != null &&
+                existing.author().isProven()).findFirst().orElse(null);
+        Standing standing = this.client.getOwnStanding();
+        SpaceSecrets secrets = session.current();
+        UUID recordUuid = Uuids.generate();
+        session.put(secrets, recordUuid, new ChatRecord(entry, pinned == null ? null : pinned.message(), pinned == null ? null : pinned.content(), standing,
+                this.passBeside(chat, standing), this.sealBeside(chat, state, secrets.epoch(), recordUuid, target, secret)));
         if(type == ChatEntryType.SETTINGS && settings != null)
         {
-            this.privateSession(chat).setPolicy(settings.cleanup(), settings.picture() == null ? null : settings.picture().fileUuid());
+            this.privateSession(chat).setPolicy(settings.cleanup(), settings.picture(), null);
         }
 
         ChatSubscription current = this.getSubscription(chat);
@@ -1102,7 +1242,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                     return InvitationStatus.WITHDRAWN;
                 }
 
-                return this.privateInvitationStatus(invite.chat(), answer);
+                return this.privateInvitationStatus(invite.chat(), invite, answer);
             }
             default ->
             {
@@ -1242,14 +1382,17 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         DirectChat chat = new DirectChat(chatUuid, peer, List.of(new DirectChat.DirectKey(1, key)), trusted ? DirectChat.ACTIVE : DirectChat.PENDING, true, System.currentTimeMillis(), alias);
         this.putDirect(chat);
         ChatInvite invite = new ChatInvite(ChatType.DIRECT, null, chatUuid, key, 1, null, null, null, null, SpaceRole.MEMBER, null, this.self(), alias, null);
-        this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(peer), null, null, "Chat with " + this.self(), null,
+        this.client.inbox().send(new MailDraft(InboxMessageType.CHAT_INVITE, List.of(peer), null, null, null, null,
                 Codec.toMap(invite), null, null, null, null, null));
         return chat;
     }
 
     /**
-     * Returns whether a chat was started less than {@link #DIRECT_START_GRACE} ago, by its UUID v7 time; a time in the
-     * future never counts, so no peer can keep a declined chat from being closed with it.
+     * Returns whether a direct chat is young enough to be considered just started, which means it may not yet have been
+     * written to sync by another device of the account. The chat's age is the difference between now and its id's time.
+     *
+     * @param chatUuid The chat.
+     * @return True if young.
      */
     private static boolean isYoung(UUID chatUuid)
     {
@@ -1258,7 +1401,10 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Waits a few seconds for another device's new direct chat to reach sync.
+     * Waits for a direct chat to be written to sync by another device of the account, which may take a moment.
+     *
+     * @param chatUuid The chat.
+     * @return The chat, null if it did not appear in time.
      */
     private DirectChat awaitDirect(UUID chatUuid)
     {
@@ -1308,6 +1454,28 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Returns every direct chat of the conversation a direct chat belongs to, itself included. A chat does not follow a
+     * peer that moves, so the chats with the addresses the contact held before are the same conversation. Each alias is
+     * its own.
+     *
+     * @param chatUuid The chat.
+     * @return The chats, empty if this account has no such chat.
+     */
+    public List<DirectChat> listConversation(UUID chatUuid)
+    {
+        DirectChat chat = this.getDirect(chatUuid);
+        if(chat == null)
+        {
+            return List.of();
+        }
+
+        Contact contact = this.client.contacts().get(chat.peer());
+        List<PeerAddress> held = contact == null || contact.addresses() == null ? List.of() : contact.addresses();
+        return this.listDirectChats().stream().filter(other -> (other.peer().equals(chat.peer()) || held.contains(other.peer())) &&
+                Objects.equals(other.alias(), chat.alias())).toList();
+    }
+
+    /**
      * Returns the chat a conversation with an account is written to. Of its active chats without an alias, it is the
      * one with the lowest chat id (compared unsigned), a rule both accounts apply alike, so they converge on one chat
      * without talking about it. Earlier duplicates stay readable.
@@ -1317,7 +1485,6 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public DirectChat directWith(PeerAddress peer)
     {
-        // A bot's alias chats are conversations of their own, never the one with the bot itself
         return this.listDirectChatsWith(peer).stream().filter(chat -> chat.alias() == null && DirectChat.ACTIVE.equals(chat.state())).min((first, second) ->
                 Arrays.compareUnsigned(Uuids.bytes(first.chatUuid()), Uuids.bytes(second.chatUuid()))).orElse(null);
     }
@@ -1364,7 +1531,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Sends a message to a direct chat.
+     * Sends a message to a direct chat. The account that started the chat may write before the peer accepts; its
+     * server holds those messages and delivers them once the peer did.
      *
      * @param chatUuid The chat.
      * @param content The content.
@@ -1373,7 +1541,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public ChatMessage sendDirect(UUID chatUuid, ChatContent content, UUID replyTo)
     {
-        return this.writeDirect(this.requireActive(chatUuid), ChatMessageType.MESSAGE, null, replyTo, content);
+        return this.writeDirect(this.requireWritable(chatUuid), ChatMessageType.MESSAGE, null, replyTo, content);
     }
 
     /**
@@ -1386,7 +1554,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public ChatMessage editDirect(UUID chatUuid, UUID messageUuid, ChatContent content)
     {
-        return this.writeDirect(this.requireActive(chatUuid), ChatMessageType.EDIT, messageUuid, null, content);
+        return this.writeDirect(this.requireWritable(chatUuid), ChatMessageType.EDIT, messageUuid, null, content);
     }
 
     /**
@@ -1398,7 +1566,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public ChatMessage deleteDirect(UUID chatUuid, UUID messageUuid)
     {
-        return this.writeDirect(this.requireActive(chatUuid), ChatMessageType.DELETE, messageUuid, null, null);
+        return this.writeDirect(this.requireWritable(chatUuid), ChatMessageType.DELETE, messageUuid, null, null);
     }
 
     /**
@@ -1427,7 +1595,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Moves a direct chat to a new key, carried inside the chat under the current one.
+     * Moves a direct chat to a new key, derived from the current one and a fresh secret sealed to both accounts'
+     * current encryption keys, so a stolen chat key alone does not follow the chat past a rekey.
      *
      * @param chatUuid The chat.
      * @return The new key's epoch.
@@ -1436,8 +1605,11 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     {
         DirectChat chat = this.requireActive(chatUuid);
         long epoch = chat.current().epoch() + 1;
-        byte[] key = ChatCryptography.generateKey();
-        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, key, epoch, null));
+        byte[] secret = ChatCryptography.generateKey();
+        List<ChatRekeySeal> seals = List.of(sealRekey(chatUuid, epoch, this.self(), this.client.resolveOwnState(), secret),
+                sealRekey(chatUuid, epoch, chat.peer(), this.client.contacts().resolve(chat.peer(), true), secret));
+        byte[] key = ChatCryptography.rekey(chat.current().key(), chatUuid, epoch, secret);
+        this.writeDirect(chat, ChatMessageType.REKEY, null, null, new ChatContent(null, null, null, null, null, seals, epoch, null));
         this.putDirect(chat.withKey(epoch, key));
         return epoch;
     }
@@ -1520,29 +1692,25 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     public synchronized List<ChatMessage> syncDirect()
     {
-        int limit = (int) this.client.getServer().information().getProperty(ServerProperty.MAX_PAGE);
+        int limit = ProtocolConstant.MAX_PAGE.getInt();
         List<ChatMessage> applied = new ArrayList<>(this.retryUnopened());
         while(true)
         {
             UpdatePage page = this.client.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, this.directCursor)), null, limit).streams()
                     .getFirst();
             List<ChatEnvelope> envelopes = page.items().stream().map(item -> Codec.convert(item, ChatEnvelope.class)).toList();
-            // A floor past the page's own cursor would skip events that arrive later, so it never counts beyond it
             DirectPull pull = new DirectPull(envelopes, page.cursor(), page.more(), page.floor() == null ? 0 : Math.min(page.floor(), page.cursor()));
             if(this.directCursor < pull.floor())
             {
-                // Events this device never stored were forgotten, so ask another device of the account
                 this.requestHandoff(this.directCursor);
                 this.directCursor = pull.floor();
             }
 
-            // Events of a chat with a blocked peer are dropped here too, in case the server ignores the block list
             applied.addAll(this.applyEnvelopes(pull.envelopes().stream().filter(envelope ->
             {
                 DirectChat chat = this.getDirect(envelope.chatUuid());
                 return chat == null || !this.client.contacts().isBlocked(chat.peer());
-            }).toList()));
-            // A rekey of this page may open events held from it or earlier
+            }).map(envelope -> new KeptDirectEvent(envelope, null)).toList(), false));
             applied.addAll(this.retryUnopened());
             this.directCursor = Math.max(this.directCursor, pull.cursor());
             if(!pull.envelopes().isEmpty())
@@ -1550,6 +1718,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 long ackable = this.ackablePosition(pull.envelopes());
                 if(ackable > this.directAcked)
                 {
+                    this.recordArrivals(pull.envelopes());
                     this.call(StandardMethod.CHATS_ACK, parameters("position", ackable), Boolean.class);
                     this.directAcked = ackable;
                 }
@@ -1560,6 +1729,76 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 return applied;
             }
         }
+    }
+
+    /**
+     * Brings the direct chats back to where the attached history left them, for a client that starts again. The next
+     * {@link #syncDirect()} continues from there. Call it before anything else reads the direct chats.
+     *
+     * @param limit The most events to read, the newest ones.
+     * @param since When an event was received to be returned, in milliseconds.
+     * @return The events received since then, oldest first.
+     */
+    public synchronized List<ChatMessage> restoreKept(int limit, long since)
+    {
+        LocalHistory history = this.client.getHistory();
+        List<ChatMessage> received = new ArrayList<>();
+        if(history == null || !history.has(UpdateStreams.DIRECT))
+        {
+            return received;
+        }
+
+        for(ArchiveRecord kept : history.archive(UpdateStreams.DIRECT).before(Long.MAX_VALUE, limit).reversed())
+        {
+            List<ChatMessage> applied = this.applyEnvelopes(List.of(Codec.decode(Encoding.MSGPACK, kept.object(), KeptDirectEvent.class)), false);
+            if(kept.time() >= since)
+            {
+                received.addAll(applied);
+            }
+        }
+
+        this.directCursor = Math.max(this.directCursor, history.getCursors().getOrDefault(UpdateStreams.DIRECT, 0L));
+        return received;
+    }
+
+    /**
+     * Returns the id of an event in the arrival ledger and in a kept history. Event ids count per chat, so it covers both
+     * the chat and the event, and no other sender can take it.
+     *
+     * @param envelope The event.
+     * @return The id.
+     */
+    public static String arrivalId(ChatEnvelope envelope)
+    {
+        byte[] ids = ByteBuffer.allocate(32).putLong(envelope.chatUuid().getMostSignificantBits()).putLong(envelope.chatUuid().getLeastSignificantBits())
+                .putLong(envelope.eventUuid().getMostSignificantBits()).putLong(envelope.eventUuid().getLeastSignificantBits()).array();
+        return Base64Url.encode(Arrays.copyOf(Cryptography.hash(ids), 16));
+    }
+
+    /**
+     * Adds received events to the arrival ledger, under the day they were received.
+     *
+     * @param envelopes The events.
+     */
+    private void recordArrivals(List<ChatEnvelope> envelopes)
+    {
+        long fits = ProtocolConstant.MAX_CONTENT_SIZE.getValue() / 48;
+        this.client.inbox().addArrivals(ARRIVALS, InboxMethods.arrivalDay(System.currentTimeMillis()), envelopes.stream().map(ChatsMethods::arrivalId).toList(),
+                (int) Math.min(MAX_ARRIVALS_PER_DAY, fits));
+    }
+
+    /**
+     * Returns the arrival ledger of direct chats, by UTC day number, as the ids ({@link #arrivalId}) of the events any
+     * device of the account received that day. Days no server keeps events of any more are dropped.
+     *
+     * @return The ledger.
+     */
+    public Map<Long, List<String>> listArrivals()
+    {
+        this.client.inbox().expireArrivals(ARRIVALS, System.currentTimeMillis() - ARRIVALS_KEPT);
+        Map<Long, List<String>> ledger = new HashMap<>();
+        this.client.sync().getAll(ARRIVALS).forEach((day, value) -> ledger.put(Long.parseLong(day), InboxMethods.decodeArrivals(value)));
+        return ledger;
     }
 
     /**
@@ -1577,11 +1816,10 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             DirectChat chat = this.getDirect(envelope.chatUuid());
             if((chat == null || chat.key(envelope.epoch()) == null) && this.unopened.size() < MAX_UNOPENED)
             {
-                this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, now, 0));
+                this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, now, 0, 0));
             }
         }
 
-        // Held events past the hold are given up, because nobody could open them
         this.unopened.values().removeIf(held -> now - held.since() > UNOPENED_HOLD);
         long ackable = this.unopened.isEmpty() ? this.directCursor : Math.min(this.directCursor, this.unopened.firstKey() - 1);
         LocalHistory history = this.client.getHistory();
@@ -1610,19 +1848,20 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      */
     private List<ChatMessage> retryUnopened()
     {
-        List<ChatEnvelope> ready = new ArrayList<>();
+        List<KeptDirectEvent> ready = new ArrayList<>();
         this.unopened.values().removeIf(held ->
         {
             DirectChat chat = this.getDirect(held.envelope().chatUuid());
-            if(chat != null && chat.candidates(held.envelope().epoch()).size() > held.tried())
+            if(chat != null && (held.generation() > 0 ? this.client.peekKeyRing().getGeneration() >= held.generation() :
+                    chat.candidates(held.envelope().epoch()).size() > held.tried()))
             {
-                ready.add(held.envelope());
+                ready.add(new KeptDirectEvent(held.envelope(), null));
                 return true;
             }
 
             return false;
         });
-        return ready.isEmpty() ? List.of() : this.applyEnvelopes(ready);
+        return ready.isEmpty() ? List.of() : this.applyEnvelopes(ready, true);
     }
 
     /**
@@ -1631,9 +1870,34 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * Stores the envelope together with the time from which it has remained in the
      * unopened state.
      * {@code tried} is how many keys of its epoch failed to open it, so it is tried again only once more arrive.
+     * {@code generation} is the account's generation a rekey waits for, 0 if a key of the chat is what is missing.
      */
-    private record Unopened(ChatEnvelope envelope, long since, int tried)
+    private record Unopened(ChatEnvelope envelope, long since, int tried, int generation)
     {
+    }
+
+    /**
+     * Returns whether this device holds a generation, asking the server for one it has not seen.
+     *
+     * @param generation The generation.
+     * @return True if it does.
+     */
+    private boolean holdsGeneration(int generation)
+    {
+        if(this.client.peekKeyRing().getGeneration() < generation)
+        {
+            try
+            {
+                this.client.invalidateOwnState();
+                this.client.requireKeyRing();
+            }
+            catch(SocialboxException | CryptographyException | VerificationException e)
+            {
+                return false;
+            }
+        }
+
+        return this.client.peekKeyRing().getGeneration() >= generation;
     }
 
     /**
@@ -1649,31 +1913,26 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     /**
      * Applies the supplied chat envelopes to the local direct chat state and returns the valid messages that were accepted.
      *
-     * @param envelopes the chat envelopes to cache, decrypt, validate, and apply
+     * @param received the events to cache, open unless another device did, validate, and apply
+     * @param retried whether they were held before, so they were already noted as relayed
      * @return the list of chat messages successfully opened, verified, accepted by chat rules, and applied
      */
-    private List<ChatMessage> applyEnvelopes(List<ChatEnvelope> envelopes)
+    private List<ChatMessage> applyEnvelopes(List<KeptDirectEvent> received, boolean retried)
     {
         List<ChatMessage> applied = new ArrayList<>();
-        for(ChatEnvelope envelope : envelopes)
+        for(KeptDirectEvent item : received)
         {
-            synchronized(this.relayed)
-            {
-                this.relayed.add(envelope);
-                while(this.relayed.size() > CACHE_CAPACITY)
-                {
-                    this.relayed.removeFirst();
-                }
-            }
-
+            ChatEnvelope envelope = item.envelope();
             DirectChat chat = this.getDirect(envelope.chatUuid());
-            List<byte[]> keys = chat == null ? List.of() : chat.candidates(envelope.epoch());
-            DirectEvent event = null;
+            List<byte[]> keys = chat == null || envelope.sealed() == null ? List.of() : chat.candidates(envelope.epoch());
+            DirectEvent event = chat == null ? null : item.event();
+            byte[] openedBy = null;
             for(byte[] key : keys)
             {
                 try
                 {
                     event = ChatCryptography.open(key, envelope);
+                    openedBy = key;
                     break;
                 }
                 catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
@@ -1682,12 +1941,18 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 }
             }
 
+            this.noteRelayed(event == null ? item : KeptDirectEvent.opened(envelope, event), retried);
+            if(event == null && envelope.sealed() == null)
+            {
+                continue;
+            }
+
             if(event == null)
             {
                 // Held until a rekey this device has not seen yet brings a key that opens it, never acknowledged as kept
                 if(envelope.seq() > this.directAcked && this.unopened.size() < MAX_UNOPENED)
                 {
-                    this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, System.currentTimeMillis(), keys.size()));
+                    this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, System.currentTimeMillis(), keys.size(), 0));
                 }
 
                 continue;
@@ -1695,7 +1960,25 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
             ChatMessage message = event.message();
             if(message == null || !ChatMessage.direct(chat.chatUuid()).equals(message.chat()) || !message.verifySignature() ||
-                    !message.matches(ChatMessage.encode(event.content())) || !this.isGenuine(message.author(), message.signer(), message.time()))
+                    !message.matches(ChatMessage.encode(event.content())))
+            {
+                continue;
+            }
+
+            AuthorStatus author = this.directAuthor(chat, message);
+            if(author == AuthorStatus.UNAVAILABLE)
+            {
+                // Checked again with the next sync and never acknowledged meanwhile, because the server would forget it
+                if(this.unopened.size() >= MAX_UNOPENED)
+                {
+                    throw new TransportException("The server of " + message.author() + " does not answer, and no more events can be held");
+                }
+
+                this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, System.currentTimeMillis(), 0, 0));
+                continue;
+            }
+
+            if(author == null)
             {
                 continue;
             }
@@ -1722,9 +2005,35 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                         continue;
                     }
 
-                    this.putDirect(chat.withKey(event.content().epoch(), event.content().key()));
+                    if(openedBy == null)
+                    {
+                        break;
+                    }
+
+                    ChatRekeySeal seal = event.content().seals().stream().filter(sealed -> this.self().equals(sealed.seal().recipient())).findFirst().orElseThrow();
+                    if(!this.holdsGeneration(seal.generation()))
+                    {
+                        if(envelope.seq() > this.directAcked && this.unopened.size() < MAX_UNOPENED)
+                        {
+                            this.unopened.putIfAbsent(envelope.seq(), new Unopened(envelope, System.currentTimeMillis(), 0, seal.generation()));
+                        }
+
+                        continue;
+                    }
+
+                    byte[] secret;
+                    try
+                    {
+                        secret = ChatCryptography.openRekey(chat.chatUuid(), event.content().epoch(), seal, this.client.encryptionKeyPair(seal.generation()));
+                    }
+                    catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+                    {
+                        continue;
+                    }
+
+                    this.putDirect(chat.withKey(event.content().epoch(), ChatCryptography.rekey(openedBy, chat.chatUuid(), event.content().epoch(), secret)));
                 }
-                default -> cache.apply(message, event.content(), envelope.seq());
+                default -> cache.apply(message, event.content(), envelope.seq(), author);
             }
 
             if(message.type() == ChatMessageType.MESSAGE)
@@ -1871,14 +2180,25 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * @param replyTo the optional UUID of the message being replied to
      * @param content the content of the chat message
      * @return the created chat message that was sealed and submitted for delivery
+     * @throws SocialboxException With PEER_NOT_FOUND if the peer's account is gone.
      */
     private ChatMessage writeDirect(DirectChat chat, ChatMessageType type, UUID target, UUID replyTo, ChatContent content)
     {
+        if(this.isPeerGone(chat))
+        {
+            // An account that was only disabled answers again once it is enabled
+            this.checkPeer(chat);
+        }
+
+        if(this.isPeerGone(chat))
+        {
+            throw new SocialboxException(StandardError.PEER_NOT_FOUND, "The account " + chat.peer() + " no longer exists");
+        }
+
         ChatMessage message = ChatMessage.create(ChatMessage.direct(chat.chatUuid()), this.self(), type, target, replyTo, content, this.session());
         ChatCache cache = this.caches.computeIfAbsent(message.chat(), name -> new ChatCache(CACHE_CAPACITY));
         if(target != null && cache.target(target) == null)
         {
-            // The target may be one of this account's own messages this device did not fold yet
             this.syncDirect();
         }
 
@@ -1890,12 +2210,21 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         DirectChat.DirectKey key = chat.current();
         ChatEnvelope envelope = ChatCryptography.seal(key.key(), chat.chatUuid(), key.epoch(), new DirectEvent(message, content));
-        // The same envelope (the same event id) goes every time, so the servers keep each event once
         List<DirectChatResult> results = List.of(this.client.outbox().call(this.client, StandardMethod.CHATS_SEND_DIRECT,
                 parameters("envelopes", List.of(envelope)), DirectChatResult[].class));
         if(!results.isEmpty() && results.getFirst().error() != 0)
         {
             StandardError error = CodedEnumInterface.fromCode(StandardError.class, results.getFirst().error());
+            if(error == StandardError.RECIPIENT_NOT_FOUND)
+            {
+                this.checkPeer(chat);
+            }
+
+            if(this.isPeerGone(chat))
+            {
+                error = StandardError.PEER_NOT_FOUND;
+            }
+
             throw new SocialboxException(error == null ? StandardError.RECIPIENT_REJECTED : error, results.getFirst().message());
         }
 
@@ -1904,6 +2233,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             this.rekeyWhenDue(chat, key.epoch());
         }
 
+        this.dropSentDraft(message);
         return message;
     }
 
@@ -1925,7 +2255,6 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             due[0] = next[1] >= DirectChat.REKEY_AFTER_EVENTS || chat.keyExpired(System.currentTimeMillis());
             if(due[0])
             {
-                // One rekey at a time; the count starts over under the next epoch
                 next[1] = 0;
             }
 
@@ -1934,17 +2263,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         if(due[0])
         {
-            Thread.ofVirtual().name("socialbox-rekey").start(() ->
-            {
-                try
-                {
-                    this.rekeyDirect(chat.chatUuid());
-                }
-                catch(RuntimeException e)
-                {
-                    // Tried again with the next event
-                }
-            });
+            Thread.ofVirtual().name("socialbox-rekey").start(() -> this.tryRekey(chat.chatUuid()));
         }
     }
 
@@ -1960,6 +2279,26 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         return this.requireActive(chatUuid);
     }
 
+    /**
+     * Returns a direct chat that can be written to, for the function sets that seal under its key (p2p calls).
+     *
+     * @param chatUuid The chat.
+     * @return The chat.
+     * @throws SocialboxException With NOT_FOUND if this account has no such writable chat.
+     */
+    private DirectChat requireWritable(UUID chatUuid)
+    {
+        DirectChat chat = this.getDirect(chatUuid);
+        return chat != null && chat.initiator() && DirectChat.PENDING.equals(chat.state()) ? chat : this.requireActive(chatUuid);
+    }
+
+    /**
+     * Returns an active direct chat, for the function sets that seal under its key (p2p calls).
+     *
+     * @param chatUuid The chat.
+     * @return The chat.
+     * @throws SocialboxException With NOT_FOUND if this account has no such active chat.
+     */
     private DirectChat requireActive(UUID chatUuid)
     {
         DirectChat chat = this.getDirect(chatUuid);
@@ -1987,6 +2326,20 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Asks the account's other devices for direct chat events the server did not give this device.
+     *
+     * @param ids The ids ({@link #arrivalId}).
+     */
+    public void requestEvents(List<String> ids)
+    {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("session", this.sessionId());
+        request.put("events", ids.stream().limit(MAX_REQUESTED_EVENTS).toList());
+        request.put("created", System.currentTimeMillis());
+        this.client.sync().put(HANDOFF, Uuids.generate().toString(), Codec.encode(Encoding.MSGPACK, request));
+    }
+
+    /**
      * Answers the account's other devices that asked for direct chat events this device holds. It packs them into a
      * temporary file of the account's own (sealed under the file's key, which travels in the sealed sync record) and
      * points the request at it.
@@ -2004,37 +2357,38 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 continue;
             }
 
-            long after = ((Number) request.get("after")).longValue();
-            List<ChatEnvelope> envelopes;
+            Set<String> named = request.get("events") instanceof List<?> events ? events.stream().map(String::valueOf).collect(Collectors.toSet()) : null;
+            long after = named == null ? ((Number) request.get("after")).longValue() : -1;
+            Predicate<KeptDirectEvent> wanted = event -> named == null ? event.envelope().seq() > after : named.contains(arrivalId(event.envelope()));
+            List<KeptDirectEvent> envelopes;
             synchronized(this.relayed)
             {
-                envelopes = this.relayed.stream().filter(envelope -> envelope.seq() > after).toList();
+                envelopes = this.relayed.stream().filter(wanted).toList();
             }
 
-            // What this run of the device did not see itself comes from the history it kept on disk
             var history = this.client.getHistory();
-            if(history != null && (envelopes.isEmpty() || envelopes.getFirst().seq() > after + 1))
+            if(history != null && (named != null ? envelopes.size() < named.size() : envelopes.isEmpty() || envelopes.getFirst().envelope().seq() > after + 1))
             {
-                List<ChatEnvelope> kept = new ArrayList<>();
+                List<KeptDirectEvent> kept = new ArrayList<>();
                 for(var item : history.archive(UpdateStreams.DIRECT).latest())
                 {
                     try
                     {
-                        ChatEnvelope envelope = Codec.decode(Encoding.MSGPACK, item.object(), ChatEnvelope.class);
-                        if(envelope != null && envelope.seq() > after)
+                        KeptDirectEvent event = Codec.decode(Encoding.MSGPACK, item.object(), KeptDirectEvent.class);
+                        if(event != null && event.envelope() != null && wanted.test(event))
                         {
-                            kept.add(envelope);
+                            kept.add(event);
                         }
                     }
                     catch(RuntimeException ignored)
                     {
-                        // Not an envelope
+                        // Not an event
                     }
                 }
 
                 if(kept.size() > envelopes.size())
                 {
-                    kept.sort(Comparator.comparingLong(ChatEnvelope::seq));
+                    kept.sort(Comparator.comparingLong(event -> event.envelope().seq()));
                     envelopes = kept;
                 }
             }
@@ -2094,10 +2448,20 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             }
 
             FileReference reference = Codec.convert(request.get("file"), FileReference.class);
-            List<ChatEnvelope> envelopes = List.of(Codec.decode(Encoding.MSGPACK, this.client.files().downloadBytes(reference), ChatEnvelope[].class));
-            applied.addAll(this.applyEnvelopes(envelopes));
+            List<KeptDirectEvent> envelopes = List.of(Codec.decode(Encoding.MSGPACK, this.client.files().downloadBytes(reference), KeptDirectEvent[].class));
+            applied.addAll(this.applyEnvelopes(envelopes, false));
+            LocalHistory history = this.client.getHistory();
+            if(history != null)
+            {
+                history.keepDirect(envelopes);
+            }
+
+            FileEntry entry = this.client.files().getEntry(reference.host(), reference.fileUuid());
             this.client.files().delete(List.of(reference.fileUuid()));
-            this.client.files().deleteEntry(this.client.files().getEntry(reference.host(), reference.fileUuid()));
+            if(entry != null)
+            {
+                this.client.files().deleteEntry(entry);
+            }
             this.client.sync().delete(HANDOFF, record.getKey());
         }
 
@@ -2110,7 +2474,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      *
      * @param chats The group chats.
      * @param direct Whether to follow the account's direct chats.
-     * @param listener What hears the pushed events.
+     * @param listener What hears the pushed events. A public chat's messages are handed over as served, so they are
+     *                 checked with {@link #verify} or {@link #readServiceMessages} before they are shown.
      */
     public void subscribeLive(List<ChatAddress> chats, boolean direct, Consumer<ChatLive> listener)
     {
@@ -2176,7 +2541,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 {
                     ChatAddress chat = ChatAddress.parse(name);
                     SocialboxClient target = chat.isPrivate() ? this.privateSession(chat).getClient() : this.origin(chat);
-                    if(this.subscribed.getOrDefault(target, Set.of()).contains(name))
+                    long epoch = chat.isPrivate() ? this.privateSession(chat).current().epoch() : 0;
+                    if(this.subscribed.getOrDefault(target, Set.of()).contains(name) && this.liveEpochs.getOrDefault(name, 0L) == epoch)
                     {
                         continue;
                     }
@@ -2209,7 +2575,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
                 // Read before subscribing, so a reconnect during the call makes the next check subscribe again
                 long generation = target.getConnectionGeneration();
-                int chunk = (int) Math.max(1, target.getServer().information().getProperty(ServerProperty.UPDATES_MAX_STREAMS));
+                int chunk = ProtocolConstant.UPDATES_MAX_STREAMS.getInt();
                 List<UpdateCursor> cursors = entry.getValue();
                 for(int from = 0; from < cursors.size(); from += chunk)
                 {
@@ -2227,6 +2593,12 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                     catch(RuntimeException e)
                     {
                         failure = addFailure(failure, e);
+                        if(e instanceof SocialboxException refused && refused.getError() == StandardError.ACCESS_INVALID)
+                        {
+                            // Rekeyed while this device was away. The next round subscribes with the new keys
+                            part.stream().filter(cursor -> cursor.proof() != null).forEach(cursor -> this.readAgain(cursor.stream()));
+                        }
+
                         continue;
                     }
 
@@ -2234,6 +2606,11 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                     for(UpdateCursor cursor : part)
                     {
                         names.add(cursor.stream());
+                        if(cursor.proof() != null)
+                        {
+                            this.liveEpochs.put(cursor.stream(), cursor.proof().epoch());
+                        }
+
                         if(!this.everSubscribed.add(cursor.stream()) && cursor.after() == null)
                         {
                             renewed.add(cursor.stream());
@@ -2390,6 +2767,18 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         if(page.signal() != null)
         {
+            if(ChatSignal.ENDED.equals(page.signal().type()) && !direct)
+            {
+                Set<String> names = this.subscribed.get(target);
+                if(names != null)
+                {
+                    names.remove(stream);
+                }
+
+                Thread.ofVirtual().name("socialbox-chats-rekeyed").start(() -> this.readAgain(stream));
+                return;
+            }
+
             this.acceptSignal(page);
             return;
         }
@@ -2449,7 +2838,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             return null;
         }
 
-        this.typists.typing(opened.chat(), opened.from(), this.typingTtl(opened.chat()));
+        this.typists.typing(opened.chat(), opened.from(), ProtocolConstant.CHATS_TYPING_TTL.getValue());
         Consumer<ChatSignal> signal = this.signalListener;
         if(signal != null)
         {
@@ -2542,25 +2931,25 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         if(direct)
         {
             live.accept(new ChatLive(stream, page.cursor(), List.of(), List.of(), page.items().stream().map(item -> Codec.convert(item,
-                    ChatEnvelope.class)).toList(), List.of()));
+                    ChatEnvelope.class)).toList()));
         }
         else if(ChatAddress.parse(stream).isPrivate())
         {
             live.accept(new ChatLive(stream, page.cursor(), List.of(), page.items().stream().map(item -> Codec.convert(item, SealedRecord.class))
-                    .toList(), List.of(), List.of()));
+                    .toList(), List.of()));
         }
         else
         {
             ChatChanges changes = Codec.convert(page.items().getFirst(), ChatChanges.class);
             for(ChatMessageView view : changes.messages())
             {
-                if(view.message().type() == ChatMessageType.MESSAGE)
+                if(view.message() != null && view.message().type() == ChatMessageType.MESSAGE)
                 {
                     this.typists.stopped(stream, view.message().author(), view.message().time());
                 }
             }
 
-            live.accept(new ChatLive(stream, page.cursor(), changes.messages(), List.of(), List.of(), this.listServiceMessages(changes)));
+            live.accept(new ChatLive(stream, page.cursor(), changes.messages(), List.of(), List.of()));
         }
     }
 
@@ -2578,7 +2967,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         {
             PrivateSpaceSession<ChatRecord> session = this.privateSession(chat);
             SpaceSecrets current = session.current();
-            byte[] key = SpaceCryptography.contentKey(SpaceType.CHAT, session.getNonce(), current.epoch(), current.member());
+            byte[] key = SpaceCryptography.signalKey(SpaceType.CHAT, session.getNonce(), current);
             byte[] sealed = ChatCryptography.sealSignal(key, chat.toString(), current.epoch(), ChatTyping.create(
                     chat.toString(), this.self(), ChatSignal.TYPING, this.typingKey()));
             session.getClient().call(StandardMethod.CHATS_SIGNAL, parameters("chat", chat.toString(), "sealed", sealed, "proof", session.proof(
@@ -2616,26 +3005,6 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         }
 
         return keyPair;
-    }
-
-    /**
-     * Returns how long a typing signal holds, as the server that relays it advertises ({@code chats_typing_ttl}).
-     *
-     * @param chat The chat's address, or {@code direct:<chat_uuid>} (relayed by this account's own server).
-     * @return The time to live (ms).
-     */
-    public long typingTtl(String chat)
-    {
-        ServerProperty property = ServerProperty.CHATS_TYPING_TTL;
-        try
-        {
-            SocialboxClient relay = ChatMessage.isDirect(chat) ? this.client : this.origin(ChatAddress.parse(chat));
-            return property.clamp(relay.getServer().information().getProperty(property));
-        }
-        catch(RuntimeException e)
-        {
-            return property.getDefault();
-        }
     }
 
     /**
@@ -2705,8 +3074,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                     return null;
                 }
 
-                ChatTyping typing = ChatCryptography.openSignal(SpaceCryptography.contentKey(SpaceType.CHAT,
-                        session.getNonce(), epoch, secrets.member()), chat, signal.sealed());
+                ChatTyping typing = ChatCryptography.openSignal(SpaceCryptography.signalKey(SpaceType.CHAT, session.getNonce(), secrets), chat, signal.sealed());
                 if(!this.isSignedTyping(chat, typing))
                 {
                     // Another member holds the same key, so only the signature says who types
@@ -2729,7 +3097,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
             long now = System.currentTimeMillis();
             long skew = ProtocolConstant.MAX_CLOCK_SKEW.getValue();
-            if(from.equals(this.self()) || time > now + skew || time < now - this.typingTtl(chat) - skew)
+            if(from.equals(this.self()) || time > now + skew || time < now - ProtocolConstant.CHATS_TYPING_TTL.getValue() - skew)
             {
                 return null;
             }
@@ -2749,7 +3117,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * read collection's head that all devices of the account write too.
      *
      * @param chat The chat's address, or {@code direct:<hex chat id>}.
-     * @param position The position read up to.
+     * @param position The position ({@link ChatMessageView#seq()}) of the newest message read.
      */
     public void markRead(String chat, long position)
     {
@@ -2758,6 +3126,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             return;
         }
 
+        this.client.notifications().dismissRead(chat, position);
         long now = System.currentTimeMillis();
         long last = this.readWritten.getOrDefault(chat, 0L);
         if(now - last >= READ_INTERVAL && this.pendingReads.get(chat) == null)
@@ -2996,19 +3365,25 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     private ChatMessage write(ChatAddress chat, ChatMessageType type, UUID target, UUID replyTo, ChatContent typed)
     {
         // Addresses in the text are mentions, so the people named hear of it
-        ChatContent content = type == ChatMessageType.MESSAGE || type == ChatMessageType.EDIT ? ChatMentions.withMentions(typed) :
+        ChatContent mentioning = type == ChatMessageType.MESSAGE || type == ChatMessageType.EDIT ? ChatMentions.withMentions(typed) :
                 typed;
-        ChatMessage message = ChatMessage.create(chat.toString(), this.self(), type, target, replyTo, content, this.session());
         if(!chat.isPrivate())
         {
-            // The same signed message (the same id) goes every time, so the chat keeps it once
-            SocialboxClient origin = this.origin(chat);
-            this.client.outbox().call(origin, StandardMethod.CHATS_SEND, parameters("chat", chat, "message",
-                    message, "content", content == null ? null : ChatMessage.encode(content)), ChatMessageView.class);
-            return message;
+            return this.sendWithHead(chat, head ->
+            {
+                ChatContent content = mentioning == null ? null : mentioning.withLogHead(head);
+                ChatMessage message = ChatMessage.create(chat.toString(), this.self(), type, target, replyTo, content, this.session());
+                // The same signed message (the same id) goes every time, so the chat keeps it once
+                this.client.outbox().call(this.origin(chat), StandardMethod.CHATS_SEND, parameters("chat", chat, "message",
+                        message, "content", content == null ? null : ChatMessage.encode(content)), ChatMessageView.class);
+                this.dropSentDraft(message);
+                return message;
+            });
         }
 
         PrivateChatView view = this.replayPrivate(chat, false);
+        ChatContent content = mentioning == null ? null : mentioning.withLogHead(this.privateSession(chat).getLogHead());
+        ChatMessage message = ChatMessage.create(chat.toString(), this.self(), type, target, replyTo, content, this.session());
         ChatCache cache = this.caches.get(chat.toString());
         String refusal = ChatRules.checkMessage(view.state().at(message.time()), message, content, cache == null ? null : cache.target(target), true);
         if(refusal != null)
@@ -3016,21 +3391,23 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             throw new SocialboxException(StandardError.FORBIDDEN, refusal);
         }
 
-        this.privateSession(chat).put(List.of(new ChatRecord(null, message, content)));
+        Standing standing = this.dueStanding(chat);
+        this.putContent(chat, new ChatRecord(null, message, content, standing, this.passBeside(chat, standing), null));
         if(type == ChatMessageType.MESSAGE)
         {
             ChatRules.Target answered = cache == null || replyTo == null ? null : cache.target(replyTo);
             this.notifyPrivate(chat, view.state(), message, content, answered == null ? null : answered.author());
         }
 
+        this.dropSentDraft(message);
         return message;
     }
 
     /**
-     * Notifies the members a private chat message mentions, and the author of the message it answers, with a sealed
-     * {@code inbox.notification} from this account to each. The origin never reads a private chat, so the sender's
-     * client tells them itself. Only current members are told, never this account; a member who blocked this account
-     * never receives it (its server drops it). Sent in the background; a notification that cannot be sent is a courtesy
+     * Alerts the devices of the members a private chat message mentions, and of the author of the message it answers, with a
+     * sealed {@code inbox.alert} from this account to each. The origin never reads a private chat, so the sender's
+     * client tells them itself. Only current members are told, never this account or a bot; a member who blocked this account
+     * never receives it (its server drops it). Sent in the background; an alert that cannot be sent is a courtesy
      * lost.
      */
     private void notifyPrivate(ChatAddress chat, ChatState state, ChatMessage message, ChatContent content, PeerAddress answered)
@@ -3046,58 +3423,47 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             notified.putIfAbsent(mentioned, NotificationCategory.CHAT_MENTION.getName());
         }
 
-        notified.keySet().removeIf(account -> account.equals(this.self()) || account.isHost() || switch(state.roleOf(account))
-        {
-            case OWNER, ADMIN, MEMBER -> false;
-            default -> true;
-        });
+        notified.keySet().removeIf(account -> account.equals(this.self()) || account.isHost() || account.isBot() || !isMember(state.roleOf(account)));
         if(notified.isEmpty())
         {
             return;
         }
 
-        String title = state.getSettings() == null || state.getSettings().title() == null ? "a private group" : state.getSettings().title();
+        String title = state.getSettings() == null ? null : state.getSettings().title();
         String text = content == null ? null : Markup.escape(NotificationContent.excerpt(content.text()));
         Hotlink link = Hotlink.item(chat, message.messageUuid());
-        UUID thread = NotificationContent.threadUuid(this.self(), chat.topic());
-        List<Map.Entry<PeerAddress, String>> targets = notified.entrySet().stream().limit(MAX_PRIVATE_NOTIFIED).toList();
+        Map<PeerAddress, NotificationContent> alerts = new LinkedHashMap<>();
+        notified.entrySet().stream().limit(MAX_PRIVATE_NOTIFIED).forEach(target -> alerts.put(target.getKey(), new NotificationContent(target.getValue(), title, text,
+                1, link, false, List.of(NotificationAction.open()))));
         Thread.ofVirtual().name("socialbox-chats-notify").start(() ->
         {
-            for(Map.Entry<PeerAddress, String> target : targets)
+            try
             {
-                boolean reply = NotificationCategory.CHAT_REPLY.getName().equals(target.getValue());
-                NotificationContent notification = new NotificationContent(
-                        target.getValue(), (reply ? "A reply in " : "You were mentioned in ") + title, text, 1, link, false,
-                        List.of(NotificationAction.open()));
-                try
-                {
-                    this.client.inbox().send(MailDraft.notification(List.of(target.getKey()), notification, thread));
-                }
-                catch(RuntimeException ignored)
-                {
-                    // Only a courtesy is lost, because the member still sees the message in the chat
-                }
+                this.client.inbox().sendAlerts(alerts, chat.alertThread(), account -> this.passTo(chat, account));
+            }
+            catch(RuntimeException ignored)
+            {
+                // Only a courtesy is lost, because the members still see the message in the chat
             }
         });
     }
 
     /**
-     * Returns the chat a genuine invitation or rekey message carries, for showing it before answering.
+     * Returns the chat a genuine invitation carries, for showing it before answering.
      *
      * @param message The opened message.
-     * @return The invitation, or null if the message is not a genuine chat invitation or rekey.
+     * @return The invitation, or null if the message is not a genuine chat invitation.
      */
     public ChatInvite readInvite(OpenedMessage message)
     {
-        InboxMessageType type = message.message().type();
-        if(type != InboxMessageType.CHAT_INVITE && type != InboxMessageType.CHAT_REKEY)
+        if(message.message().type() != InboxMessageType.CHAT_INVITE)
         {
             return null;
         }
 
         try
         {
-            return this.openInvite(message, type);
+            return this.openInvite(message, InboxMessageType.CHAT_INVITE);
         }
         catch(RuntimeException e)
         {
@@ -3117,7 +3483,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
-     * Returns whether a chat message of the inbox is applied without asking the user. New keys and declines always are,
+     * Returns whether a chat message of the inbox is applied without asking the user. Declines always are,
      * and so is a direct invitation from someone this account already chats with (their device lost the chat and starts
      * it again, so it continues the same conversation).
      *
@@ -3133,7 +3499,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         return switch(message.message().type())
         {
-            case CHAT_REKEY, CHAT_DECLINE -> true;
+            case CHAT_DECLINE -> true;
             case CHAT_INVITE ->
             {
                 ChatInvite invite = this.readInvite(message);
@@ -3210,11 +3576,6 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
                 this.declineInvite(message);
                 yield null;
-            }
-            case CHAT_REKEY ->
-            {
-                ChatAddress chat = this.acceptRekey(message);
-                yield chat == null ? null : chat.toString();
             }
             case CHAT_DECLINE ->
             {
