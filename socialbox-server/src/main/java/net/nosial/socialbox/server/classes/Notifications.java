@@ -5,9 +5,11 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
+import net.nosial.socialbox.objects.inbox.NotificationDetails;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.server.classes.stores.StoreQueue;
 import net.nosial.socialbox.server.classes.stores.TransientStore;
@@ -25,6 +27,7 @@ import java.util.function.UnaryOperator;
 public final class Notifications
 {
     private static final Object[] LOCKS = new Object[256];
+    private static final int MAX_ALERTED = 10;
     private static final Cache<String, Boolean> MUTES = Caffeine.newBuilder().maximumSize(500_000).expireAfterAccess(Duration.ofMinutes(30)).build();
     static final StoreQueue<NotificationThread> THREADS = TransientStore.queue("notification_threads", NotificationThread.class);
 
@@ -47,6 +50,7 @@ public final class Notifications
      * @param text The latest excerpt, may be null.
      * @param link What it is about, may be null.
      * @param actions The latest buttons.
+     * @param details The latest values of what happened, may be null.
      * @param version Bumped by every event, so a send does not drop events that came during it.
      * @param firstAt When the oldest unsent event happened.
      * @param dueAt When to send, 0 when nothing is waiting.
@@ -54,7 +58,7 @@ public final class Notifications
      * @param attempts Failed attempts of what is waiting.
      */
     public record NotificationThread(String topic, String category, int count, List<String> participants, String title, String text,
-                                     Hotlink link, List<NotificationAction> actions, long version, long firstAt, long dueAt, long lastSent,
+                                     Hotlink link, List<NotificationAction> actions, NotificationDetails details, long version, long firstAt, long dueAt, long lastSent,
                                      int attempts)
     {
     }
@@ -94,22 +98,25 @@ public final class Notifications
      * @param recipient The account to notify.
      * @param participants The accounts the event is about (the recipient itself is left out).
      * @param topic The calling function set's name of what the event is about.
-     * @param category What happened, in the function set's namespace (e.g. {@code boards.reply}).
-     * @param title A short title.
-     * @param text An excerpt in plain text, escaped into the notification's Basic markup; may be null.
+     * @param type What happened. Something in real time ({@link NotificationCategory#isAlert()}) goes out at once as an alert to
+     *             the account's devices, anything else after a delay as a notification for its mailbox.
+     * @param title The name of what it is about, as people gave it. Nothing here is a sentence of this server.
+     * @param text An excerpt of what someone wrote in plain text, escaped into the notification's Basic markup; may be null.
      * @param link What it is about, may be null.
      * @param actions The buttons, may be empty.
+     * @param details The values of what happened, null if the category says it all.
      */
-    public static void notify(PeerAddress recipient, List<PeerAddress> participants, String topic, String category, String title, String text, Hotlink link, List<NotificationAction> actions)
+    public static void notify(PeerAddress recipient, List<PeerAddress> participants, String topic, NotificationCategory type, String title, String text, Hotlink link, List<NotificationAction> actions,
+                              NotificationDetails details)
     {
         if(recipient == null || recipient.isHost() || topic == null || topic.isBlank() || topic.length() > NotificationContent.MAX_TOPIC ||
-                category == null || category.length() > NotificationContent.MAX_CATEGORY)
+                type == null)
         {
             return;
         }
 
         UUID threadUuid = threadUuid(topic);
-        if(isMuted(recipient, threadUuid))
+        if(type.isUnsubscribable() && isMuted(recipient, threadUuid))
         {
             return;
         }
@@ -117,29 +124,70 @@ public final class Notifications
         List<NotificationAction> buttons = actions == null ? List.of() : actions.stream().limit(NotificationContent.MAX_ACTIONS).toList();
         List<PeerAddress> others = participants == null ? List.of() : participants.stream().filter(participant -> participant != null &&
                 !participant.isHost() && !participant.equals(recipient)).toList();
-        String shortTitle = NotificationContent.shorten(title == null ? "" : title, NotificationContent.MAX_TITLE);
+        String shortTitle = title == null ? null : NotificationContent.shorten(title, NotificationContent.MAX_TITLE);
         String shortText = text == null ? null : Markup.escape(NotificationContent.shorten(text, NotificationContent.MAX_TEXT / 6));
         long now = System.currentTimeMillis();
-        long delay = Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_DELAY);
-        long window = Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_WINDOW);
-        int maxParticipants = (int) Configuration.getLimitsConfiguration().get(ProtocolConstant.MAX_ALIASES);
+        String category = type.getName();
+        long delay = type.isAlert() ? 0 : Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_DELAY);
+        long window = window(category);
+        int maxParticipants = type.isAlert() ? MAX_ALERTED : (int) Configuration.getLimitsConfiguration().get(ProtocolConstant.MAX_ALIASES);
 
         update(recipient, threadUuid, thread ->
         {
             if(thread == null)
             {
-                return new NotificationThread(topic, category, 1, merge(List.of(), others, maxParticipants), shortTitle, shortText, link, buttons, 1, now,
+                // Versions start at the current time, so a thread that was dropped and begins again never takes the sealed
+                // delivery of its earlier life for its own
+                return new NotificationThread(topic, category, 1, merge(List.of(), others, maxParticipants), shortTitle, shortText, link, buttons, details, now, now,
                         now + delay, 0, 0);
             }
 
             boolean pending = thread.dueAt() != 0;
             long due = pending ? thread.dueAt() : Math.max(now + delay, thread.lastSent() + window);
             return new NotificationThread(topic, category, thread.count() + 1, merge(thread.participants(), others, maxParticipants), shortTitle,
-                    shortText, link, buttons, thread.version() + 1, pending ? thread.firstAt() : now, due, thread.lastSent(),
+                    shortText, link, buttons, details, thread.version() + 1, pending ? thread.firstAt() : now, due, thread.lastSent(),
                     pending ? thread.attempts() : 0);
         });
+        if(type.isAlert())
+        {
+            Notifier.wake();
+        }
     }
 
+    /**
+     * Returns the window of time after which a notification thread is sent, depending on whether it is an alert or not.
+     *
+     * @param category The category.
+     * @return The window (ms).
+     */
+    static long window(String category)
+    {
+        return Configuration.getLimitsConfiguration().get(isAlert(category) ? ServerLimit.ALERTS_WINDOW : ServerLimit.NOTIFICATIONS_WINDOW);
+    }
+
+    /**
+     * Returns whether a category is an alert, which goes out at once to the account's devices instead of after a delay to its mailbox.
+     *
+     * @param category The category.
+     * @return True if it is an alert.
+     */
+    static boolean isAlert(String category)
+    {
+        NotificationCategory type = NotificationCategory.of(category);
+        return type != null && type.isAlert();
+    }
+
+    /**
+     * Returns whether a category is unsubscribable, which an account can mute to stop notifications of it.
+     *
+     * @param category The category.
+     * @return True if it is unsubscribable.
+     */
+    static boolean isUnsubscribable(String category)
+    {
+        NotificationCategory type = NotificationCategory.of(category);
+        return type == null || type.isUnsubscribable();
+    }
     /**
      * Unsubscribes an account from notification threads of this server, or subscribes it again. Unsubscribing also
      * drops what was waiting to be sent.
@@ -158,7 +206,7 @@ public final class Notifications
                 DatabaseConnection.update("INSERT IGNORE INTO notification_mutes (address, thread_uuid, created) VALUES (?, ?, ?)", address.toString(),
                         threadUuid, now);
                 MUTES.put(address + "|" + threadUuid, Boolean.TRUE);
-                update(address, threadUuid, thread -> null);
+                update(address, threadUuid, thread -> thread != null && isUnsubscribable(thread.category()) ? null : thread);
             }
             else
             {
@@ -238,6 +286,18 @@ public final class Notifications
     }
 
     /**
+     * Forgets the cached mutes of an address whose account is gone ({@code Federation}).
+     *
+     * @param address The address.
+     */
+    public static void forget(PeerAddress address)
+    {
+        String prefix = address + "|";
+        MUTES.asMap().keySet().removeIf(key -> key.startsWith(prefix));
+        THREADS.drop(address.toString());
+    }
+
+    /**
      * Loads in batches whether accounts unsubscribed from a topic's thread, so notifying every watcher of a busy post
      * costs a query per thousand watchers instead of one per watcher. Cached values are kept because they are newer.
      *
@@ -278,17 +338,16 @@ public final class Notifications
     public static int purge()
     {
         long now = System.currentTimeMillis();
-        long window = Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_WINDOW);
         int purged = 0;
         for(String owner : THREADS.owners())
         {
             for(StoreQueue.Item<NotificationThread> item : THREADS.list(owner))
             {
-                if(item.value().dueAt() == 0 && item.value().lastSent() < now - window)
+                if(item.value().dueAt() == 0 && item.value().lastSent() < now - window(item.value().category()))
                 {
                     PeerAddress recipient = PeerAddress.parse(owner);
                     UUID threadUuid = UUID.fromString(item.key());
-                    update(recipient, threadUuid, thread -> thread != null && thread.dueAt() == 0 && thread.lastSent() < now - window ? null : thread);
+                    update(recipient, threadUuid, thread -> thread != null && thread.dueAt() == 0 && thread.lastSent() < now - window(thread.category()) ? null : thread);
                     purged++;
                 }
             }
