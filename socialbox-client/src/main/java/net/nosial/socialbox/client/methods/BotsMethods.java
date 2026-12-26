@@ -13,6 +13,11 @@ import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotInfo;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.bots.BotProfile;
+import net.nosial.socialbox.objects.bots.BotRequirements;
+import net.nosial.socialbox.objects.Picture;
+import net.nosial.socialbox.classes.Pictures;
+import net.nosial.socialbox.enums.PictureProblem;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
@@ -87,6 +92,37 @@ public final class BotsMethods extends AbstractMethods
     public BotProfile setCommands(PeerAddress bot, List<BotCommand> commands)
     {
         return this.call(StandardMethod.BOTS_SET_COMMANDS, parameters("bot", bot, "commands", commands), BotProfile.class);
+    }
+
+    /**
+     * Sets what a bot asks for; its owner or the bot itself may. It gives the bot nothing. Clients offer it when the bot
+     * is added to a space or trusted.
+     *
+     * @param bot The bot.
+     * @param requirements The space permissions and trust scopes it asks for.
+     * @return The bot's profile.
+     */
+    public BotProfile setRequirements(PeerAddress bot, BotRequirements requirements)
+    {
+        return this.call(StandardMethod.BOTS_SET_REQUIREMENTS, parameters("bot", bot, "requirements", requirements), BotProfile.class);
+    }
+
+    /**
+     * Keeps a picture this bot shows with an alias. The same image gives the same picture, so it may be put again.
+     *
+     * @param image A prepared still, a bare square JPEG XL codestream of at most 256 pixels and 32 KiB.
+     * @return The picture, for {@link net.nosial.socialbox.objects.Alias#withPicture}.
+     * @throws SocialboxException With PICTURE_INVALID if the image breaks a rule (its header is checked before it is sent).
+     */
+    public Picture putPicture(byte[] image)
+    {
+        PictureProblem problem = Pictures.checkAliasImage(image);
+        if(problem != null)
+        {
+            throw PicturesMethods.refusal(problem);
+        }
+
+        return this.call(StandardMethod.BOTS_PUT_PICTURE, parameters("image", image), Picture.class);
     }
 
     /**
