@@ -24,12 +24,14 @@ import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotInfo;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.bots.BotProfile;
+import net.nosial.socialbox.objects.bots.BotRequirements;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.server.classes.AccountErasure;
 import net.nosial.socialbox.server.classes.BotPolicy;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.ProfileNotices;
 import net.nosial.socialbox.server.classes.Locks;
 import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.classes.Spaces;
@@ -58,7 +60,7 @@ public final class BotManager
 
     private static final Logger log = LoggerFactory.getLogger(BotManager.class);
 
-    private record Row(UUID bot, UUID owner, String accountKey, Set<BotFeature> enabled, List<BotCommand> commands, long created)
+    private record Row(UUID bot, UUID owner, String accountKey, Set<BotFeature> enabled, List<BotCommand> commands, BotRequirements requirements, long created)
     {
     }
 
@@ -188,6 +190,7 @@ public final class BotManager
         DatabaseConnection.update("UPDATE bots SET enabled=? WHERE bot_account_uuid=?", names(enabled == null ? Set.of() : Set.copyOf(enabled)),
                 row.bot().toString());
         BotPolicy.invalidate(row.bot());
+        ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
         return info(row(row.bot()));
     }
 
@@ -201,13 +204,7 @@ public final class BotManager
      */
     public static BotProfile setCommands(AccountRow caller, PeerAddress bot, List<BotCommand> commands)
     {
-        AccountRow peer = AccountManager.getAccountByUsername(bot.username());
-        Row row = peer == null ? null : row(peer.uuid());
-        if(row == null || !(Objects.equals(row.owner(), uuidOf(caller)) || row.bot().equals(uuidOf(caller))))
-        {
-            throw new SocialboxException(StandardError.NOT_FOUND, ERROR_NOT_FOUND);
-        }
-
+        Row row = described(caller, bot);
         List<BotCommand> list = commands == null ? List.of() : commands;
         if(list.size() > 100 || list.stream().anyMatch(command -> command == null || !command.isWellFormed()) ||
                 list.stream().map(BotCommand::command).distinct().count() != list.size())
@@ -216,7 +213,44 @@ public final class BotManager
         }
 
         DatabaseConnection.update("UPDATE bots SET commands=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, list), row.bot().toString());
+        ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
         return profile(row.bot());
+    }
+
+    /**
+     * Sets what a bot asks for, as its owner or the bot itself. It gives the bot nothing.
+     *
+     * @param caller The calling account, null for the server itself.
+     * @param bot The bot.
+     * @param requirements The permissions and scopes it asks for.
+     * @return The bot's profile.
+     */
+    public static BotProfile setRequirements(AccountRow caller, PeerAddress bot, BotRequirements requirements)
+    {
+        Row row = described(caller, bot);
+        if(!requirements.isWellFormed())
+        {
+            throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Requirements name known permissions and well formed scopes, each once");
+        }
+
+        DatabaseConnection.update("UPDATE bots SET requirements=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, requirements), row.bot().toString());
+        ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
+        return profile(row.bot());
+    }
+
+    /**
+     * Returns the row of a bot whose public description the caller may change, which its owner and the bot itself may.
+     */
+    private static Row described(AccountRow caller, PeerAddress bot)
+    {
+        AccountRow peer = ServerIdentity.isLocal(bot) ? AccountManager.getAccountByUsername(bot.username()) : null;
+        Row row = peer == null ? null : row(peer.uuid());
+        if(row == null || !(Objects.equals(row.owner(), uuidOf(caller)) || row.bot().equals(uuidOf(caller))))
+        {
+            throw new SocialboxException(StandardError.NOT_FOUND, ERROR_NOT_FOUND);
+        }
+
+        return row;
     }
 
     /**
@@ -436,7 +470,7 @@ public final class BotManager
     public static BotProfile profile(UUID botUuid)
     {
         Row row = row(botUuid);
-        return row == null ? null : new BotProfile(List.copyOf(effective(row)), row.commands(), BotProfile.CUSTODY_SERVER);
+        return row == null ? null : new BotProfile(List.copyOf(effective(row)), row.commands(), BotProfile.CUSTODY_SERVER, row.requirements());
     }
 
     /**
@@ -570,7 +604,7 @@ public final class BotManager
         AccountRow peer = AccountManager.getAccount(row.bot());
         AccountState state = AccountLogManager.getState(peer);
         return new BotInfo(peer.getAddress(), List.copyOf(row.enabled()), List.copyOf(effective(row)), row.commands(),
-                state.getActiveSessions().stream().map(AccountSession::signingKey).toList(), row.created());
+                state.getActiveSessions().stream().map(AccountSession::signingKey).toList(), row.created(), row.requirements());
     }
 
     /**
@@ -617,7 +651,9 @@ public final class BotManager
 
         byte[] commands = resultSet.getBytes("commands");
         List<BotCommand> list = commands == null ? List.of() : Arrays.asList(Codec.decode(Encoding.MSGPACK, commands, BotCommand[].class));
+        byte[] requirements = resultSet.getBytes("requirements");
         return new Row(DatabaseConnection.uuid(resultSet, "bot_account_uuid"), DatabaseConnection.uuid(resultSet, "owner_account_uuid"),
-                resultSet.getString("account_key"), features, List.copyOf(list), resultSet.getLong("created"));
+                resultSet.getString("account_key"), features, List.copyOf(list), requirements == null ? BotRequirements.NONE :
+                Codec.decode(Encoding.MSGPACK, requirements, BotRequirements.class), resultSet.getLong("created"));
     }
 }
