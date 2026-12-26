@@ -7,6 +7,7 @@ import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.classes.managers.DirectChatManager;
 import net.nosial.socialbox.server.classes.managers.InboxManager;
+import net.nosial.socialbox.server.classes.managers.PictureManager;
 import net.nosial.socialbox.server.classes.managers.SyncManager;
 
 import java.util.ArrayList;
@@ -50,6 +51,12 @@ public final class Usage
         if(enabled(FunctionSet.CHATS))
         {
             entries.add(new UsageEntry("direct", DirectChatManager.bytes(accountUuid), limits.get(ServerLimit.CHATS_RELAY_MAX_BYTES), 0, 0));
+        }
+
+        if(address != null && address.isBot())
+        {
+            long[] pictures = PictureManager.aliasUsage(address);
+            entries.add(new UsageEntry("pictures", pictures[1], limits.get(ServerLimit.BOTS_MAX_PICTURE_BYTES), pictures[0], 0));
         }
 
         entries.addAll(owned(address));
