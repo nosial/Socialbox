@@ -2,15 +2,19 @@ package net.nosial.socialbox.client.classes;
 
 import net.nosial.socialbox.classes.BoardRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceReplay;
+import net.nosial.socialbox.enums.AuthorStatus;
+import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.enums.boards.BoardItemType;
 import net.nosial.socialbox.enums.boards.BoardType;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.boards.BoardContent;
 import net.nosial.socialbox.objects.boards.BoardEntry;
 import net.nosial.socialbox.objects.boards.BoardItem;
@@ -25,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 
 public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, BoardEntry, BoardState>
 {
@@ -34,13 +39,26 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
     private final Map<String, Map<PeerAddress, BoardVote>> votes = new HashMap<>();
 
     /**
-     * Creates the replay of a private board.
+     * Creates the replay of a private board that checks every entry's signer.
      *
      * @param board The board.
      * @param signers Tells genuine signers.
      */
     public PrivateBoardReplay(BoardAddress board, Signers signers)
     {
+        this(board, signers, () -> -1);
+    }
+
+    /**
+     * Creates the replay of a private board.
+     *
+     * @param board The board.
+     * @param signers Tells genuine signers.
+     * @param pinned The seq of the head this account pinned, -1 for none.
+     */
+    public PrivateBoardReplay(BoardAddress board, Signers signers, LongSupplier pinned)
+    {
+        super(pinned);
         this.board = board;
         this.signers = signers;
     }
@@ -72,7 +90,7 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
             boolean removed = state.isRemoved(view.item().itemUuid());
             views.add(new BoardItemView(view.item(), removed ? null : view.content(), view.edit(), up - down, up, down,
                     view.item().itemUuid() == null ? 0 : comments.getOrDefault(String.valueOf(view.item().itemUuid()), 0L), view.depth(),
-                    state.isPinned(view.item().itemUuid()), state.isLocked(view.item().itemUuid()), removed, view.deleted(), view.modseq(), view.withheld()));
+                    state.isPinned(view.item().itemUuid()), state.isLocked(view.item().itemUuid()), removed, view.deleted(), view.modseq(), view.withheld()).withAuthor(view.author()));
         }
 
         return views;
@@ -130,22 +148,27 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
     protected UUID writtenUuid(BoardRecord record)
     {
         BoardItem item = record.item();
-        return item != null && (item.type() == BoardItemType.POST || item.type() == BoardItemType.COMMENT || item.type() == BoardItemType.FILE) &&
+        return item != null && (item.type() == BoardItemType.POST || item.type() == BoardItemType.COMMENT) &&
                 item.verifySignature() ? item.itemUuid() : null;
     }
 
     @Override
-    protected BoardState apply(BoardState state, BoardEntry entry, BoardRecord target)
+    protected BoardState take(BoardState state, BoardEntry entry, BoardRecord target, boolean checkSigner)
     {
         try
         {
             // Entries acting on an item must name the item's real author, so moderation respects ranks
             BoardItem item = target == null ? null : target.item();
             String refusal = BoardRules.checkItemEntry(entry, item == null ? null : new BoardRules.Target(item.author(), item.type(), false));
-            if(refusal == null && this.signers.isGenuine(entry.actor(), entry.signer(), entry.time()))
+            if(refusal == null && (!checkSigner || this.isSigned(this.signers, entry)))
             {
                 return state.apply(entry);
             }
+        }
+        catch(TransportException e)
+        {
+            // This is not a verdict on the entry, so the replay stops here instead of letting a racing entry take its seq
+            throw e;
         }
         catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException ignored)
         {
@@ -156,8 +179,14 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
     }
 
     @Override
-    protected void applied(BoardEntry entry, BoardState before)
+    protected void applied(BoardEntry entry, long modseq, BoardState before)
     {
+    }
+
+    @Override
+    protected SignedInterface signed(BoardRecord record)
+    {
+        return record.entry() != null ? record.entry() : record.item() != null ? record.item() : record.vote();
     }
 
     @Override
@@ -176,27 +205,38 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
         if(record.item() != null)
         {
             BoardItem item = record.item();
-            return item.board().equals(this.board) && item.verifySignature() && this.signers.isGenuine(item.author(), item.signer(), item.time()) ?
-                    new Mark<>(opened, item.author(), item.time()) : null;
+            return item.board().equals(this.board) && item.verifySignature() ? this.mark(opened, item.author(), item.signer(), item.time()) : null;
         }
 
         BoardVote vote = record.vote();
-        return vote != null && vote.board().equals(this.board) && vote.verifySignature() && this.signers.isGenuine(vote.voter(), vote.signer(),
-                vote.time()) ? new Mark<>(opened, vote.voter(), vote.time()) : null;
+        return vote != null && vote.board().equals(this.board) && vote.verifySignature() ? this.mark(opened, vote.voter(), vote.signer(), vote.time()) : null;
+    }
+
+    private Mark<BoardRecord> mark(PrivateSpaceSession.Opened<BoardRecord> opened, PeerAddress author, TypedKey signer, long time)
+    {
+        AuthorStatus status = this.signers.statusOf(author, signer, time, this.standingsOf(signer));
+        BoardRecord record = opened.record();
+        if(record.item() != null && record.content() != null)
+        {
+            status = this.witnessed(author, status, record.content().logHead());
+        }
+
+        return status == null ? null : new Mark<>(opened, author, time, status);
     }
 
     @Override
-    protected void fold(BoardState state, PrivateSpaceSession.Opened<BoardRecord> opened, boolean timely)
+    protected void fold(BoardState state, Mark<BoardRecord> mark, boolean timely)
     {
-        BoardRecord record = opened.record();
-        if(!timely)
+        BoardRecord record = mark.opened().record();
+        boolean added = record.item() != null && (record.item().type() == BoardItemType.POST || record.item().type() == BoardItemType.COMMENT);
+        if(!timely || (!mark.status().isProven() && !added))
         {
             return;
         }
 
         if(record.item() != null)
         {
-            this.applyItem(state, record, opened.modseq());
+            this.applyItem(state, record, mark.opened().modseq(), mark.status());
         }
         else if(BoardRules.canVote(state.at(record.vote().time()), record.vote().voter()))
         {
@@ -218,8 +258,9 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
      * @param state The board state used to evaluate rules for the item.
      * @param record The board record containing the item and its optional content.
      * @param modseq The modification sequence assigned to the resulting item view.
+     * @param status What is known of the item's author.
      */
-    private void applyItem(BoardState state, BoardRecord record, long modseq)
+    private void applyItem(BoardState state, BoardRecord record, long modseq, AuthorStatus status)
     {
         BoardItem item = record.item();
         BoardContent content = record.content();
@@ -250,10 +291,10 @@ public final class PrivateBoardReplay extends AbstractSpaceReplay<BoardRecord, B
 
         switch(item.type())
         {
-            case POST, FILE -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, 0, false, false, false, false, modseq, false));
-            case COMMENT -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, target.depth() + 1, false, false, false, false, modseq, false));
-            case EDIT -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), content, item, 0, 0, 0, 0, target.depth(), false, false, false, false, modseq, false));
-            case DELETE -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), null, item, 0, 0, 0, 0, target.depth(), false, false, false, true, modseq, false));
+            case POST -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, 0, false, false, false, false, modseq, false, status));
+            case COMMENT -> this.items.putIfAbsent(String.valueOf(item.itemUuid()), new BoardItemView(item, content, null, 0, 0, 0, 0, target.depth() + 1, false, false, false, false, modseq, false, status));
+            case EDIT -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), content, item, 0, 0, 0, 0, target.depth(), false, false, false, false, modseq, false, AuthorStatus.weaker(target.author(), status)));
+            case DELETE -> this.items.put(String.valueOf(item.parentUuid()), new BoardItemView(target.item(), null, item, 0, 0, 0, 0, target.depth(), false, false, false, true, modseq, false, target.author()));
             default ->
             {
             }
