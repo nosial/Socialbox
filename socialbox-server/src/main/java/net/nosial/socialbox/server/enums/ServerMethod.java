@@ -40,6 +40,8 @@ import net.nosial.socialbox.server.methods.bots.BotsCreate;
 import net.nosial.socialbox.server.methods.bots.BotsDelete;
 import net.nosial.socialbox.server.methods.bots.BotsGet;
 import net.nosial.socialbox.server.methods.bots.BotsPress;
+import net.nosial.socialbox.server.methods.bots.BotsPutPicture;
+import net.nosial.socialbox.server.methods.bots.BotsSetRequirements;
 import net.nosial.socialbox.server.methods.bots.BotsIssueKey;
 import net.nosial.socialbox.server.methods.bots.BotsList;
 import net.nosial.socialbox.server.methods.bots.BotsRevokeKey;
@@ -357,6 +359,8 @@ public enum ServerMethod
     BOTS_ISSUE_KEY(BotsIssueKey.class),
     BOTS_REVOKE_KEY(BotsRevokeKey.class),
     BOTS_PRESS(BotsPress.class),
+    BOTS_SET_REQUIREMENTS(BotsSetRequirements.class),
+    BOTS_PUT_PICTURE(BotsPutPicture.class),
     BOTS_DELETE(BotsDelete.class),
     MANAGEMENT_GET_SERVER(ManagementGetServer.class),
     MANAGEMENT_LIST_ACCOUNTS(ManagementListAccounts.class),
