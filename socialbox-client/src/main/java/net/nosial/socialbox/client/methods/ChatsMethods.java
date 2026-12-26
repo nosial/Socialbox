@@ -3377,21 +3377,24 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     @Override
-    protected ChatState appendGovernance(ChatAddress chat, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
+    protected ChatState appendGovernance(ChatAddress chat, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until, byte[] secret)
     {
-        return this.appendPrivate(chat, ChatEntryType.valueOf(type), target, role, permissions, null, null, until);
+        return this.appendPrivate(chat, ChatEntryType.valueOf(type), target, role, permissions, null, null, until, secret);
+    }
+
+    @Override
+    protected ChatRecord rekeyRecord(ChatAddress chat, SpaceState<?, ?, ?> state, byte[] epochKeys)
+    {
+        ChatEntry entry = ChatEntry.create(chat, (ChatState) state, ChatEntryType.REKEY, this.self(), null, null, null, null, null, 0, epochKeys, this.session());
+        ((ChatState) state).apply(entry);
+        Standing standing = this.client.getOwnStanding();
+        return new ChatRecord(entry, null, null, standing, this.passBeside(chat, standing), null);
     }
 
     @Override
     protected void appendPublic(ChatAddress chat, String type, PeerAddress target, SpaceRole role, List<SpacePermission> permissions, long until)
     {
         this.append(chat, ChatEntryType.valueOf(type), target, role, permissions, null, null, until);
-    }
-
-    @Override
-    protected InboxMessageType rekeyType()
-    {
-        return InboxMessageType.CHAT_REKEY;
     }
 
     @Override
