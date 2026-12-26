@@ -16,6 +16,7 @@ import java.util.Set;
 public final class SpaceRoles
 {
     private static final Set<SpacePermission> PRIVATE_MEMBER = EnumSet.of(SpacePermission.MODERATE, SpacePermission.PIN);
+    private static final String BOT_MEMBER = "A bot takes part only as an administrator";
 
     /**
      * Returns whether an account has a permission, the owner has all of them, administrators those given, and members
@@ -89,6 +90,20 @@ public final class SpaceRoles
     }
 
     /**
+     * Returns whether a bot may read a space, which it does only as one of its administrators, or to accept its
+     * invitation as one.
+     *
+     * @param state The space.
+     * @param bot The bot.
+     * @return True if it may read.
+     */
+    public static boolean mayBotRead(SpaceStateInterface state, PeerAddress bot)
+    {
+        SpaceInvitation invitation = state.getInvitation(bot);
+        return state.roleOf(bot) == SpaceRole.ADMIN || (invitation != null && invitation.isAdmin());
+    }
+
+    /**
      * Decides a role change, roles are administrator, member or visitor (the owner role moves only by transfer).
      *
      * @param state The space before the change.
@@ -108,6 +123,11 @@ public final class SpaceRoles
         if(target.equals(actor))
         {
             return "Nobody changes their own role";
+        }
+
+        if(role == SpaceRole.MEMBER && target.isBot())
+        {
+            return BOT_MEMBER;
         }
 
         SpaceRole actorRole = state.roleOf(actor);
@@ -307,8 +327,8 @@ public final class SpaceRoles
     /**
      * Decides an invitation, whoever manages members invites a visitor (inviting an account that is still invited
      * renews, or changes, its invitation). An invitation may offer the administrator role, with permissions the
-     * inviter could grant by promoting ({@link #checkGrant}). Whoever manages members adds a bot too, to public spaces
-     * only.
+     * inviter could grant by promoting ({@link #checkGrant}). A bot is only ever invited as an administrator, to public
+     * spaces.
      *
      * @param state The space.
      * @param actor The inviting account.
@@ -338,11 +358,14 @@ public final class SpaceRoles
         SpaceRole targetRole = state.roleOf(target);
         if(target.isBot())
         {
-            // Bots are added to existing public spaces by whoever manages members (checked below), never to private
-            // spaces, whose content they could carry out
             if(state.isPrivate())
             {
                 return "Bots never join private spaces";
+            }
+
+            if(role != SpaceRole.ADMIN)
+            {
+                return BOT_MEMBER;
             }
         }
 
