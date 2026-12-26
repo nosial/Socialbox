@@ -199,7 +199,6 @@ import net.nosial.socialbox.server.methods.verification.VerificationAuthenticate
 import net.nosial.socialbox.server.methods.verification.VerificationAuthenticatePassword;
 import net.nosial.socialbox.server.methods.verification.VerificationSolveProofOfWork;
 
-
 public enum ServerMethod
 {
     PING(Ping.class),
