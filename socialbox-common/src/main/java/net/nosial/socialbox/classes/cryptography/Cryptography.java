@@ -78,6 +78,19 @@ public final class Cryptography
     }
 
     /**
+     * Returns the safety code people compare to check an account or a new device, the first 128 bits of the hash of its text in
+     * upper-case hexadecimal groups of four.
+     *
+     * @param text The text form of the account id, or of the key of a device being linked.
+     * @return The code.
+     */
+    public static String safetyCode(String text)
+    {
+        String hex = HexFormat.of().withUpperCase().formatHex(hash(text.getBytes(StandardCharsets.UTF_8)), 0, 16);
+        return hex.replaceAll("(.{4})(?!$)", "$1 ");
+    }
+
+    /**
      * Generates a new random ML-DSA-65 key pair.
      *
      * @return The key pair.
