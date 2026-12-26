@@ -40,7 +40,7 @@ public final class AccountsGetStanding implements MethodInterface<CoreMethods.Ac
         }
 
         AccountRow peer = parameters.peer().isHost() ? null : AccountManager.getAccountByUsername(parameters.peer().username());
-        boolean visible = peer != null && Reach.of(context, peer, parameters.pass(), parameters.known(), parameters.sessionKey()).includes(Reach.Access.KEYS)
+        boolean visible = peer != null && Reach.of(context.getSession(), peer, parameters.pass(), parameters.known(), parameters.sessionKey()).includes(Reach.Access.KEYS)
                 && (parameters.sessionKey() == null || AccountLogManager.getState(peer).getSession(parameters.sessionKey()) != null);
         return Federation.issueStanding(parameters.peer(), parameters.sessionKey(), visible);
     }
