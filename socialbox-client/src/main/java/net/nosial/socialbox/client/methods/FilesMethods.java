@@ -1,9 +1,17 @@
 package net.nosial.socialbox.client.methods;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.HexFormat;
+import java.io.InputStream;
+import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.files.SocialboxFileFormat;
+import net.nosial.socialbox.files.Blobs;
+import net.nosial.socialbox.interfaces.FileKey;
+import net.nosial.socialbox.client.classes.FileStream;
 import net.nosial.socialbox.client.classes.Retries;
+import net.nosial.socialbox.enums.shareables.MediaType;
 import net.nosial.socialbox.exceptions.CryptographyException;
 
-import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.classes.Uuids;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.cryptography.FileCryptography;
@@ -16,6 +24,7 @@ import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.files.FileStatus;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -47,6 +56,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -72,7 +86,15 @@ public final class FilesMethods extends AbstractMethods
     public static final String FOLDERS = FunctionSet.FILES.collection("folders");
     private static final int MAX_ATTEMPTS = 5;
     private volatile DataTransferClient data;
-    private volatile Function<FileEntry, Path> keeper;
+    private static final String COPY_MIME = SocialboxFileFormat.OBJECT_PREFIX + "file-copy";
+    private static final String COPY_BLOB = "file";
+    private static final long KEEP_RETRY = 600_000L;
+    private final Object keepLock = new Object();
+    private final AtomicBoolean keeping = new AtomicBoolean();
+    private volatile Path keeper;
+    private volatile boolean complete;
+    private volatile long keptHead = -1;
+    private volatile long keptAt;
 
     /**
      * Creates the method group.
@@ -210,7 +232,7 @@ public final class FilesMethods extends AbstractMethods
     }
 
     /**
-     * Grants peers access to download a file.
+     * Grants peers access to download a file, also those it was taken back from before.
      *
      * @param fileUuid The file.
      * @param grantees The peers.
@@ -218,11 +240,12 @@ public final class FilesMethods extends AbstractMethods
      */
     public boolean grant(UUID fileUuid, Collection<PeerAddress> grantees)
     {
+        this.refuse(fileUuid, grantees, false);
         return this.callBoolean(StandardMethod.FILES_GRANT, parameters("file_uuid", fileUuid, "grantees", List.copyOf(grantees)));
     }
 
     /**
-     * Revokes peers' access to a file.
+     * Revokes peers' access to a file. They are not granted it again by asking a keeper for the file ({@link #answerRequests}).
      *
      * @param fileUuid The file.
      * @param grantees The peers.
@@ -230,7 +253,51 @@ public final class FilesMethods extends AbstractMethods
      */
     public boolean revoke(UUID fileUuid, Collection<PeerAddress> grantees)
     {
+        // Noted first, so no keeper grants it again meanwhile
+        this.refuse(fileUuid, grantees, true);
         return this.callBoolean(StandardMethod.FILES_REVOKE, parameters("file_uuid", fileUuid, "grantees", List.copyOf(grantees)));
+    }
+
+    /**
+     * Keeps a file's grant revocation list in the local history, so a device that sees a record can verify it against
+     * the list. The server is asked for the whole list, which is checked against the pinned head and applied to the
+     * local history. The history is used to check a record's signature and time, and to keep the list available offline.
+     *
+     * @param fileUuid The file.
+     * @param peers The peers.
+     * @param refused Whether the peers are refused.
+     */
+    private void refuse(UUID fileUuid, Collection<PeerAddress> peers, boolean refused)
+    {
+        PeerAddress self = this.client.getAddress();
+
+        // The entries are at home, and another server holds none of the account's own files
+        if(self == null || !self.domain().equals(this.client.getDomain()))
+        {
+            return;
+        }
+
+        FileEntry entry = this.getEntry(self.domain(), fileUuid);
+        if(entry == null || (refused ? entry.refused().containsAll(peers) : entry.refused().stream().noneMatch(peers::contains)))
+        {
+            return;
+        }
+
+        this.changeEntry(entry, current ->
+        {
+            Set<PeerAddress> changed = new LinkedHashSet<>(current.refused());
+            if(refused)
+            {
+                changed.addAll(peers);
+            }
+            else
+            {
+                changed.removeAll(peers);
+            }
+
+            return new FileEntry(current.reference(), current.folderUuid(), current.media(), current.trashed(), current.starred(), current.created(), current.modified(),
+                    List.copyOf(changed));
+        });
     }
 
     /**
@@ -283,13 +350,14 @@ public final class FilesMethods extends AbstractMethods
             throw new UncheckedIOException(e);
         }
 
-        int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
+        int chunkSize = FileCryptography.chooseChunkSize(size, mediaType(contentType));
+        FileCryptography.Digest digest = FileCryptography.digest(source, chunkSize);
         FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), null);
-        FileReference reference = new FileReference(this.client.requireAddress().toString(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
+        FileReference reference = new FileReference(this.client.requireAddress().toString(), upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize, digest.hash());
         long now = System.currentTimeMillis();
         FileEntry entry = FileEntry.of(reference, folderUuid, now);
         this.putEntry(entry);
-        this.transferChunks(reference, source, upload, listener);
+        this.transferChunks(reference, source, digest.last(), upload, listener);
         this.complete(reference.fileUuid());
         return entry;
     }
@@ -327,6 +395,26 @@ public final class FilesMethods extends AbstractMethods
     public FileReference uploadToContainer(Path source, String name, String contentType, String container, Supplier<byte[]> proof,
                                            TransferListenerInterface listener)
     {
+        return this.uploadToContainer(source, name, contentType, mediaType(contentType), container, proof, listener);
+    }
+
+    /**
+     * Encrypts and uploads a file into a function set's container like
+     * {@link #uploadToContainer(Path, String, String, String, Supplier, TransferListenerInterface)}, as the media it will
+     * be shared as. Its chunk size follows the media, so a voice note uses the smallest chunks and starts playing at once.
+     *
+     * @param source The file to upload.
+     * @param name The file name.
+     * @param contentType The media type.
+     * @param media What the file will be shared as, null for a plain file.
+     * @param container The container.
+     * @param proof Makes the container's proof for filesCreate, null for containers that need none.
+     * @param listener Told the progress, null for none.
+     * @return The uploaded file.
+     */
+    public FileReference uploadToContainer(Path source, String name, String contentType, MediaType media, String container, Supplier<byte[]> proof,
+                                           TransferListenerInterface listener)
+    {
         long size;
         try
         {
@@ -337,11 +425,12 @@ public final class FilesMethods extends AbstractMethods
             throw new UncheckedIOException(e);
         }
 
-        int chunkSize = (int) ProtocolConstant.FILES_CHUNK_SIZE.getValue();
+        int chunkSize = FileCryptography.chooseChunkSize(size, media);
+        FileCryptography.Digest digest = FileCryptography.digest(source, chunkSize);
         FileUpload upload = this.create(chunkSize, FileCryptography.chunkCount(size, chunkSize), FileCryptography.finalChunkSealedSize(size, chunkSize), container, proof == null ? null : proof.get());
         String location = container != null && container.indexOf('@') > 0 ? container : this.client.requireAddress().toString();
-        FileReference reference = new FileReference(location, upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize);
-        this.transferChunks(reference, source, upload, listener);
+        FileReference reference = new FileReference(location, upload.file().fileUuid(), FileCryptography.generateKey(), name, contentType, size, chunkSize, digest.hash());
+        this.transferChunks(reference, source, digest.last(), upload, listener);
         this.complete(reference.fileUuid());
         return reference;
     }
@@ -367,8 +456,9 @@ public final class FilesMethods extends AbstractMethods
      */
     public void resume(FileEntry entry, Path source, TransferListenerInterface listener)
     {
+        byte[] last = requireSource(entry.reference(), source);
         FileUpload upload = this.getUpload(entry.reference().fileUuid());
-        this.transferChunks(entry.reference(), source, upload, listener);
+        this.transferChunks(entry.reference(), source, last, upload, listener);
         this.complete(entry.reference().fileUuid());
     }
 
@@ -381,14 +471,16 @@ public final class FilesMethods extends AbstractMethods
      *
      * @param reference the file metadata used to determine chunk size, file size, encryption key, and file identifier
      * @param source the path to the local file whose contents are transferred
+     * @param last the last chunk's plaintext, the tail followed by the chunk index
      * @param upload the current upload state containing the active transfer and missing chunk list
      * @param listener told the progress, null for none
      * @throws UncheckedIOException if the source file cannot be opened or read
      */
-    private void transferChunks(FileReference reference, Path source, FileUpload upload, TransferListenerInterface listener)
+    private void transferChunks(FileReference reference, Path source, byte[] last, FileUpload upload, TransferListenerInterface listener)
     {
         DataTransferClient data = this.data();
         AtomicReference<Transfer> transfer = new AtomicReference<>(upload.transfer());
+        this.client.hold(transfer);
         long chunkCount = FileCryptography.chunkCount(reference.size(), reference.chunkSize());
         // Chunks past the listed missing ones count as whole chunks, so a huge resumed upload starts near its truth
         long missingBytes = (upload.missingCount() - upload.missing().size()) * reference.chunkSize();
@@ -414,10 +506,10 @@ public final class FilesMethods extends AbstractMethods
                         data.acquire();
                         try
                         {
-                            boolean last = index == chunkCount - 1;
+                            boolean isLast = index == chunkCount - 1;
                             int plaintextSize = plaintextSize(reference, index, chunkCount);
-                            byte[] plaintext = FileFormat.readFully(channel, index * reference.chunkSize(), plaintextSize).array();
-                            byte[] sealed = FileCryptography.sealChunk(reference.key(), reference.fileUuid(), index, last, reference.chunkSize(), plaintext);
+                            byte[] plaintext = isLast ? last : FileFormat.readFully(channel, index * reference.chunkSize(), plaintextSize).array();
+                            byte[] sealed = FileCryptography.sealChunk(reference.key(), reference.fileUuid(), index, isLast, reference.chunkSize(), plaintext);
                             this.withRetries(transfer, () -> this.getUpload(reference.fileUuid()).transfer(),
                                     current -> progress.attempt(plaintextSize, sealed.length, sent -> data.put(current, index, sealed, sent)));
                         }
@@ -442,6 +534,10 @@ public final class FilesMethods extends AbstractMethods
         catch(IOException e)
         {
             throw new UncheckedIOException(e);
+        }
+        finally
+        {
+            this.client.release(transfer);
         }
     }
 
@@ -504,15 +600,221 @@ public final class FilesMethods extends AbstractMethods
     }
 
     /**
-     * Makes this device a keeper: it answers {@code files.request} messages for the account's own
-     * files by hosting them again from local copies. Chunks sealed again with the file's key and uuid open with the
-     * references peers hold, so nothing else has to change.
+     * Makes this device a keeper, which holds a copy of every file the account owns, so they outlive its server. Copies are made in
+     * the background as files appear, each locked with its file's own key, and go when the file is deleted for good. A
+     * keeper also answers {@code files.request} messages by hosting files again after a move. Chunks sealed again with the file's
+     * key and uuid open with the references peers hold, so nothing else has to change.
      *
-     * @param source Finds the local copy of a file, null when this device has none; null to stop keeping.
+     * @param directory Where to keep the copies, null to stop keeping. What is there already stays.
      */
-    public void setKeeper(Function<FileEntry, Path> source)
+    public void keep(Path directory)
     {
-        this.keeper = source;
+        this.keeper = directory;
+        this.complete = false;
+        this.keptHead = -1;
+        this.keepSoon();
+    }
+
+    /**
+     * Returns whether this device holds a copy of every file the account owned when it last looked, which its heartbeat tells
+     * the account's other devices.
+     *
+     * @return True if it does.
+     */
+    public boolean isKeeper()
+    {
+        return this.keeper != null && this.complete;
+    }
+
+    /**
+     * Brings a keeper's copies up to date now. A file that cannot be fetched is tried again later, and the copies made so far
+     * stay.
+     *
+     * @return The files this device still has no copy of.
+     * @throws IllegalStateException If this device is no keeper.
+     */
+    public List<FileEntry> updateCopies()
+    {
+        Path root = this.keeper;
+        if(root == null)
+        {
+            throw new IllegalStateException("This device keeps no files");
+        }
+
+        synchronized(this.keepLock)
+        {
+            boolean fresh = true;
+            try
+            {
+                this.client.sync().pull();
+            }
+            catch(TransportException e)
+            {
+                fresh = false;
+            }
+
+            long head = this.client.sync().head(ENTRIES);
+            List<FileEntry> entries = this.listEntries();
+            List<FileEntry> missing = new ArrayList<>();
+            Set<String> names = new HashSet<>();
+            try
+            {
+                Path directory = Files.createDirectories(this.copies(root));
+                for(FileEntry entry : entries)
+                {
+                    Path copy = copyPath(directory, entry.reference());
+                    names.add(copy.getFileName().toString());
+                    if(!Files.exists(copy) && !this.makeCopy(entry.reference(), copy))
+                    {
+                        missing.add(entry);
+                    }
+                }
+
+                if(fresh)
+                {
+                    // The verified store no longer names them, so the account deleted them for good
+                    try(var held = Files.list(directory))
+                    {
+                        held.filter(path -> !names.contains(path.getFileName().toString())).toList().forEach(FilesMethods::deleteQuietly);
+                    }
+                }
+            }
+            catch(IOException e)
+            {
+                throw new UncheckedIOException(e);
+            }
+
+            this.keptHead = head;
+            this.keptAt = System.currentTimeMillis();
+            this.complete = missing.isEmpty();
+            return missing;
+        }
+    }
+
+    /**
+     * Called by sync after it caught up. Starts {@link #updateCopies()} in the background on a keeper when the files changed or some
+     * were missing a while ago.
+     *
+     * @param head The head of the file entries, null if there are none.
+     */
+    public void onSynced(Long head)
+    {
+        if(this.keeper != null && ((head != null && head != this.keptHead) || (!this.complete && System.currentTimeMillis() - this.keptAt > KEEP_RETRY)))
+        {
+            this.keepSoon();
+        }
+    }
+
+    private void keepSoon()
+    {
+        if(this.keeper != null && this.keeping.compareAndSet(false, true))
+        {
+            Thread.ofVirtual().name("socialbox-keeper").start(() ->
+            {
+                try
+                {
+                    this.updateCopies();
+                }
+                catch(RuntimeException e)
+                {
+                    this.keptAt = System.currentTimeMillis();
+                }
+                finally
+                {
+                    this.keeping.set(false);
+                }
+            });
+        }
+    }
+
+    /**
+     * Returns the directory where this device keeps copies of the account's files, which is under the specified root and named after the account's id.
+     *
+     * @param root The root.
+     * @return The directory.
+     */
+    private Path copies(Path root)
+    {
+        return root.resolve(HexFormat.of().formatHex(this.client.resolveOwnState().getAccountId(), 0, 16));
+    }
+
+    /**
+     * Returns the path of a copy of a file under the specified directory, which is named after the file's uuid and has the
+     * {@code .socialbox} extension.
+     *
+     * @param directory The directory.
+     * @param reference The file.
+     * @return The path.
+     */
+    private static Path copyPath(Path directory, FileReference reference)
+    {
+        return directory.resolve(reference.fileUuid() + SocialboxFileFormat.OBJECT_EXTENSION);
+    }
+
+    /**
+     * Makes a copy of a file under the specified path, encrypted with the file's own key. The copy is made in a temporary
+     * file next to the target and moved into place once every chunk opened.
+     *
+     * @param reference The file.
+     * @param copy Where to write it.
+     * @return True on success.
+     */
+    private boolean makeCopy(FileReference reference, Path copy)
+    {
+        Path plain = copy.resolveSibling(reference.fileUuid() + ".part");
+        try
+        {
+            this.download(this.client.forDomain(this.client.contacts().currentHost(reference)).files(), reference, plain, () -> null, null);
+            SocialboxFileFormat.write(copy, COPY_MIME, null, new byte[0], List.of(new Blobs.Source(COPY_BLOB, null, Files.size(plain),
+                    () -> Files.newInputStream(plain))), List.of(FileKey.secret(COPY_BLOB, reference.key())));
+            return true;
+        }
+        catch(IOException | SocialboxException | CryptographyException | VerificationException | UncheckedIOException e)
+        {
+            return false;
+        }
+        finally
+        {
+            deleteQuietly(plain);
+        }
+    }
+
+    /**
+     * Opens a keeper's copy of a file, checked against the file's hash. It needs no server, so the files of an account whose server is
+     * gone are read this way too.
+     *
+     * @param reference The file.
+     * @param target Where to write it.
+     * @return False if this device has no good copy. A damaged one is deleted, so it is fetched again.
+     */
+    public boolean restoreCopy(FileReference reference, Path target)
+    {
+        Path root = this.keeper;
+        Path copy = root == null ? null : copyPath(this.copies(root), reference);
+        if(copy == null || !Files.exists(copy))
+        {
+            return false;
+        }
+
+        try(SocialboxFileFormat.Reader reader = SocialboxFileFormat.open(copy, FileKey.secret(COPY_BLOB, reference.key())); InputStream plain = reader.openBlob(COPY_BLOB))
+        {
+            Files.copy(plain, target, StandardCopyOption.REPLACE_EXISTING);
+            requireSource(reference, target);
+            return true;
+        }
+        catch(IOException | UncheckedIOException e)
+        {
+            // A full disk says nothing about the copy
+            deleteQuietly(target);
+            return false;
+        }
+        catch(CryptographyException | VerificationException | SocialboxException | IllegalArgumentException e)
+        {
+            deleteQuietly(target);
+            deleteQuietly(copy);
+            this.complete = false;
+            return false;
+        }
     }
 
     /**
@@ -523,29 +825,31 @@ public final class FilesMethods extends AbstractMethods
      */
     public void rehost(FileReference reference, Path source)
     {
+        byte[] last = requireSource(reference, source);
         int chunkSize = reference.chunkSize();
         FileUpload upload = this.call(StandardMethod.FILES_REHOST, parameters("file_uuid", reference.fileUuid(), "chunk_size", chunkSize, "chunk_count",
                 FileCryptography.chunkCount(reference.size(), chunkSize), "final_size", FileCryptography.finalChunkSealedSize(reference.size(), chunkSize)),
                 FileUpload.class);
-        this.transferChunks(reference, source, upload, null);
+        this.transferChunks(reference, source, last, upload, null);
         this.complete(reference.fileUuid());
     }
 
     /**
      * Answers {@code files.request} messages when this device is a keeper: a file of this account's own files that a
-     * contact asks for is hosted again and granted to it. Answered messages leave the mailbox.
+     * contact asks for is hosted again and granted to it. A contact whose access was taken back is refused. Answered messages leave the mailbox.
      *
      * @param entries The mailbox entries to look at.
      * @return The files hosted again.
      */
     public List<UUID> answerRequests(List<MailboxEntry> entries)
     {
-        Function<FileEntry, Path> source = this.keeper;
+        boolean keeps = this.keeper != null;
         List<UUID> hosted = new ArrayList<>();
         List<MailboxEntry> done = new ArrayList<>();
+        Map<UUID, FileEntry> own = null;
         for(MailboxEntry entry : entries)
         {
-            if(source == null || entry.summary() == null || entry.summary().type() != InboxMessageType.FILE_REQUEST || entry.stamp() == null ||
+            if(!keeps || entry.summary() == null || entry.summary().type() != InboxMessageType.FILE_REQUEST || entry.stamp() == null ||
                     !entry.verification().isVerified())
             {
                 continue;
@@ -557,18 +861,32 @@ public final class FilesMethods extends AbstractMethods
                 PeerAddress requester = message.message().from();
                 UUID fileUuid = UUID.fromString(String.valueOf(message.message().content().get("file_uuid")));
                 done.add(entry);
-                // shortcut: any contact may ask, not only the peers the file was shared with; tighten to the file's past
-                // grants once the keeper keeps them
-                FileEntry file = this.listEntries().stream().filter(candidate -> candidate.reference().fileUuid().equals(fileUuid)).findFirst().orElse(null);
-                Path copy = file == null || this.client.contacts().get(requester) == null ? null : source.apply(file);
-                if(copy == null)
+                if(own == null)
+                {
+                    own = new HashMap<>();
+                    for(FileEntry candidate : this.listEntries())
+                    {
+                        own.putIfAbsent(candidate.reference().fileUuid(), candidate);
+                    }
+                }
+
+                FileEntry file = own.get(fileUuid);
+                boolean mine = requester.equals(this.client.getAddress());
+                if(file == null || file.refused().contains(requester) || (!mine && this.client.contacts().get(requester) == null))
                 {
                     continue;
                 }
 
+                Path directory = Files.createTempDirectory("socialbox-keeper");
+                Path plain = directory.resolve("file");
                 try
                 {
-                    this.rehost(file.reference(), copy);
+                    if(!this.restoreCopy(file.reference(), plain))
+                    {
+                        continue;
+                    }
+
+                    this.rehost(file.reference(), plain);
                 }
                 catch(SocialboxException e)
                 {
@@ -577,11 +895,20 @@ public final class FilesMethods extends AbstractMethods
                         throw e;
                     }
                 }
+                finally
+                {
+                    deleteQuietly(plain);
+                    deleteQuietly(directory);
+                }
 
-                this.grant(fileUuid, List.of(requester));
+                if(!mine)
+                {
+                    this.grant(fileUuid, List.of(requester));
+                }
+
                 hosted.add(fileUuid);
             }
-            catch(SocialboxException | IllegalArgumentException | CryptographyException | UncheckedIOException e)
+            catch(SocialboxException | IllegalArgumentException | CryptographyException | IOException | UncheckedIOException e)
             {
                 // Left for the requester to ask again
             }
@@ -717,12 +1044,16 @@ public final class FilesMethods extends AbstractMethods
         AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
         Progress progress = new Progress(listener, reference.size(), 0);
         Path temporary = target.resolveSibling(target.getFileName() + ".part-" + Uuids.generate());
+        host.client.hold(transfer);
         try(FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor())
         {
+            // The last chunk comes first, since its index checks every other chunk as it arrives
+            byte[] last = this.fetchLast(host, reference, download.file(), transfer, data, chunkCount, proof, progress);
+            FileFormat.writeFully(channel, (chunkCount - 1) * reference.chunkSize(), FileCryptography.tail(last, reference.size(), reference.chunkSize()));
             List<Future<?>> futures = new ArrayList<>();
             Semaphore slots = new Semaphore(data.maxTransfers());
-            for(long chunk = 0; chunk < chunkCount; chunk++)
+            for(long chunk = 0; chunk < chunkCount - 1; chunk++)
             {
                 long index = chunk;
                 slots.acquireUninterruptibly();
@@ -731,7 +1062,7 @@ public final class FilesMethods extends AbstractMethods
                     data.acquire();
                     try
                     {
-                        byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress);
+                        byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress, last);
                         FileFormat.writeFully(channel, index * reference.chunkSize(), plaintext);
                     }
                     finally
@@ -765,6 +1096,10 @@ public final class FilesMethods extends AbstractMethods
             }
 
             throw (RuntimeException) e;
+        }
+        finally
+        {
+            host.client.release(transfer);
         }
 
         try
@@ -817,12 +1152,13 @@ public final class FilesMethods extends AbstractMethods
         DataTransferClient data = host.data();
         Progress progress = new Progress(null, reference.size(), 0);
         ByteBuffer buffer = ByteBuffer.allocate((int) reference.size());
-        for(long index = 0; index < chunkCount; index++)
+        byte[] last = this.fetchLast(host, reference, download.file(), transfer, data, chunkCount, proof, progress);
+        for(long index = 0; index < chunkCount - 1; index++)
         {
             data.acquire();
             try
             {
-                buffer.put(this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress));
+                buffer.put(this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress, last));
             }
             finally
             {
@@ -830,7 +1166,107 @@ public final class FilesMethods extends AbstractMethods
             }
         }
 
+        buffer.put(FileCryptography.tail(last, reference.size(), reference.chunkSize()));
         return buffer.array();
+    }
+
+    /**
+     * Opens a file wherever it is hosted for reading as it downloads, such as a video or a voice note that plays while
+     * the rest arrives. Every byte the stream returns was checked against the reference first, and seeking fetches
+     * from the new position on.
+     *
+     * @param reference The file.
+     * @return The stream, which the caller closes.
+     * @throws SocialboxException With NOT_FOUND if the file is gone or no longer shared with this account.
+     */
+    public FileStream stream(FileReference reference)
+    {
+        return this.stream(this.client.forDomain(this.client.contacts().currentHost(reference)).files(), reference, () -> null);
+    }
+
+    /**
+     * Opens a file of a container that admits callers by proof from this client's server for reading as it downloads,
+     * like {@link #stream(FileReference)}.
+     *
+     * @param reference The file.
+     * @param proof Makes the container's proof for filesOpen.
+     * @return The stream, which the caller closes.
+     */
+    public FileStream streamHere(FileReference reference, Supplier<byte[]> proof)
+    {
+        return this.stream(this, reference, proof);
+    }
+
+    /**
+     * Opens a file for reading as it downloads through the files methods of the hosting server's client.
+     *
+     * @param host the remote file service used to open the download and retrieve chunk data
+     * @param reference the file reference containing the file identifier, chunk size, and expected metadata
+     * @param proof a supplier that provides proof bytes required to authorize download operations
+     * @return the stream, which the caller closes
+     */
+    private FileStream stream(FilesMethods host, FileReference reference, Supplier<byte[]> proof)
+    {
+        FileDownload download = host.open(reference.fileUuid(), proof.get());
+        long chunkCount = requireShape(reference, download.file());
+        AtomicReference<Transfer> transfer = new AtomicReference<>(download.transfer());
+        DataTransferClient data = host.data();
+        Progress progress = new Progress(null, reference.size(), 0);
+        byte[] last = this.fetchLast(host, reference, download.file(), transfer, data, chunkCount, proof, progress);
+        byte[] tail = FileCryptography.tail(last, reference.size(), reference.chunkSize());
+        return new FileStream(reference.size(), reference.chunkSize(), index ->
+        {
+            if(index == chunkCount - 1)
+            {
+                return tail;
+            }
+
+            data.acquire();
+            try
+            {
+                return this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress, last);
+            }
+            finally
+            {
+                data.release();
+            }
+        });
+    }
+
+    /**
+     * Refuses to upload anything but the same contents under a file's existing reference.
+     *
+     * @return The last chunk's plaintext, the tail followed by the chunk index.
+     */
+    private static byte[] requireSource(FileReference reference, Path source)
+    {
+        FileCryptography.Digest digest = FileCryptography.digest(source, reference.chunkSize());
+        if(!Arrays.equals(digest.hash(), reference.hash()))
+        {
+            throw new IllegalArgumentException("The source is not the file its reference names");
+        }
+
+        return digest.last();
+    }
+
+    /**
+     * Fetches a file's last chunk and checks it against the reference's hash. The server of a public space knows its
+     * files' keys, so a chunk that opens proves nothing about who wrote it, but the hash does.
+     *
+     * @return The last chunk's plaintext, the tail followed by the chunk index.
+     */
+    private byte[] fetchLast(FilesMethods host, FileReference reference, FileInfo file, AtomicReference<Transfer> transfer, DataTransferClient data,
+                             long chunkCount, Supplier<byte[]> proof, Progress progress)
+    {
+        data.acquire();
+        try
+        {
+            return this.fetchChunk(host, reference, file, transfer, data, chunkCount - 1, chunkCount, proof, progress, null);
+        }
+        finally
+        {
+            data.release();
+        }
     }
 
     /**
@@ -845,13 +1281,14 @@ public final class FilesMethods extends AbstractMethods
      * @param chunkCount the total number of chunks in the file
      * @param proof a supplier that provides the proof required to open the transfer
      * @param progress counts the chunk's bytes as they arrive
-     * @return the decrypted bytes of the requested chunk
-     * @throws CryptographyException if the fetched sealed chunk size does not match the expected size
+     * @param last the checked last chunk's plaintext whose index checks this chunk, null when fetching the last chunk
+     * @return the decrypted bytes of the requested chunk, checked against the reference, or the last chunk's whole plaintext
+     * @throws CryptographyException if the chunk has the wrong size or is not the one the reference names
      */
     private byte[] fetchChunk(FilesMethods host, FileReference reference, FileInfo file, AtomicReference<Transfer> transfer,
-                              DataTransferClient data, long index, long chunkCount, Supplier<byte[]> proof, Progress progress)
+                              DataTransferClient data, long index, long chunkCount, Supplier<byte[]> proof, Progress progress, byte[] last)
     {
-        boolean last = index == chunkCount - 1;
+        boolean isLast = index == chunkCount - 1;
         long expected = FileCryptography.sealedChunkSize(index, chunkCount, reference.chunkSize(), file.finalSize());
         byte[] sealed = this.withRetries(transfer, () -> host.open(reference.fileUuid(), proof.get()).transfer(),
                 current -> progress.attempt(plaintextSize(reference, index, chunkCount), expected, received -> data.get(current, index, (int) expected, received)));
@@ -860,7 +1297,14 @@ public final class FilesMethods extends AbstractMethods
             throw new CryptographyException("A chunk does not have the size its position requires");
         }
 
-        return FileCryptography.openChunk(reference.key(), reference.fileUuid(), index, last, reference.chunkSize(), sealed);
+        if(isLast)
+        {
+            return FileCryptography.openLast(reference.key(), reference.fileUuid(), reference.size(), reference.chunkSize(), reference.hash(), sealed);
+        }
+
+        byte[] plaintext = FileCryptography.openChunk(reference.key(), reference.fileUuid(), index, false, reference.chunkSize(), sealed);
+        FileCryptography.requireChunk(last, reference.size(), reference.chunkSize(), index, plaintext);
+        return plaintext;
     }
 
     /**
@@ -887,6 +1331,7 @@ public final class FilesMethods extends AbstractMethods
      */
     public void putEntry(FileEntry entry)
     {
+        this.client.contacts().keepSalt();
         this.client.sync().put(ENTRIES, entryName(entry.reference()), Codec.encode(Encoding.MSGPACK, entry));
     }
 
@@ -966,7 +1411,7 @@ public final class FilesMethods extends AbstractMethods
     {
         long now = System.currentTimeMillis();
         return this.changeEntry(entry, current -> new FileEntry(current.reference(), current.folderUuid(), current.media(), trashed ? now : null,
-                current.starred(), current.created(), now));
+                current.starred(), current.created(), now, current.refused()));
     }
 
     /**
@@ -980,7 +1425,7 @@ public final class FilesMethods extends AbstractMethods
     {
         long now = System.currentTimeMillis();
         return this.changeEntry(entry, current -> new FileEntry(current.reference(), current.folderUuid(), current.media(), current.trashed(), starred,
-                current.created(), now));
+                current.created(), now, current.refused()));
     }
 
     /**
@@ -990,9 +1435,88 @@ public final class FilesMethods extends AbstractMethods
      */
     public int emptyTrash()
     {
-        List<FileEntry> trash = this.listTrash();
-        trash.forEach(this::deleteEntry);
-        return trash.size();
+        int deleted = 0;
+        List<UUID> hosted = new ArrayList<>();
+        for(FileEntry entry : this.listTrash())
+        {
+            // The entry goes first and only while still trashed, so a file another device restored meanwhile is kept
+            boolean[] removed = {false};
+            this.client.sync().update(ENTRIES, entryName(entry.reference()), current ->
+            {
+                removed[0] = current != null && Codec.decode(Encoding.MSGPACK, current, FileEntry.class).isTrashed();
+                return removed[0] ? null : current;
+            });
+            if(!removed[0])
+            {
+                continue;
+            }
+
+            deleted++;
+            if(entry.reference().host().equals(this.client.getDomain()))
+            {
+                hosted.add(entry.reference().fileUuid());
+            }
+        }
+
+        // A file whose delete fails here has no entry left, and reconcile() finds it
+        for(int from = 0; from < hosted.size(); from += 100)
+        {
+            this.delete(hosted.subList(from, Math.min(hosted.size(), from + 100)));
+        }
+
+        return deleted;
+    }
+
+    /**
+     * Compares this account's entries with the files its server holds, as {@code filesList} answers. Nothing is changed;
+     * a server could leave files out of its answer, so the app decides what to do with each.
+     *
+     * @return The entries of files hosted here that the server no longer holds, and the server's complete files of
+     *         this account that no entry names.
+     */
+    public Reconciliation reconcile()
+    {
+        Map<UUID, FileInfo> stored = new HashMap<>();
+        for(int page = 1; ; page++)
+        {
+            Page<FileInfo> files = this.list(page, null);
+            files.items().forEach(file -> stored.put(file.fileUuid(), file));
+            if(!files.more() || files.items().isEmpty())
+            {
+                break;
+            }
+        }
+
+        List<FileEntry> missing = new ArrayList<>();
+        Set<UUID> named = new HashSet<>();
+        for(FileEntry entry : this.listEntries())
+        {
+            if(!this.client.getDomain().equals(entry.reference().host()))
+            {
+                continue;
+            }
+
+            named.add(entry.reference().fileUuid());
+            if(!stored.containsKey(entry.reference().fileUuid()))
+            {
+                missing.add(entry);
+            }
+        }
+
+        // Unfinished uploads are left out, since a device writes the entry only after filesCreate answers
+        List<FileInfo> unnamed = stored.values().stream().filter(file -> !named.contains(file.fileUuid()) &&
+                file.status() == FileStatus.COMPLETE).toList();
+        return new Reconciliation(missing, unnamed);
+    }
+
+    /**
+     * What {@link #reconcile()} found.
+     *
+     * @param missing Entries of files hosted here that the server no longer holds.
+     * @param unnamed The server's complete files of this account that no entry names.
+     */
+    public record Reconciliation(List<FileEntry> missing, List<FileInfo> unnamed)
+    {
     }
 
     /**
@@ -1010,7 +1534,7 @@ public final class FilesMethods extends AbstractMethods
         {
             FileReference reference = current.reference();
             return new FileEntry(new FileReference(reference.location(), reference.fileUuid(), reference.key(), name, reference.contentType(), reference.size(),
-                    reference.chunkSize()), folderUuid, current.media(), current.trashed(), current.starred(), current.created(), now);
+                    reference.chunkSize(), reference.hash()), folderUuid, current.media(), current.trashed(), current.starred(), current.created(), now, current.refused());
         });
     }
 
@@ -1114,11 +1638,18 @@ public final class FilesMethods extends AbstractMethods
     {
         List<UUID> removed = new ArrayList<>(this.folderTree().descendants(folder.folderUuid()));
         removed.addFirst(folder.folderUuid());
+        List<FileEntry> entries = this.listEntries();
         for(UUID folderUuid : removed.reversed())
         {
-            for(FileEntry entry : this.listEntries(folderUuid))
+            for(FileEntry entry : entries)
             {
-                this.setTrashed(this.moveEntry(entry, entry.reference().name(), null), true);
+                if(entry.isTrashed() || !folderUuid.equals(entry.folderUuid()))
+                {
+                    continue;
+                }
+
+                long now = System.currentTimeMillis();
+                this.changeEntry(entry, current -> new FileEntry(current.reference(), null, current.media(), now, current.starred(), current.created(), now, current.refused()));
             }
 
             this.client.sync().delete(FOLDERS, folderUuid.toString());
@@ -1162,6 +1693,18 @@ public final class FilesMethods extends AbstractMethods
         {
             current.close();
         }
+    }
+
+    /**
+     * Returns the media a content type names, which picks a file's chunk size when the caller gives none.
+     *
+     * @param contentType The content type.
+     * @return The media type, null for anything else.
+     */
+    private static MediaType mediaType(String contentType)
+    {
+        String type = contentType == null ? "" : contentType.toLowerCase(java.util.Locale.ROOT);
+        return type.startsWith("video/") ? MediaType.VIDEO : type.startsWith("audio/") ? MediaType.AUDIO : type.startsWith("image/") ? MediaType.IMAGE : null;
     }
 
     /**
