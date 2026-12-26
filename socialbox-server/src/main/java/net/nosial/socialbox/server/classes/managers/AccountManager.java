@@ -9,9 +9,11 @@ import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.enums.PeerFlag;
+import net.nosial.socialbox.enums.PrivacyState;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.server.classes.Caches;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.ProfileNotices;
 import net.nosial.socialbox.server.classes.Spaces;
 import net.nosial.socialbox.server.classes.TransparencyLog;
 import net.nosial.socialbox.server.objects.AccountRow;
@@ -127,6 +129,12 @@ public final class AccountManager
         {
             invalidate(uuid);
         }
+
+        ProfileNotices.changed(uuid, PrivacyState.PUBLIC);
+        if(status != AccountStatus.ACTIVE)
+        {
+            endFollowers(uuid);
+        }
     }
 
     /**
@@ -146,6 +154,18 @@ public final class AccountManager
         finally
         {
             invalidate(uuid);
+        }
+
+        endFollowers(uuid);
+        ProfileNotices.settingsChanged(uuid);
+    }
+
+    private static void endFollowers(UUID uuid)
+    {
+        AccountRow account = getAccount(uuid);
+        if(account != null)
+        {
+            ProfileNotices.end(account.getAddress());
         }
     }
 
@@ -206,6 +226,7 @@ public final class AccountManager
             CACHE.invalidate(uuid);
         }
 
+        ProfileNotices.changed(uuid, PrivacyState.PUBLIC);
         return true;
     }
 
@@ -252,12 +273,12 @@ public final class AccountManager
      */
     public static void deleteAccount(UUID uuid)
     {
+        AccountRow account = getAccount(uuid);
         try
         {
-            AccountRow account = getAccount(uuid);
             if(account != null)
             {
-                PictureManager.clear(account.getAddress().toString());
+                PictureManager.clearAccount(account.getAddress());
             }
 
             DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid.toString());
@@ -272,6 +293,11 @@ public final class AccountManager
             Administrators.forget(uuid);
             invalidate(uuid);
             DatabaseConnection.afterCommit(() -> USERNAME_CACHE.asMap().values().removeIf(cached -> cached.isPresent() && cached.get().equals(uuid)));
+        }
+
+        if(account != null)
+        {
+            ProfileNotices.end(account.getAddress());
         }
     }
 
@@ -298,7 +324,7 @@ public final class AccountManager
         String old = account.uuid().toString();
         UUID freshUuid = Uuids.generate();
         String fresh = freshUuid.toString();
-        PictureManager.clear(account.getAddress().toString());
+        PictureManager.clearAccount(account.getAddress());
         try
         {
             DatabaseConnection.transaction(() ->
