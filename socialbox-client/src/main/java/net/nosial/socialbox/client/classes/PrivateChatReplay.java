@@ -2,6 +2,8 @@ package net.nosial.socialbox.client.classes;
 
 import net.nosial.socialbox.classes.ChatRules;
 import net.nosial.socialbox.client.abstracts.AbstractSpaceReplay;
+import net.nosial.socialbox.enums.AuthorStatus;
+import net.nosial.socialbox.interfaces.SignedInterface;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.exceptions.CryptographyException;
@@ -10,16 +12,23 @@ import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatEntry;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatRecord;
+import net.nosial.socialbox.objects.chats.ChatMessageView;
+import net.nosial.socialbox.objects.chats.ChatService;
 import net.nosial.socialbox.objects.chats.ChatServiceMessage;
 import net.nosial.socialbox.objects.chats.ChatState;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, ChatEntry, ChatState>
 {
@@ -27,7 +36,8 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     private final Signers signers;
     private final Consumer<ChatMessage> folded;
     private final int capacity;
-    private final List<ChatServiceMessage> services = new ArrayList<>();
+    private final List<ChatMessageView> serviceViews = new ArrayList<>();
+    private final Map<Long, List<ChatServiceMessage>> services = new LinkedHashMap<>();
     private ChatCache cache;
 
     /**
@@ -40,6 +50,21 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
      */
     public PrivateChatReplay(ChatAddress chat, Signers signers, Consumer<ChatMessage> folded, int capacity)
     {
+        this(chat, signers, folded, capacity, () -> -1);
+    }
+
+    /**
+     * Creates the replay of a private chat.
+     *
+     * @param chat The chat.
+     * @param signers Tells genuine signers.
+     * @param folded Told each message (of type MESSAGE) folded, may be null.
+     * @param capacity The most messages kept.
+     * @param pinned The seq of the head this account pinned, -1 for none.
+     */
+    public PrivateChatReplay(ChatAddress chat, Signers signers, Consumer<ChatMessage> folded, int capacity, LongSupplier pinned)
+    {
+        super(pinned);
         this.chat = chat;
         this.signers = signers;
         this.folded = folded;
@@ -58,13 +83,27 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     }
 
     /**
-     * Returns the service messages of the log's entries, oldest first.
+     * Returns the messages the rules allow, with the service messages the log's entries make among them.
+     *
+     * @param state The state.
+     * @return The messages, oldest first.
+     */
+    public List<ChatMessageView> views(ChatState state)
+    {
+        List<ChatMessageView> views = this.cache.views(state);
+        views.addAll(this.serviceViews);
+        views.sort(Comparator.comparingLong(ChatMessageView::seq));
+        return views;
+    }
+
+    /**
+     * Returns what the service messages say by their position.
      *
      * @return A copy of them.
      */
-    public List<ChatServiceMessage> getServices()
+    public Map<Long, List<ChatServiceMessage>> getServices()
     {
-        return List.copyOf(this.services);
+        return Map.copyOf(this.services);
     }
 
     @Override
@@ -76,6 +115,7 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     @Override
     protected void resetLog()
     {
+        this.serviceViews.clear();
         this.services.clear();
     }
 
@@ -123,13 +163,13 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     }
 
     @Override
-    protected ChatState apply(ChatState state, ChatEntry entry, ChatRecord target)
+    protected ChatState take(ChatState state, ChatEntry entry, ChatRecord target, boolean checkSigner)
     {
         try
         {
             ChatMessage message = target == null ? null : target.message();
             String refusal = ChatRules.checkMessageEntry(entry, message == null ? null : new ChatRules.Target(message.author(), message.type(), false));
-            if(refusal == null && this.signers.isGenuine(entry.actor(), entry.signer(), entry.time()))
+            if(refusal == null && (!checkSigner || this.isSigned(this.signers, entry)))
             {
                 return state.apply(entry);
             }
@@ -148,9 +188,20 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     }
 
     @Override
-    protected void applied(ChatEntry entry, ChatState before)
+    protected void applied(ChatEntry entry, long modseq, ChatState before)
     {
-        this.services.addAll(ChatServiceMessage.of(entry, before));
+        ChatServiceMessage service = ChatServiceMessage.of(entry, before);
+        if(service != null)
+        {
+            this.serviceViews.add(ChatMessageView.of(new ChatService(entry, null), modseq, modseq).withAuthor(AuthorStatus.VERIFIED));
+            this.services.put(modseq, List.of(service));
+        }
+    }
+
+    @Override
+    protected SignedInterface signed(ChatRecord record)
+    {
+        return record.entry() != null ? record.entry() : record.message();
     }
 
     @Override
@@ -158,22 +209,31 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
     {
         ChatMessage message = opened.record().message();
         if(message == null || !this.chat.toString().equals(message.chat()) || !message.verifySignature() || !ChatCache.folds(message.type()) ||
-                !message.matches(ChatMessage.encode(opened.record().content())) || !this.signers.isGenuine(message.author(), message.signer(),
-                message.time()))
+                !message.matches(ChatMessage.encode(opened.record().content())))
         {
             return null;
         }
 
-        return new Mark<>(opened, message.author(), message.time());
+        AuthorStatus status = this.signers.statusOf(message.author(), message.signer(), message.time(), this.standingsOf(message.signer()));
+        ChatContent content = opened.record().content();
+        if(content != null)
+        {
+            status = this.witnessed(message.author(), status, content.logHead());
+        }
+
+        return status == null ? null : new Mark<>(opened, message.author(), message.time(), status);
     }
 
     @Override
-    protected void fold(ChatState state, PrivateSpaceSession.Opened<ChatRecord> opened, boolean timely)
+    protected void fold(ChatState state, Mark<ChatRecord> mark, boolean timely)
     {
+        PrivateSpaceSession.Opened<ChatRecord> opened = mark.opened();
         ChatMessage message = opened.record().message();
-        // A signed time must fit where the record sits in the origin's order, within the clock skew. A member cannot
-        // backdate a message to before a mute or ban, nor date it past one's end (not even with nothing after it,
-        // because it cannot be signed later than the origin stored it)
+        if(!mark.status().isProven() && message.type() != ChatMessageType.MESSAGE)
+        {
+            return;
+        }
+
         if(!opened.isStoredAfter(message.time(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) || !timely)
         {
             return;
@@ -182,8 +242,8 @@ public final class PrivateChatReplay extends AbstractSpaceReplay<ChatRecord, Cha
         // Bans and mutes that end are decided at the message's time, as every member decides them
         if(ChatRules.checkMessage(state.at(message.time()), message, opened.record().content(), this.cache.target(message.targetUuid()), true) == null)
         {
-            this.cache.apply(message, opened.record().content(), opened.modseq());
-            if(message.type() == ChatMessageType.MESSAGE && this.folded != null)
+            this.cache.apply(message, opened.record().content(), opened.modseq(), mark.status());
+            if(message.type() == ChatMessageType.MESSAGE && this.folded != null && mark.status().isProven())
             {
                 this.folded.accept(message);
             }
