@@ -47,6 +47,15 @@ public final class InboxMethods
     }
 
     /**
+     * The parameters of {@code inboxDismissAlerts}.
+     *
+     * @param itemUuids The alerts.
+     */
+    public record InboxDismissAlerts(@Param(value = "item_uuids", maxItems = 256) List<UUID> itemUuids) implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
      * The parameters of {@code inboxGet}.
      *
      * @param itemUuids The items.
@@ -95,6 +104,15 @@ public final class InboxMethods
     public record InboxRequest(@Param("recipient") PeerAddress recipient, @Param("pass") ReachPass pass,
                                @Param(value = "note", required = false, maxLength = 500) String note)
             implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code inboxSendAlert}.
+     *
+     * @param delivery The sealed alert, with a scoped pass of its recipient.
+     */
+    public record InboxSendAlert(@Param("delivery") Delivery delivery) implements MethodParametersInterface<Boolean>
     {
     }
 
