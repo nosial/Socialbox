@@ -9,18 +9,21 @@ import net.nosial.socialbox.interfaces.FileKey;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
-import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 
 public final class KeyRing
 {
     private final PeerAddress address;
     private volatile List<byte[]> secrets;
     private final TreeMap<Long, byte[]> archiveKeys;
+    private final NavigableMap<Long, byte[]> vaults;
 
     /**
      * Creates a key ring.
@@ -30,7 +33,7 @@ public final class KeyRing
      */
     public KeyRing(PeerAddress address, List<byte[]> secrets)
     {
-        this(address, secrets, null);
+        this(address, secrets, null, null);
     }
 
     /**
@@ -40,9 +43,16 @@ public final class KeyRing
      * @param address The account's origin, which its key derivations bind.
      * @param secrets The verified root secrets, oldest first; may be empty.
      * @param archiveKeys The archive keys derived earlier, oldest generation first; may be null or empty.
+     * @param vaults The vault secrets by generation, may be null.
      */
-    public KeyRing(PeerAddress address, List<byte[]> secrets, List<byte[]> archiveKeys)
+    public KeyRing(PeerAddress address, List<byte[]> secrets, List<byte[]> archiveKeys, Map<Long, byte[]> vaults)
     {
+        this.vaults = new ConcurrentSkipListMap<>();
+        if(vaults != null)
+        {
+            vaults.forEach((generation, vault) -> this.vaults.put(generation, vault.clone()));
+        }
+
         this.address = address;
         this.secrets = copy(secrets == null ? List.of() : secrets);
         this.archiveKeys = new TreeMap<>();
@@ -62,9 +72,16 @@ public final class KeyRing
      * Replaces the secrets with a longer verified list (a newer generation); shorter lists are ignored.
      *
      * @param secrets The verified root secrets, oldest first.
+     * @param vault The vault secret of the newest of them, null if not known. Those of older generations stay until
+     *              {@link #forgetOlderVaults()}.
      */
-    public synchronized void update(List<byte[]> secrets)
+    public synchronized void update(List<byte[]> secrets, byte[] vault)
     {
+        if(vault != null)
+        {
+            this.vaults.put((long) secrets.size(), vault.clone());
+        }
+
         if(secrets.size() > this.secrets.size())
         {
             this.secrets = copy(secrets);
@@ -104,15 +121,88 @@ public final class KeyRing
     }
 
     /**
-     * Returns the account's encryption key pair of a generation, which is the key others seal mail to.
+     * Returns the vault secret of a generation. An older one is held only until what it seals was sealed again, except for a
+     * bot, whose root secrets derive them.
      *
      * @param generation The generation.
-     * @return The key pair.
-     * @throws SocialboxException If the ring does not hold the generation.
+     * @return The vault secret, null if this ring does not hold it. For an older generation it may be one that opens nothing.
      */
-    public KeyExchangeKeyPair encryptionKeyPair(long generation)
+    private byte[] vault(long generation)
     {
-        return SyncCryptography.encryptionKeyPair(this.address, generation, this.secret(generation));
+        byte[] vault = this.vaults.get(generation);
+        if(vault != null)
+        {
+            return vault;
+        }
+
+        List<byte[]> current = this.secrets;
+        byte[] root = generation < 1 || generation > current.size() ? null : current.get((int) (generation - 1));
+        return root == null ? null : SyncCryptography.chainedVault(this.address, generation, root);
+    }
+
+    /**
+     * Returns whether this ring holds the vault secret of a generation.
+     *
+     * @param generation The generation.
+     * @return True if it does.
+     */
+    public boolean hasVault(long generation)
+    {
+        return this.vaults.containsKey(generation);
+    }
+
+    /**
+     * Returns a copy of the vault secrets held.
+     *
+     * @return The vault secrets by generation.
+     */
+    public Map<Long, byte[]> getVaults()
+    {
+        Map<Long, byte[]> copy = new TreeMap<>();
+        this.vaults.forEach((generation, vault) -> copy.put(generation, vault.clone()));
+        return copy;
+    }
+
+    /**
+     * Returns the generations older than the newest whose vault secrets this ring still holds.
+     *
+     * @return The generations.
+     */
+    public List<Long> olderVaults()
+    {
+        return List.copyOf(this.vaults.headMap(this.getGeneration(), false).keySet());
+    }
+
+    /**
+     * Deletes the vault secrets of every generation but the newest.
+     */
+    public void forgetOlderVaults()
+    {
+        this.vaults.headMap(this.getGeneration(), false).clear();
+    }
+
+    /**
+     * Returns the keep key of a generation.
+     *
+     * @param generation The generation.
+     * @return The key, null if this ring does not hold it.
+     */
+    public byte[] keepKey(long generation)
+    {
+        byte[] vault = this.vault(generation);
+        return vault == null ? null : SyncCryptography.keepKey(this.address, generation, vault);
+    }
+
+    /**
+     * Returns the seed of the account's encryption key pair of a generation, which is the key others seal mail to.
+     *
+     * @param generation The generation.
+     * @return The seed, null if this ring does not hold it.
+     */
+    public byte[] deliverySecret(long generation)
+    {
+        byte[] vault = this.vault(generation);
+        return vault == null ? null : SyncCryptography.deliverySecret(this.address, generation, vault);
     }
 
     /**
@@ -124,6 +214,18 @@ public final class KeyRing
     public byte[] indexKey()
     {
         return SyncCryptography.indexKey(this.address, this.secret(1));
+    }
+
+    /**
+     * Returns the key a generation sums collections up with.
+     *
+     * @param generation The generation.
+     * @return The key.
+     * @throws SocialboxException If the ring does not hold the generation.
+     */
+    public byte[] digestKey(long generation)
+    {
+        return SyncCryptography.digestKey(this.address, generation, this.secret(generation));
     }
 
     /**
@@ -255,6 +357,13 @@ public final class KeyRing
         return null;
     }
 
+    /**
+     * Returns the root secret of a generation, which is the key others seal sync data to. It is never null for a generation this ring holds.
+     *
+     * @param generation The generation.
+     * @return The secret.
+     * @throws SocialboxException If the ring does not hold the generation.
+     */
     private byte[] secret(long generation)
     {
         List<byte[]> current = this.secrets;
@@ -266,6 +375,12 @@ public final class KeyRing
         return current.get((int) (generation - 1));
     }
 
+    /**
+     * Returns a copy of a list of secrets.
+     *
+     * @param secrets The secrets.
+     * @return The copy.
+     */
     private static List<byte[]> copy(List<byte[]> secrets)
     {
         List<byte[]> copy = new ArrayList<>(secrets.size());
