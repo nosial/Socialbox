@@ -62,6 +62,12 @@ public final class EventJournal
     public static void publish(UUID accountUuid, EventType type, Object data)
     {
         EVENTS.append(accountUuid.toString(), new StoredEvent(type, Codec.toPlain(data), System.currentTimeMillis()));
+        if(type == EventType.PROFILE_CHANGED)
+        {
+            UpdateHub.changed(UpdateHub.topic(UpdateStreams.ACCOUNT, accountUuid));
+            return;
+        }
+
         UpdateHub.changed(accountUuid, UpdateStreams.ACCOUNT);
     }
 
@@ -131,7 +137,7 @@ public final class EventJournal
      */
     public static int prune()
     {
-        long cutoff = System.currentTimeMillis() - Configuration.getEventsConfiguration().retention() * 1000L;
+        long cutoff = System.currentTimeMillis() - Configuration.getUpdatesConfiguration().retention();
         int trimmed = 0;
         for(String owner : EVENTS.owners())
         {
