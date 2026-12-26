@@ -247,14 +247,14 @@ public final class ChatsMethods
      *
      * @param chatUuid The chat.
      * @param peer The other account.
-     * @param alias The address of the identity a bot speaks for in the chat, omitted for none.
-     * @param grant The peer's trust grant to this bot (scope {@code chats}), omitted for none.
+     * @param aliasKey The key of the alias a bot speaks for in the chat ({@code Alias#key}), omitted for none.
+     * @param grant The peer's trust grant to this bot, which a bot that starts a chat shows, omitted for accounts.
      * @param accept True when answering the peer's invitation.
      */
     public record ChatsOpenDirect(
             @Param("chat_uuid") UUID chatUuid,
             @Param("peer") PeerAddress peer,
-            @Param(value = "alias", required = false, maxLength = Validate.MAX_ADDRESS_LENGTH) String alias,
+            @Param(value = "alias_key", required = false, maxLength = 64) String aliasKey,
             @Param(value = "grant", required = false) TrustGrant grant,
             @Param(value = "accept", required = false) Boolean accept)
             implements MethodParametersInterface<Boolean>
