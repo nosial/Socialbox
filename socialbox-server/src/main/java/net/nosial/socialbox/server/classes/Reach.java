@@ -12,6 +12,7 @@ import net.nosial.socialbox.server.classes.managers.RelationshipManager;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.server.objects.AccountRow;
+import net.nosial.socialbox.server.objects.SessionRow;
 
 import java.util.Arrays;
 
@@ -63,16 +64,16 @@ public final class Reach
     /**
      * Returns how much of a local account a caller may see.
      *
-     * @param context The caller.
+     * @param session The caller.
      * @param account The account.
      * @param pass A reach pass the caller showed, may be null.
      * @param known A head of the account's log or its account id (at seq 0) the caller showed, may be null.
      * @param sessionKey A session key of the account the caller showed, may be null.
      * @return The access.
      */
-    public static Access of(RequestContext context, AccountRow account, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
+    public static Access of(SessionRow session, AccountRow account, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
     {
-        if(!context.isHost() && account.uuid().equals(context.getSession().getAccountUuid()))
+        if(!session.isHost() && account.uuid().equals(session.getAccountUuid()))
         {
             return Access.OWNER;
         }
@@ -81,11 +82,11 @@ public final class Reach
         Access access = account.discoverable() && !disabled ? Access.PUBLIC : Access.NONE;
         if(!disabled && pass != null && pass.matches(account.reachKey()) && !RelationshipManager.isRevoked(account, pass.passUuid()))
         {
-            access = max(access, Access.PUBLIC);
-            PeerAddress caller = context.isHost() || !context.getSession().isAuthenticated() ? null : context.getAddress();
+            access = max(access, pass.scope() == null ? Access.PUBLIC : Access.KEYS);
+            PeerAddress caller = session.isHost() || !session.isAuthenticated() ? null : session.getAddress();
             if(pass.grant() != null && caller != null && caller.equals(pass.grant().grantee()) && account.getAddress().equals(pass.grant().grantor())
                     && RelationshipManager.check(pass.grant()).status() == GrantStatus.VALID
-                    && PeerResolver.givenToCurrent(caller, context.getSession().getIdentityKey(), pass.grant().issued()))
+                    && PeerResolver.givenToCurrent(caller, pass.grant().issued()))
             {
                 access = Access.CONTACTS;
             }
@@ -117,8 +118,25 @@ public final class Reach
      */
     public static Resolved require(RequestContext context, PeerAddress address, Access needed, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
     {
+        return require(context.getSession(), address, needed, pass, known, sessionKey);
+    }
+
+    /**
+     * Requires a session to see at least some of a local account, and returns the account.
+     *
+     * @param session The caller.
+     * @param address The account's address.
+     * @param needed The least access needed.
+     * @param pass A reach pass the caller showed, may be null.
+     * @param known A head of the account's log or its account id (at seq 0) the caller showed, may be null.
+     * @param sessionKey A session key of the account the caller showed, may be null.
+     * @return The account and the access the caller has.
+     * @throws SocialboxException With PEER_NOT_FOUND, the same answer as for an address nobody holds, otherwise.
+     */
+    public static Resolved require(SessionRow session, PeerAddress address, Access needed, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
+    {
         AccountRow account = PeerResolver.requireLocalAccount(address);
-        Access access = of(context, account, pass, known, sessionKey);
+        Access access = of(session, account, pass, known, sessionKey);
         if(!access.includes(needed))
         {
             throw PeerResolver.notFound(address);
