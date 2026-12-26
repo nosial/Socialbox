@@ -40,7 +40,7 @@ public final class ChatRules
 
     /**
      * Returns whether an account is a member: the owner, an administrator, a private chat's member, or (for a public
-     * chat) on the roster.
+     * chat) on the roster. A bot is one only as an administrator.
      *
      * @param state The chat.
      * @param account The account.
@@ -50,6 +50,11 @@ public final class ChatRules
     public static boolean isMember(ChatState state, PeerAddress account, boolean joined)
     {
         SpaceRole role = state.roleOf(account);
+        if(account != null && account.isBot())
+        {
+            return role == SpaceRole.ADMIN;
+        }
+
         return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER || (role == SpaceRole.VISITOR && !state.isPrivate() && joined);
     }
 
@@ -199,7 +204,7 @@ public final class ChatRules
 
         if(account != null && account.isBot())
         {
-            return state.getInvited().contains(account) ? null : "Bots join only when invited";
+            return state.roleOf(account) == SpaceRole.ADMIN ? null : "Bots join only as administrators, by accepting an invitation as one";
         }
 
         return state.getSettings().join() == SpaceJoin.OPEN || state.getInvited().contains(account) ? null : "This chat is invite only";
