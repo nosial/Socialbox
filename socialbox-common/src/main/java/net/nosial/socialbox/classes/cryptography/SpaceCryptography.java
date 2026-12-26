@@ -9,9 +9,13 @@ import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.enums.spaces.SpaceType;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
+import net.nosial.socialbox.objects.cryptography.SealedKey;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.spaces.SpaceSecrets;
 
@@ -90,6 +94,213 @@ public final class SpaceCryptography
     public static byte[] contentKey(SpaceType type, byte[] nonce, long epoch, byte[] memberSecret)
     {
         return Cryptography.deriveKey(type.contentLabel(), context(nonce, epoch), memberSecret);
+    }
+
+    /**
+     * Derives the key of one record. Members pick their nonces without knowing of each other, so each record is sealed
+     * under a key of its own and two equal nonces harm nobody.
+     *
+     * @param type The type of space.
+     * @param contentKey The epoch's content key.
+     * @param recordUuid The record's identifier.
+     * @return The key.
+     */
+    public static byte[] recordKey(SpaceType type, byte[] contentKey, UUID recordUuid)
+    {
+        return Cryptography.deriveKey(type.recordLabel(), new LpWriter().uuid(recordUuid).toByteArray(), contentKey);
+    }
+
+    /**
+     * Derives an epoch's key for typing and call signals, which are never stored.
+     *
+     * @param type The type of space.
+     * @param nonce The space's creation nonce.
+     * @param secrets The epoch's secrets.
+     * @return The key.
+     */
+    public static byte[] signalKey(SpaceType type, byte[] nonce, SpaceSecrets secrets)
+    {
+        return Cryptography.deriveKey(type.signalLabel(), context(nonce, secrets.epoch()), secrets.member());
+    }
+
+    /**
+     * Returns the hash of a private space's log stream before its first record.
+     *
+     * @param space The space.
+     * @return The hash.
+     */
+    public static byte[] streamStart(SpaceAddressInterface space)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.SPACE_STREAM).str(space.toString()).toByteArray());
+    }
+
+    /**
+     * Returns the hash of a private space's log stream after one more record.
+     *
+     * @param previous The hash before it.
+     * @param recordUuid The record.
+     * @param sealedHash The hash of its sealed bytes.
+     * @return The hash.
+     */
+    public static byte[] streamNext(byte[] previous, UUID recordUuid, byte[] sealedHash)
+    {
+        return Cryptography.hash(LpWriter.label(DomainLabel.SPACE_STREAM).lp(previous).uuid(recordUuid).lp(sealedHash).toByteArray());
+    }
+
+    /**
+     * Returns the tag an account finds its slot of a rekey by. Only who holds the member secret of the epoch the rekey
+     * started from can compute it.
+     *
+     * @param type The type of space.
+     * @param nonce The space's creation nonce.
+     * @param epoch The epoch the rekey starts.
+     * @param base The member secret of the epoch the rekey starts from.
+     * @param account The account.
+     * @param generation The generation of the account's encryption key the slot is sealed to.
+     * @return The tag.
+     */
+    public static byte[] slotTag(SpaceType type, byte[] nonce, long epoch, byte[] base, PeerAddress account, long generation)
+    {
+        byte[] key = Cryptography.deriveKey(type.slotLabel(), context(nonce, epoch), base);
+        return Arrays.copyOf(Cryptography.hmac(key, LpWriter.label(type.slotLabel()).str(account.toString()).integer(generation).toByteArray()), SpaceKeySlot.TAG_LENGTH);
+    }
+
+    /**
+     * Seals an epoch's secrets to one account. A slot has the same size with and without the administrator secret.
+     *
+     * @param space The space.
+     * @param tag The slot's tag.
+     * @param account The account.
+     * @param encryptionKey The account's encryption key.
+     * @param secrets The secrets, without the administrator secret for a plain member.
+     * @return The slot.
+     */
+    public static SpaceKeySlot sealSlot(SpaceAddressInterface space, byte[] tag, PeerAddress account, TypedKey encryptionKey, SpaceSecrets secrets)
+    {
+        byte[] payload = new LpWriter().integer(secrets.epoch()).lp(secrets.member()).lp(secrets.admin() == null ? new byte[SECRET_LENGTH] : secrets.admin())
+                .bool(secrets.admin() != null).toByteArray();
+        SealedKey seal = SealCryptography.seal(space.spaceType().sealLabel(), slotContext(space, secrets.epoch(), tag), account, encryptionKey, payload);
+        return new SpaceKeySlot(tag, seal.encapsulation(), seal.wrappedKey());
+    }
+
+    /**
+     * Opens a slot. The secrets still have to be checked against the log ({@link #matches}).
+     *
+     * @param space The space.
+     * @param epoch The epoch the slot is for.
+     * @param slot The slot.
+     * @param account The account.
+     * @param encryptionKeyPair The account's encryption key pair of the generation the tag names.
+     * @return The secrets.
+     * @throws CryptographyException If it does not open or is malformed.
+     */
+    public static SpaceSecrets openSlot(SpaceAddressInterface space, long epoch, SpaceKeySlot slot, PeerAddress account, KeyExchangeKeyPair encryptionKeyPair)
+    {
+        byte[] payload = SealCryptography.unseal(space.spaceType().sealLabel(), slotContext(space, epoch, slot.tag()),
+                new SealedKey(account, slot.encapsulation(), slot.wrappedKey()), encryptionKeyPair);
+        try
+        {
+            LpReader reader = new LpReader(payload);
+            long named = reader.integer();
+            byte[] member = reader.lp();
+            byte[] admin = reader.lp();
+            boolean manages = reader.integer() == 1;
+            if(reader.hasRemaining() || named != epoch || member.length != SECRET_LENGTH || admin.length != SECRET_LENGTH)
+            {
+                throw new CryptographyException("Malformed key slot");
+            }
+
+            return new SpaceSecrets(epoch, member, manages ? admin : null);
+        }
+        catch(IllegalArgumentException e)
+        {
+            throw new CryptographyException("Malformed key slot", e);
+        }
+    }
+
+    /**
+     * Seals a secret to the one account a log entry gives it to, beside the entry in its record. A new manager of the
+     * members gets the epoch's administrator secret and a new owner the owner secret.
+     *
+     * @param space The space.
+     * @param epoch The epoch of the record.
+     * @param recordUuid The record's identifier.
+     * @param account The account.
+     * @param encryptionKey The account's encryption key.
+     * @param secret The secret.
+     * @return The sealed secret.
+     */
+    public static SealedKey sealBeside(SpaceAddressInterface space, long epoch, UUID recordUuid, PeerAddress account, TypedKey encryptionKey, byte[] secret)
+    {
+        return SealCryptography.seal(space.spaceType().sealLabel(), besideContext(space, epoch, recordUuid), account, encryptionKey, secret);
+    }
+
+    /**
+     * Opens a secret sealed beside a log entry.
+     *
+     * @param space The space.
+     * @param epoch The epoch of the record.
+     * @param recordUuid The record's identifier.
+     * @param sealed The sealed secret.
+     * @param encryptionKeyPair The recipient's encryption key pair.
+     * @return The secret.
+     * @throws CryptographyException If it does not open or is no secret.
+     */
+    public static byte[] openBeside(SpaceAddressInterface space, long epoch, UUID recordUuid, SealedKey sealed, KeyExchangeKeyPair encryptionKeyPair)
+    {
+        byte[] secret = SealCryptography.unseal(space.spaceType().sealLabel(), besideContext(space, epoch, recordUuid), sealed, encryptionKeyPair);
+        if(secret.length != SECRET_LENGTH)
+        {
+            throw new CryptographyException("Malformed secret beside an entry");
+        }
+
+        return secret;
+    }
+
+    /**
+     * Returns the digest of a {@code spacesPutKeys} call.
+     *
+     * @param keysUuid The set the slots belong to.
+     * @param epoch The epoch they are for.
+     * @param base The epoch their tags derive from.
+     * @param slots The slots.
+     * @return The digest.
+     */
+    public static byte[] digestPutKeys(UUID keysUuid, long epoch, long base, List<SpaceKeySlot> slots)
+    {
+        LpWriter writer = new LpWriter().uuid(keysUuid).integer(epoch).integer(base).integer(slots.size());
+        slots.forEach(slot -> writer.lp(slot.tag()).lp(slot.encapsulation()).lp(slot.wrappedKey()));
+        return digest(writer);
+    }
+
+    /**
+     * Returns the digest of a {@code spacesGetKeys} call.
+     *
+     * @param epoch The epoch the caller holds.
+     * @param tags The tags asked for.
+     * @return The digest.
+     */
+    public static byte[] digestGetKeys(long epoch, List<byte[]> tags)
+    {
+        LpWriter writer = new LpWriter().integer(epoch).integer(tags.size());
+        tags.forEach(writer::lp);
+        return digest(writer);
+    }
+
+    /**
+     * Returns what a slot is bound to.
+     */
+    private static byte[] slotContext(SpaceAddressInterface space, long epoch, byte[] tag)
+    {
+        return new LpWriter().str(space.toString()).integer(epoch).lp(tag).toByteArray();
+    }
+
+    /**
+     * Returns what a secret beside a log entry is bound to.
+     */
+    private static byte[] besideContext(SpaceAddressInterface space, long epoch, UUID recordUuid)
+    {
+        return new LpWriter().str(space.toString()).integer(epoch).uuid(recordUuid).toByteArray();
     }
 
     /**
@@ -271,13 +482,15 @@ public final class SpaceCryptography
      * @param epoch The new epoch.
      * @param accessKey The new access key.
      * @param adminKey The new administrator key.
+     * @param keysUuid The set of key slots the rekey takes.
+     * @param seen The position up to which the caller read the space.
+     * @param records The records stored with it.
      * @return The digest.
      */
-    public static byte[] digestRekey(long epoch, TypedKey accessKey, TypedKey adminKey)
+    public static byte[] digestRekey(long epoch, TypedKey accessKey, TypedKey adminKey, UUID keysUuid, long seen, List<SealedRecord> records)
     {
-        return digest(new LpWriter().integer(epoch).key(accessKey).key(adminKey));
+        return digest(new LpWriter().integer(epoch).key(accessKey).key(adminKey).uuid(keysUuid).integer(seen).lp(digestPut(records)));
     }
-
 
     /**
      * Builds the commitment a private space's {@code create} or {@code rekey} log entry makes to the public keys of the
@@ -393,7 +606,7 @@ public final class SpaceCryptography
      */
     public static byte[] seal(byte[] contentKey, SpaceAddressInterface space, long epoch, UUID recordUuid, byte[] plaintext)
     {
-        return Cryptography.seal(contentKey, SyncCryptography.pad(plaintext), recordAad(space, epoch, recordUuid));
+        return Cryptography.seal(recordKey(space.spaceType(), contentKey, recordUuid), SyncCryptography.pad(plaintext), recordAad(space, epoch, recordUuid));
     }
 
     /**
@@ -408,7 +621,7 @@ public final class SpaceCryptography
      */
     public static byte[] open(byte[] contentKey, SpaceAddressInterface space, long epoch, UUID recordUuid, byte[] sealed)
     {
-        return SyncCryptography.unpad(Cryptography.unseal(contentKey, sealed, recordAad(space, epoch, recordUuid)));
+        return SyncCryptography.unpad(Cryptography.unseal(recordKey(space.spaceType(), contentKey, recordUuid), sealed, recordAad(space, epoch, recordUuid)));
     }
 
     /**
@@ -426,7 +639,7 @@ public final class SpaceCryptography
     public static byte[] sealLink(byte[] contentKey, SpaceAddressInterface space, long epoch, UUID recordUuid, SpaceSecrets previous)
     {
         byte[] payload = new LpWriter().integer(previous.epoch()).lp(previous.member()).toByteArray();
-        return Cryptography.seal(contentKey, SyncCryptography.pad(payload), linkAad(space, epoch, recordUuid));
+        return Cryptography.seal(recordKey(space.spaceType(), contentKey, recordUuid), SyncCryptography.pad(payload), linkAad(space, epoch, recordUuid));
     }
 
     /**
@@ -442,7 +655,7 @@ public final class SpaceCryptography
      */
     public static SpaceSecrets openLink(byte[] contentKey, SpaceAddressInterface space, long epoch, UUID recordUuid, byte[] sealed)
     {
-        byte[] payload = SyncCryptography.unpad(Cryptography.unseal(contentKey, sealed, linkAad(space, epoch, recordUuid)));
+        byte[] payload = SyncCryptography.unpad(Cryptography.unseal(recordKey(space.spaceType(), contentKey, recordUuid), sealed, linkAad(space, epoch, recordUuid)));
         try
         {
             LpReader reader = new LpReader(payload);
