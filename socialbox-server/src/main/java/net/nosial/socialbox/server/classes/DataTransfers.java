@@ -1,8 +1,13 @@
 package net.nosial.socialbox.server.classes;
 
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.TicketProof;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.classes.protocol.ReplayWindow;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
 import net.nosial.socialbox.enums.files.TransferMode;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -13,7 +18,7 @@ import net.nosial.socialbox.server.classes.managers.SessionManager;
 import net.nosial.socialbox.server.classes.protocol.EnvelopeProcessor;
 import net.nosial.socialbox.server.classes.stores.StoreMap;
 import net.nosial.socialbox.server.classes.stores.TransientStore;
-import net.nosial.socialbox.server.enums.ServerLimit;
+import net.nosial.socialbox.server.classes.transport.TicketedRequest;
 import net.nosial.socialbox.server.interfaces.TransferTargetInterface;
 import net.nosial.socialbox.server.objects.SessionRow;
 import net.nosial.socialbox.server.objects.TransferTicket;
@@ -24,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 public final class DataTransfers
 {
@@ -34,6 +40,19 @@ public final class DataTransfers
     private static final Map<String, AtomicInteger> RUNNING = new ConcurrentHashMap<>();
     private static final StoreMap<TransferTicket> TICKETS = TransientStore.map("transfer_tickets", TransferTicket.class);
     private static final StoreMap<Boolean> BY_RESOURCE = TransientStore.map("transfer_ticket_resources", Boolean.class);
+    private static final StoreMap<Numbers> NUMBERS = TransientStore.map("transfer_ticket_numbers", Numbers.class);
+    private static final String ENTRY = "taken";
+    private static final Object[] GUARDS = Stream.generate(Object::new).limit(64).toArray();
+
+    /**
+     * The request numbers taken for a ticket.
+     *
+     * @param highest The highest number.
+     * @param seen Which numbers of the window were taken.
+     */
+    public record Numbers(long highest, byte[] seen)
+    {
+    }
 
     /**
      * Registers a transfer target.
@@ -57,45 +76,44 @@ public final class DataTransfers
     public static Transfer issue(TransferTargetInterface target, String resource, SessionRow session, TransferMode mode)
     {
         byte[] ticket = Cryptography.randomBytes(Transfer.TICKET_LENGTH);
-        long expires = System.currentTimeMillis() + Configuration.getLimitsConfiguration().get(ServerLimit.TRANSFER_TICKET_LIFETIME);
-        TransferTicket stored = new TransferTicket(Cryptography.hash(ticket), target.getName(), resource, session.getUuid(), mode, expires);
-        String hash = HexFormat.of().formatHex(stored.ticketHash());
+        long expires = System.currentTimeMillis() + ProtocolConstant.TRANSFER_TICKET_LIFETIME.getValue();
+        byte[] identifier = TicketProof.id(ticket);
+        TransferTicket stored = new TransferTicket(identifier, Cryptography.seal(ServerIdentity.getInternalKey(), ticket, sealContext(identifier)), target.getName(), resource,
+                session.getUuid(), mode, expires);
+        String id = HexFormat.of().formatHex(identifier);
         TransientStore.atomically(() ->
         {
-            TICKETS.put(stored.target(), hash, stored, expires);
-            BY_RESOURCE.put(stored.target() + "|" + resource, hash, Boolean.TRUE, expires);
+            TICKETS.put(stored.target(), id, stored, expires);
+            BY_RESOURCE.put(stored.target() + "|" + resource, id, Boolean.TRUE, expires);
         });
         return new Transfer(ticket, mode, expires);
     }
 
     /**
-     * Resolves a ticket presented on the data plane and checks everything that must still hold. The ticket must be
-     * known, unexpired and of the requested mode, its session live, and the target must still allow access.
+     * Resolves the ticket a data request names and checks everything that must still hold. The ticket must be known,
+     * unexpired and of the requested mode, the proof right and its number new, its session live, and the target must
+     * still allow access. The number stays taken whatever happens afterwards.
      *
-     * @param ticket The presented ticket.
+     * @param request The request.
      * @param mode The mode of the request.
      * @return The resolved ticket with its target and session.
      * @throws SocialboxException With TRANSFER_INVALID if anything does not hold.
      */
-    public static Resolved resolve(byte[] ticket, TransferMode mode)
+    public static Resolved resolve(TicketedRequest request, TransferMode mode)
     {
-        if(ticket == null || ticket.length != Transfer.TICKET_LENGTH)
-        {
-            throw new SocialboxException(StandardError.TRANSFER_INVALID, ERROR_INVALID);
-        }
-
-        byte[] hash = Cryptography.hash(ticket);
+        String id = HexFormat.of().formatHex(request.id());
         TransferTicket stored = null;
         for(String target : TARGETS.keySet())
         {
-            stored = TICKETS.get(target, HexFormat.of().formatHex(hash));
+            stored = TICKETS.get(target, id);
             if(stored != null)
             {
                 break;
             }
         }
 
-        if(stored == null || stored.mode() != mode || stored.isExpired(System.currentTimeMillis()))
+        if(stored == null || stored.mode() != mode || stored.isExpired(System.currentTimeMillis()) ||
+                !request.isProvenBy(ServerIdentity.unseal(stored.sealed(), sealContext(stored.id()))) || !take(id, request.number(), stored.expires()))
         {
             throw new SocialboxException(StandardError.TRANSFER_INVALID, ERROR_INVALID);
         }
@@ -107,7 +125,7 @@ public final class DataTransfers
             throw new SocialboxException(StandardError.TRANSFER_INVALID, ERROR_INVALID);
         }
 
-        if(session.isExternal() && !session.isHost() && System.currentTimeMillis() >= session.getStandingExpires())
+        if(EnvelopeProcessor.isStandingDue(session))
         {
             try
             {
@@ -128,6 +146,36 @@ public final class DataTransfers
     }
 
     /**
+     * Takes the number of a request, which counts once for its ticket.
+     *
+     * @param id The ticket's identifier.
+     * @param number The number.
+     * @param expires When the ticket expires.
+     * @return False if it was taken before or is too old to tell.
+     */
+    private static boolean take(String id, long number, long expires)
+    {
+        synchronized(GUARDS[(id.hashCode() & 0x7fffffff) % GUARDS.length])
+        {
+            int size = ProtocolConstant.REPLAY_WINDOW.getInt();
+            Numbers taken = NUMBERS.get(id, ENTRY);
+            ReplayWindow window = taken == null ? new ReplayWindow(0, size) : new ReplayWindow(taken.highest(), taken.seen(), size);
+            if(!window.accept(number))
+            {
+                return false;
+            }
+
+            NUMBERS.put(id, ENTRY, new Numbers(window.getHighest(), window.seen()), expires);
+            return true;
+        }
+    }
+
+    private static byte[] sealContext(byte[] id)
+    {
+        return LpWriter.label(DomainLabel.TICKET_ID).lp(id).toByteArray();
+    }
+
+    /**
      * Revokes every ticket of a resource, such as a deleted file.
      *
      * @param target The target's name.
@@ -136,12 +184,13 @@ public final class DataTransfers
     public static void revoke(String target, String resource)
     {
         String owner = target + "|" + resource;
-        for(String hash : BY_RESOURCE.list(owner).keySet())
+        for(String id : BY_RESOURCE.list(owner).keySet())
         {
             TransientStore.atomically(() ->
             {
-                TICKETS.remove(target, hash);
-                BY_RESOURCE.remove(owner, hash);
+                TICKETS.remove(target, id);
+                BY_RESOURCE.remove(owner, id);
+                NUMBERS.remove(id, ENTRY);
             });
         }
     }
