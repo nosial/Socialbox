@@ -11,6 +11,8 @@ import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Peer;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Picture;
 
 import java.io.IOException;
@@ -82,6 +84,52 @@ public final class PicturesMethods extends AbstractMethods
     public byte[] of(ServerInfo server)
     {
         return server.picture() == null ? null : this.download(server.picture(), server.domain());
+    }
+
+    /**
+     * Returns the picture of an alias. It comes from the server of the bot that wrote the content and from nowhere else,
+     * over an anonymous session, because a picture made for one reader would tell who read what and when. For the same
+     * reason a client shows those of mail only when the bot is a contact or the user asks.
+     *
+     * @param alias The alias.
+     * @param author The verified author of the content, never an address the alias names.
+     * @return The image, null if the alias shows none or the server no longer has it.
+     * @throws SocialboxException If the picture cannot be fetched or breaks a rule.
+     */
+    public byte[] of(Alias alias, PeerAddress author)
+    {
+        if(alias.picture() == null || !Alias.mayUse(author))
+        {
+            return null;
+        }
+
+        if(!Pictures.isAliasPicture(alias.picture()))
+        {
+            throw refusal(PictureProblem.SIZE);
+        }
+
+        byte[] image;
+        try
+        {
+            image = this.download(alias.picture(), () -> this.client.anonymousOf(author.domain()));
+        }
+        catch(SocialboxException e)
+        {
+            if(e.is(StandardError.NOT_FOUND))
+            {
+                return null;
+            }
+
+            throw e;
+        }
+
+        PictureProblem problem = Pictures.checkAliasImage(image);
+        if(problem != null)
+        {
+            throw refusal(problem);
+        }
+
+        return image;
     }
 
     /**
@@ -203,7 +251,7 @@ public final class PicturesMethods extends AbstractMethods
      * @return A {@link SocialboxException} instance with the error code {@code PICTURE_INVALID}, a
      *         descriptive error message, and additional error details in a structured format.
      */
-    private static SocialboxException refusal(PictureProblem problem)
+    static SocialboxException refusal(PictureProblem problem)
     {
         return new SocialboxException(StandardError.PICTURE_INVALID, "Not a valid display picture (" + problem.getName() + ")",
                 Map.of("reason", problem.getName()));
