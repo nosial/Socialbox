@@ -1,25 +1,26 @@
 package net.nosial.socialbox.client.methods;
 
-import net.nosial.socialbox.Protocol;
+import net.nosial.socialbox.objects.server.ServerInfo;
 import net.nosial.socialbox.classes.Pictures;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.PictureProblem;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Peer;
-import net.nosial.socialbox.objects.files.FileEntry;
-import net.nosial.socialbox.objects.files.FileReference;
-import net.nosial.socialbox.objects.server.ServerInfo;
+import net.nosial.socialbox.objects.Picture;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 public final class PicturesMethods extends AbstractMethods
 {
@@ -39,42 +40,25 @@ public final class PicturesMethods extends AbstractMethods
     }
 
     /**
-     * Uploads an image to this account's files and publishes it as the account's display picture. The previous
-     * picture's file, if it was one of this account's, is deleted.
+     * Sets this account's display picture.
      *
-     * @param image A prepared picture, which is a bare JPEG XL codestream within this server's limits.
-     * @return The published reference.
-     * @throws SocialboxException With PICTURE_INVALID if the image breaks a rule (checked before anything is uploaded).
+     * @param image A prepared picture, which is a bare JPEG XL codestream within the protocol's limits.
+     * @return The picture.
+     * @throws SocialboxException With PICTURE_INVALID if the image breaks a rule (checked before it is sent).
      */
-    public FileReference set(Path image)
+    public Picture set(Path image)
     {
-        requireValid(image, this.client.getServer().information());
-        FileReference previous = this.client.getSelf().picture();
-        FileEntry entry = this.client.files().upload(image, "Display picture.jxl", Protocol.PICTURE_CONTENT_TYPE, null);
-        this.client.settings().setPicture(entry.reference());
-        if(previous != null && previous.host().equals(this.client.getDomain()) && !previous.fileUuid().equals(entry.reference().fileUuid()))
-        {
-            this.deleteOwnFile(previous);
-        }
-
-        return entry.reference();
+        return this.client.settings().setPicture(requireValid(image));
     }
 
     /**
-     * Removes this account's display picture and deletes its file.
+     * Removes this account's display picture.
      *
      * @return True if there was one.
      */
     public boolean delete()
     {
-        FileReference previous = this.client.getSelf().picture();
-        boolean removed = this.client.settings().deletePicture();
-        if(previous != null && previous.host().equals(this.client.getDomain()))
-        {
-            this.deleteOwnFile(previous);
-        }
-
-        return removed;
+        return this.client.settings().deletePicture();
     }
 
     /**
@@ -101,23 +85,35 @@ public final class PicturesMethods extends AbstractMethods
     }
 
     /**
-     * Downloads a picture from its host, checks it and caches it.
+     * Fetches a picture from its subject's domain, checks it and caches it.
      *
-     * @param reference The picture.
-     * @param expectedHost The subject's domain, which is the account's, the space's or the server's. A picture hosted
-     *                     anywhere else is refused before anything is fetched.
+     * @param picture The picture.
+     * @param domain The subject's domain, which is the account's, the space's or the server's.
      * @return The image.
      * @throws SocialboxException With PICTURE_INVALID if the picture breaks a rule.
      */
-    public byte[] download(FileReference reference, String expectedHost)
+    public byte[] download(Picture picture, String domain)
     {
-        PictureProblem problem = Pictures.checkReference(reference, expectedHost, ServerProperty.MAX_PICTURE_SIZE.getMaximum());
-        if(problem != null)
+        return this.download(picture, () -> this.client.forDomain(domain));
+    }
+
+    /**
+     * Fetches a picture through a given client, such as a private space's anonymous one, checks it and caches it.
+     *
+     * @param picture The picture.
+     * @param through Returns the client of the server that holds it.
+     * @return The image.
+     * @throws SocialboxException With PICTURE_INVALID if the picture breaks a rule.
+     */
+    public byte[] download(Picture picture, Supplier<SocialboxClient> through)
+    {
+        if(!picture.isWellFormed())
         {
-            throw refusal(problem);
+            throw refusal(PictureProblem.HASH);
         }
 
-        String key = reference.host() + "/" + reference.fileUuid();
+        // The hash names the image, whoever serves it
+        String key = HexFormat.of().formatHex(picture.hash());
         synchronized(this.cache)
         {
             byte[] hit = this.cache.get(key);
@@ -127,9 +123,23 @@ public final class PicturesMethods extends AbstractMethods
             }
         }
 
-        SocialboxClient host = this.client.forDomain(reference.host());
-        byte[] image = this.client.files().downloadBytes(reference);
-        problem = Pictures.checkImage(image, host.getServer().information());
+        SocialboxClient host = through.get();
+        byte[] image = host.call(StandardMethod.PICTURES_GET, parameters("picture_uuid", picture.pictureUuid()), byte[].class);
+        try
+        {
+            image = picture.key() == null || image == null ? image : Pictures.open(picture, image);
+        }
+        catch(CryptographyException e)
+        {
+            throw refusal(PictureProblem.HASH);
+        }
+
+        if(image == null || !picture.matches(image))
+        {
+            throw refusal(PictureProblem.HASH);
+        }
+
+        PictureProblem problem = Pictures.checkImage(image);
         if(problem != null)
         {
             throw refusal(problem);
@@ -154,18 +164,18 @@ public final class PicturesMethods extends AbstractMethods
     }
 
     /**
-     * Checks a prepared image against the rules of the server that will host it, before it is uploaded.
+     * Checks a prepared image against the rules for display pictures, before it is sent.
      *
      * @param image The image.
-     * @param host The hosting server's information.
+     * @return The image's bytes.
      * @throws SocialboxException With PICTURE_INVALID if it breaks a rule.
      */
-    public static void requireValid(Path image, ServerInfo host)
+    public static byte[] requireValid(Path image)
     {
         byte[] bytes;
         try
         {
-            if(Files.size(image) > host.getProperty(ServerProperty.MAX_PICTURE_SIZE))
+            if(Files.size(image) > ProtocolConstant.MAX_PICTURE_SIZE.getValue())
             {
                 throw refusal(PictureProblem.SIZE);
             }
@@ -177,33 +187,13 @@ public final class PicturesMethods extends AbstractMethods
             throw new UncheckedIOException(e);
         }
 
-        PictureProblem problem = Pictures.checkImage(bytes, host);
+        PictureProblem problem = Pictures.checkImage(bytes);
         if(problem != null)
         {
             throw refusal(problem);
         }
-    }
 
-    /**
-     * Deletes a file associated with this account, identified by its reference, and removes its entry if it exists.
-     *
-     * @param reference The reference to the file, containing details such as its UUID and host, which will be used to locate and delete the file.
-     */
-    private void deleteOwnFile(FileReference reference)
-    {
-        try
-        {
-            this.client.files().delete(List.of(reference.fileUuid()));
-            FileEntry entry = this.client.files().getEntry(reference.host(), reference.fileUuid());
-            if(entry != null)
-            {
-                this.client.files().deleteEntry(entry);
-            }
-        }
-        catch(SocialboxException e)
-        {
-            // The old picture stays among the account's files; it is no longer shown
-        }
+        return bytes;
     }
 
     /**
