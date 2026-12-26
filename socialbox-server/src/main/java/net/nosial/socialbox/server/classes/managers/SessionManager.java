@@ -138,6 +138,12 @@ public final class SessionManager
         return session == null || isExpired(session) ? null : session;
     }
 
+    /**
+     * Returns the sessions that renewed a session, in order of creation.
+     *
+     * @param uuid The session identifier.
+     * @return The sessions, empty if none.
+     */
     private static List<SessionRow> successors(UUID uuid)
     {
         return DatabaseConnection.query("SELECT uuid FROM sessions WHERE previous_uuid=? ORDER BY keys_created DESC", resultSet -> UUID.fromString(resultSet.getString("uuid")),
@@ -180,6 +186,7 @@ public final class SessionManager
         }
 
         PushWakes.forget(session.getAccountUuid());
+        log.debug("Session {} renews session {}", session.getUuid(), old.getUuid());
         return session;
     }
 
@@ -357,7 +364,7 @@ public final class SessionManager
             }
             catch(RuntimeException e)
             {
-                log.warn("Failed to persist the state of session {}: {}", session.getUuid(), e.getMessage());
+                log.warn("Failed to persist the state of session {}", session.getUuid(), e);
             }
         }
     }
@@ -422,6 +429,7 @@ public final class SessionManager
         UpdateHub.removeSession(session);
         SessionRpc.remove(session.getUuid());
         PushWakes.forget(session.getAccountUuid());
+        log.debug("Closed session {}", session.getUuid());
     }
 
     /**
@@ -457,6 +465,7 @@ public final class SessionManager
 
     private static void endSessionsOfAccount(UUID accountUuid)
     {
+        log.debug("Closing every session of account {}", accountUuid);
         PushWakes.forget(accountUuid);
         SESSIONS.asMap().values().stream().filter(session -> accountUuid.equals(session.getAccountUuid())).forEach(SessionRow::close);
         ATTACHED.values().stream().map(Attachment::session).filter(session -> accountUuid.equals(session.getAccountUuid())).forEach(session ->
@@ -563,7 +572,7 @@ public final class SessionManager
                     AccountManager.updateStatus(session.getAccountUuid(), AccountStatus.ACTIVE);
                     // Only now, since an abandoned import must not end the account at its old home
                     MoveDelivery.queueArrival(registering);
-                    log.debug("Registration of session {} completed", session.getUuid());
+                    log.info("Registered {} ({})", registering.getAddress(), registering.uuid());
                 }
             }
 
