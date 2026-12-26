@@ -802,6 +802,16 @@ public enum StandardMethod implements NamedEnumInterface
     BOTS_PRESS("botsPress", FunctionSet.BOTS),
 
     /**
+     * Sets what a bot asks for (its owner, or the bot itself).
+     */
+    BOTS_SET_REQUIREMENTS("botsSetRequirements", FunctionSet.BOTS),
+
+    /**
+     * Keeps a picture a bot shows with an alias (the bot itself).
+     */
+    BOTS_PUT_PICTURE("botsPutPicture", FunctionSet.BOTS),
+
+    /**
      * Reports content, an account, a host or a link to the server that answers for it.
      */
     REPORTS_CREATE("reportsCreate", FunctionSet.REPORTS),
