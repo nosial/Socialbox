@@ -1140,8 +1140,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                     throw new SocialboxException(StandardError.FORBIDDEN, "The invitation speaks for an alias, which only bots do");
                 }
 
-                this.call(StandardMethod.CHATS_OPEN_DIRECT, parameters("chat_uuid", invite.chatUuid(), "peer", peer, "alias", invite.alias() == null ? null :
-                        invite.alias().canonical(), "accept", true), Boolean.class);
+                this.call(StandardMethod.CHATS_OPEN_DIRECT, parameters("chat_uuid", invite.chatUuid(), "peer", peer, "alias_key", Alias.key(invite.alias()),
+                        "accept", true), Boolean.class);
 
                 DirectChat chat = new DirectChat(invite.chatUuid(), peer, List.of(new DirectChat.DirectKey(invite.epoch(), invite.key())), DirectChat.ACTIVE, false, System.currentTimeMillis(), invite.alias());
                 this.putDirect(chat);
@@ -1224,7 +1224,14 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             case DIRECT ->
             {
                 DirectChat chat = invite.chatUuid() == null ? null : this.getDirect(invite.chatUuid());
-                return chat != null ? InvitationStatus.ACCEPTED : answer != null ? InvitationStatus.ACCEPTED : InvitationStatus.PENDING;
+                if(chat != null || answer != null)
+                {
+                    return InvitationStatus.ACCEPTED;
+                }
+
+                // A bot invites only those who handed it a grant, whatever its own server lets it do
+                PeerAddress inviter = message.message().from();
+                return inviter.isBot() && this.grantTo(inviter) == null ? InvitationStatus.WITHDRAWN : InvitationStatus.PENDING;
             }
             case PUBLIC ->
             {
@@ -1298,7 +1305,9 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
     /**
      * Starts a direct chat in which this account speaks for an identity of another network (a bridged conversation).
-     * The peer sees the chat as with that alias, relayed by this account. Each alias is its own conversation.
+     * The peer sees the chat as with that alias, relayed by this account. Each alias is its own conversation, whatever
+     * name and picture it shows. A bot starts chats only with peers that handed it a grant, and those with an alias only
+     * where the grant has the {@code chats} scope; without that scope the peer answers the invitation.
      *
      * @param peer The other account.
      * @param alias The identity this account speaks for, null for none.
@@ -1318,9 +1327,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
         this.client.contacts().remember(peer);
 
-        String aliasAddress = alias == null ? null : alias.canonical();
         DirectChat existing = this.listDirectChatsWith(peer).stream().filter(chat -> (DirectChat.ACTIVE.equals(chat.state()) ||
-                DirectChat.PENDING.equals(chat.state())) && Objects.equals(chat.alias() == null ? null : chat.alias().canonical(), aliasAddress))
+                DirectChat.PENDING.equals(chat.state())) && Alias.isSame(chat.alias(), alias))
                 .findFirst().orElse(null);
         if(existing != null)
         {
@@ -1329,19 +1337,14 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         }
 
         TrustGrant grant = this.self().isBot() ? this.client.contacts().held(peer) : null;
-        if(grant != null && !grant.has(TrustScope.CHATS))
-        {
-            grant = null;
-        }
-
         UUID chatUuid = Uuids.generate();
         byte[] key = ChatCryptography.generateKey();
-        boolean trusted = grant != null;
+        boolean trusted = grant != null && grant.has(TrustScope.CHATS);
         for(int attempt = 1; ; attempt++)
         {
             try
             {
-                this.call(StandardMethod.CHATS_OPEN_DIRECT, parameters("chat_uuid", chatUuid, "peer", peer, "alias", aliasAddress, "grant", grant), Boolean.class);
+                this.call(StandardMethod.CHATS_OPEN_DIRECT, parameters("chat_uuid", chatUuid, "peer", peer, "alias_key", Alias.key(alias), "grant", grant), Boolean.class);
                 break;
             }
             catch(SocialboxException e)
@@ -1472,7 +1475,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         Contact contact = this.client.contacts().get(chat.peer());
         List<PeerAddress> held = contact == null || contact.addresses() == null ? List.of() : contact.addresses();
         return this.listDirectChats().stream().filter(other -> (other.peer().equals(chat.peer()) || held.contains(other.peer())) &&
-                Objects.equals(other.alias(), chat.alias())).toList();
+                Alias.isSame(other.alias(), chat.alias())).toList();
     }
 
     /**
@@ -2701,7 +2704,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         if(chat.isPrivate())
         {
             return new UpdateCursor(chat.toString(), after, this.privateSession(chat).proof(method.getName(), SpaceCryptography.digestContainer(
-                    chat.toString()), false));
+                    chat.toString()), false), null);
         }
 
         return UpdateCursor.of(chat.toString(), after);
@@ -3538,20 +3541,32 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             return false;
         }
 
-        TrustGrant issued = this.client.contacts().issued(inviter);
-        if(issued == null || !issued.has(TrustScope.CHATS) || !inviter.equals(issued.grantee()) || !this.self().equals(issued.grantor()))
+        TrustGrant issued = this.grantTo(inviter);
+        return issued != null && issued.has(TrustScope.CHATS);
+    }
+
+    /**
+     * Returns the grant this account handed a bot, by its own records and checked against its own log.
+     *
+     * @param bot The bot.
+     * @return The grant, null if the bot holds none that is valid.
+     */
+    private TrustGrant grantTo(PeerAddress bot)
+    {
+        TrustGrant issued = this.client.contacts().issued(bot);
+        if(issued == null || !bot.equals(issued.grantee()) || !this.self().equals(issued.grantor()))
         {
-            return false;
+            return null;
         }
 
         try
         {
             return issued.check(this.client.contacts().resolve(this.self()), System.currentTimeMillis(), ProtocolConstant.MAX_CLOCK_SKEW.getValue()) ==
-                    GrantStatus.VALID;
+                    GrantStatus.VALID ? issued : null;
         }
         catch(SocialboxException | VerificationException | CryptographyException e)
         {
-            return false;
+            return null;
         }
     }
 
