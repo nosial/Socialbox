@@ -1443,6 +1443,74 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Seals a rekey's secret to an account's current generation.
+     *
+     * @param chatUuid The chat.
+     * @param epoch The epoch the rekey starts.
+     * @param account The account.
+     * @param state The account's verified state.
+     * @param secret The secret.
+     * @return The seal.
+     * @throws SocialboxException If the account has no generation yet.
+     */
+    private static ChatRekeySeal sealRekey(UUID chatUuid, long epoch, PeerAddress account, AccountState state, byte[] secret)
+    {
+        Generation generation = state.getCurrentGeneration();
+        if(generation == null)
+        {
+            throw new CryptographyException(account + " has no encryption key");
+        }
+
+        return ChatCryptography.sealRekey(chatUuid, epoch, account, generation, secret);
+    }
+
+    /**
+     * Rekeys every active direct chat on a virtual thread, after the account started a new generation. A chat whose
+     * rekey fails keeps its key until its next regular rekey.
+     */
+    public void rekeyDirectChats()
+    {
+        Thread.ofVirtual().name("socialbox-rekey").start(() ->
+        {
+            try
+            {
+                for(DirectChat chat : this.listDirectChats())
+                {
+                    if(DirectChat.ACTIVE.equals(chat.state()))
+                    {
+                        this.tryRekey(chat.chatUuid());
+                    }
+                }
+            }
+            catch(RuntimeException e)
+            {
+                // The chats could not be read, so their regular rekeys follow
+            }
+        });
+    }
+
+    /**
+     * Rekeys a direct chat, leaving a failure to its next regular rekey.
+     *
+     * @param chatUuid The chat.
+     */
+    private void tryRekey(UUID chatUuid)
+    {
+        try
+        {
+            DirectChat chat = this.getDirect(chatUuid);
+            if(chat != null && !this.isPeerGone(chat))
+            {
+                this.rekeyDirect(chatUuid);
+            }
+        }
+        catch(RuntimeException e)
+        {
+            // Tried again with the next event
+        }
+    }
+
+    /**
      * Brings the direct chats up to date. It pulls the account's relay after this device's position, opens and checks
      * every event (sealed under a key of the chat, signed by a session of one of its two accounts, allowed by the
      * rules), folds it, and acknowledges the position so the server can forget what every device stored. A device whose
