@@ -15,7 +15,8 @@ import java.util.List;
  * @param commands The commands it answers.
  * @param keys The signing keys of its active sessions (its key files).
  * @param created When it was created (ms).
+ * @param requirements What it asks for.
  */
-public record BotInfo(PeerAddress address, List<BotFeature> enabled, List<BotFeature> features, List<BotCommand> commands, List<TypedKey> keys, long created)
+public record BotInfo(PeerAddress address, List<BotFeature> enabled, List<BotFeature> features, List<BotCommand> commands, List<TypedKey> keys, long created, BotRequirements requirements)
 {
 }
