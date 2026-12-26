@@ -42,6 +42,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 public final class UpdateHub
 {
@@ -316,7 +317,7 @@ public final class UpdateHub
      * @param types The account event types wanted, empty for all.
      * @param limit The most items per stream.
      * @param method The method that asks.
-     * @return The pages, in the order asked.
+     * @return The pages, in the order asked, without the profiles the session may not see.
      */
     public static UpdateBatch poll(SessionRow session, List<UpdateCursor> cursors, Set<String> types, int limit, String method)
     {
@@ -390,6 +391,12 @@ public final class UpdateHub
         }
 
         List<Opened> opened = open(session, cursors, method);
+        if(cursors != null && opened.size() < cursors.size())
+        {
+            Set<String> names = opened.stream().map(stream -> stream.cursor().stream()).collect(Collectors.toSet());
+            unsubscribe(session, cursors.stream().map(UpdateCursor::stream).filter(name -> !names.contains(name)).toList());
+        }
+
         Subscriber subscriber = BY_SESSION.computeIfAbsent(session.getUuid(), ignored -> new Subscriber(session, target));
         int max = Configuration.getLimitsConfiguration().getInt(ServerLimit.UPDATES_MAX_SUBSCRIPTIONS);
         long added = opened.stream().filter(stream -> !subscriber.streams.containsKey(stream.cursor().stream())).count();
@@ -428,8 +435,9 @@ public final class UpdateHub
             }
 
             positions.add(new UpdatePage(name, cursor, List.of(), cursor, false, false, null, null));
-            if(stream.cursor().proof() != null)
+            if(stream.cursor().proof() != null || UpdateStreams.isProfile(name))
             {
+                // Access that ended before the subscription stood was not ended with the others
                 try
                 {
                     stream.provider().open(session, stream.cursor(), method);
@@ -437,6 +445,12 @@ public final class UpdateHub
                 catch(RuntimeException e)
                 {
                     unsubscribe(session, List.of(name));
+                    if(UpdateStreams.isProfile(name) && e instanceof SocialboxException refused && refused.is(StandardError.PEER_NOT_FOUND))
+                    {
+                        positions.removeLast();
+                        continue;
+                    }
+
                     throw e;
                 }
             }
@@ -759,7 +773,17 @@ public final class UpdateHub
             }
 
             UpdateStreamProviderInterface provider = provider(cursor.stream());
-            opened.add(new Opened(cursor, provider, provider.open(session, cursor, method)));
+            try
+            {
+                opened.add(new Opened(cursor, provider, provider.open(session, cursor, method)));
+            }
+            catch(SocialboxException e)
+            {
+                if(!UpdateStreams.isProfile(cursor.stream()) || !e.is(StandardError.PEER_NOT_FOUND))
+                {
+                    throw e;
+                }
+            }
         }
 
         return opened;
