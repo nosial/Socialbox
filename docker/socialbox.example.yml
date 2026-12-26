@@ -1,41 +1,78 @@
+# Every setting of a Socialbox server with its default. Only instance.domain and cryptography.host_private_key have to be
+# set, so a configuration may hold just the settings it changes.
+
+# Instance Section
+
 instance:
-  domain: ""
+  domain: "" # the domain of every address on this server
+  # the public profile of the server, shown to clients
   name: "Socialbox"
   description: ""
   url: ""
   location: ""
   email: ""
-  accent_color: ""
-  display_internal_errors: false
-  picture: ""
+  accent_color: "" # a specification-defined color name such as TEAL
+  picture: "" # a JPEG XL file
+  display_internal_errors: false # tells clients what went wrong inside the server, for development only
+
+cryptography:
+  host_private_key: "" # made by the generate-host-key command
+  host_key_expires: 0 # seconds since 1970, 0 for never
+  additional_host_keys: [] # further public keys to publish while changing the key
+  previous_host_private_keys: [] # keys used before, each as <private key>/<when it was replaced, seconds since 1970>. Leave out a stolen one
+
+documents:
+  path: "" # a directory with your own terms_of_service.html, privacy_policy.html and community_guidelines.html
+
+
+# Networking Section
 
 transport:
   bind_address: "0.0.0.0"
-  port: 0
-  public_host: ""
-  public_port: 0
+  port: 0 # 0 for 443 with TLS and 80 without
+  public_host: "" # the host clients connect to, empty for the domain
+  public_port: 0 # the port clients connect to, 0 for the port above
+  tls_certificate: "" # a PEM certificate chain and its key, both or neither
+  tls_private_key: ""
   tcp_enabled: true
   websocket_enabled: true
   http_enabled: true
-  h3_enabled: true
-  tls_certificate: ""
-  tls_private_key: ""
+  h3_enabled: true # needs the certificate
+  trusted_proxies: [] # reverse proxies of this server, whose X-Forwarded-For names the real client
   max_connections: 65536
   max_connections_per_address: 64
-  max_in_flight: 64
-  sniff_timeout: 10
-  idle_timeout: 300
-  write_stall_timeout: 30
-  handshakes_per_minute: 1200
-  max_requests: 4096
-  max_connections_per_peer: 20000
-  admission_wait: 2000
+  max_connections_per_peer: 20000 # from a server that forwards requests for its users
+  max_requests: 4096 # processed at once by the whole server
+  max_in_flight: 64 # processed at once for one connection
+  admission_wait: 2s # how long a request may wait for its turn
+  sniff_timeout: 10s # how long a new connection has to send its first bytes
+  idle_timeout: 5m
+  write_stall_timeout: 30s # how long a client may fail to read what it is sent
 
-cryptography:
-  host_private_key: ""
-  host_key_expires: 0
-  additional_host_keys: ""
-  previous_host_private_keys: ""
+dns:
+  server: "" # a nameserver, empty for the system's
+  # This part is usually reserved for testing, since the DNSSEC signatures of a domain are the only check there is for
+  # its record. It is not used when a domain has a pinned key. Production servers should not use it, since it is a
+  # security risk. It is also not used when the DNS server is set,
+  # mocks:                        # fixed records by domain, for tests without DNS
+  #   example.com: "v=sb;..."
+
+federation:
+  allow_private_addresses: false # lets other domains resolve to internal addresses, for tests only
+  max_clients: 1024 # connections to other servers
+  client_idle_timeout: 10m
+  connections_per_peer: 4
+  max_calls_per_peer: 192
+  call_wait: 10s
+  outbound_per_minute: 120000 # calls to one other server
+  delivery_interval: 5s # how often the queues of mail, chat events and moves are checked
+  max_domains_in_flight: 64 # domains each of these queues delivers to at once
+  standing_cache: 30s
+  max_remote_log_entries: 100000 # the longest account log of another domain to verify
+  replay_per_minute: 20000 # log entries of one other domain to verify
+
+
+# Storage Section
 
 database:
   host: "127.0.0.1"
@@ -43,145 +80,113 @@ database:
   username: "socialbox"
   password: "socialbox"
   name: "socialbox"
+  tls: false # requires an encrypted connection and checks the certificate
+  tls_certificate: "" # the PEM certificate to trust, empty for the system's authorities
   pool_size: 64
-  connection_timeout: 5000
+  connection_timeout: 5s
+
+store: # temporary data, such as queues and update journals
+  path: "/var/lib/socialbox/store"
+  memory_budget: 256MB
+  inline_max: 4KB # larger values live on disk
+  durability: "group" # group, always or none
+  commit_delay: 2ms
+  snapshot_interval: 10m
 
 cache:
   enabled: true
-  ttl: 300
+  ttl: 5m
   max_size: 100000
+
+maintenance:
+  interval: 10m # how often expired data is cleaned up
+
+
+# Accounts Section
 
 registration:
   enabled: true
-  invitations: "operator"
+  invitations: "operator" # who invites while registration is off, which is operator, administrators or everyone
+  imports: true # takes in accounts that move from another server
   accept_terms_of_service: true
   accept_privacy_policy: true
   accept_community_guidelines: true
-  required_fields: "DISPLAY_NAME"
+  required_fields:
+    - "DISPLAY_NAME"
   password_required: false
   otp_required: false
-  pending_timeout: 120
+  pow_bits: 0 # proof of work a new account solves, 0 for none
+  pending_timeout: 2m # how long an unfinished registration keeps its name
+  invitations_max_open: 10 # for accounts that manage no invitations
+  invitations_max_uses: 10 # 0 for any number
+  invitations_lifetime: 7d
+  invitations_min_age: 3d # how old an account must be to invite
+  invitations_max_admitted: 20 # accounts one account brings in per 30 days, 0 for any number
 
-authentication:
-  enabled: true
-  max_sessions: 64
+accounts:
+  sign_in: true
+  session_lifetime: 14d # how long a session of an account may go unused
+  session_inactivity: 1d # the same for anonymous sessions and those of other domains
+  remote_activity_renews: false # counts use on other servers as use here
+  factor_max_failures: 10 # wrong passwords or codes in a row that lock the factor
+  factor_lockout: 15m # doubles with every lockout
+  factor_max_lockout: 1d
+  max_log_entries_per_day: 64
+  max_generations_per_day: 16
+  provisioning_ttl: 10m # how long a code that links a new device works
+  max_relationships: 100000 # entries of a block list
+  moved_retention: 30d # how long the data of an account that moved away is kept
 
-policies:
-  session_inactivity: 86400
-  remote_activity_renews: false
-  action_time_window: 300
-
-store:
-  path: "/var/lib/socialbox/store"
-  memory_budget: 268435456
-  inline_max: 4096
-  durability: "group"
-  commit_delay: 2
-  snapshot_interval: 600000
-
-events:
-  retention: 1209600
-  max_wait: 25
-
-dns:
-  server: ""
-
-federation:
-  allow_private_addresses: false
-  max_clients: 1024
-  client_idle_timeout: 600
-  connections_per_peer: 4
-  max_calls_per_peer: 192
-  call_wait: 10000
-  outbound_per_minute: 120000
-  standing_cache: 30000
-  max_remote_log_entries: 100000
-  replay_per_minute: 20000
-
-capabilities:
-  enabled: "all"
-
-boards:
-  remote_create: false
-
-chats:
-  remote_create: false
+management:
+  administrators: [] # addresses of accounts on this server
+  require_password: true
+  require_otp: true
+  host_sign_in: false # lets whoever holds the host key sign in as host@<domain>
+  host_management: true
+  host_bots: true # lets the host create and manage bots of its own
+  announcements_interval: 6h
 
 rate_limits:
-  scale: 1.0
+  scale: 1.0 # multiplies every rate limit
   read_per_minute: 6000
   write_per_minute: 1200
   fanout_per_minute: 3000
   anonymous_per_minute: 1200
-  trusted_proxies: []
-  peer_scale: 200
-  refill_bits: 20
-  refills: 4
+  peer_scale: 200 # how many networks a forwarding server counts as
+  handshakes_per_minute: 1200 # these four count by network address
+  anonymous_sessions_per_hour: 600 # 0 for any number, as for the next two
+  remote_sessions_per_minute: 120
+  registrations_per_hour: 20
+  refill_bits: 20 # proof of work that refills a budget, 0 for no refills
+  refills: 4 # in 12 hours
   exempt_networks:
     - "127.0.0.0/8"
     - "::1/128"
 
-inbox:
-  invitations_per_pair_per_day: 20
-  notifications_per_pair_per_day: 500
-  delivery_interval: 5000
-  max_domains_in_flight: 64
-  inbound_per_domain_per_minute: 60000
-  inbound_per_pair_per_hour: 600
-  inbound_bytes_per_pair_per_day: 268435456
-  requests_per_sender_per_day: 50
-  requests_per_pair_per_day: 3
-  max_origin_share: 25
-  tombstone_retention: 1209600000
+updates:
+  retention: 14d # how long devices can catch up from the event journal
+  max_wait: 25s # how long an HTTP request may wait for something new
+  max_subscriptions: 5000
+  push_enabled: true # wakes devices that are not connected
+  push_min_interval: 30s
 
-security:
-  anonymous_sessions_per_hour: 600
-  pow_bits: 0
-  registrations_per_hour: 20
-  remote_sessions_per_minute: 120
+notifications:
+  interval: 5s # how often waiting notifications are checked
+  max_domains_in_flight: 32
+  delay: 1m # gathers what follows an event before notifying
+  window: 10m # the shortest time between two of one thread
+  lifetime: 30d # how long delivery is tried
+  max_mutes: 10000
+  mute_retention: 365d
+  alerts_window: 10s
+  alerts_max: 200
 
-push:
-  enabled: true
-  min_interval: 30000
 
-reports:
-  recipients: []
-  per_domain: 3
-  ofd:
-    endpoint: ""
-    token: ""
+# Functions Section
 
-management:
-  administrators: []
-  require_password: true
-  require_otp: true
-
-p2p:
-  stun_urls: []
-  turn_urls: []
-  turn_secret: ""
-  turn_api_url: ""
-  turn_api_token: ""
-  turn_ttl: 3600000
-  mailbox_max: 256
-  max_call_sessions_per_network: 8
-  max_call_sessions_per_account: 4
-
-bots:
-  max_per_account: 10
-  features: "all"
-  rate_scale: 2.0
-  remote_rate_scale: 1.0
-  accept_remote: true
-
-maintenance:
-  interval: 600000
-
-files:
-  storage_path: "/var/lib/socialbox/files"
-  max_transfers_per_address: 32
-  access_cache_ttl: 5000
-  max_uploads_per_minute: 300
+capabilities:
+  enabled: # all, or any of files, inbox, boards, chats, p2p, bots, proxy, management and reports
+    - "all"
 
 pictures:
   enabled: true
@@ -189,17 +194,89 @@ pictures:
   prlimit_path: "/usr/bin/prlimit"
   work_path: "/var/lib/socialbox/pictures"
   max_decodes: 2
-  decode_timeout: 10000
-  decode_memory: 402653184
+  decode_timeout: 10s
+  decode_memory: 384MB
 
-notifications:
-  interval: 5000
-  max_domains_in_flight: 32
+sync: # the sealed settings and data of one account
+  max_records: 100000
+  max_bytes: 1GB
 
-limits: {}
+files:
+  storage_path: "/var/lib/socialbox/files"
+  max_file_size: 16GB
+  max_bytes: 32GB # of one account
+  max_files: 1000000
+  max_pending_uploads: 16
+  upload_lifetime: 7d
+  max_grants: 1000 # peers one file is shared with
+  max_container_share: 2GB # what uploaders of one other domain keep in one space
+  max_transfers: 16 # running at once for one account
+  max_transfers_per_address: 32
+  access_cache_ttl: 5s
+
+inbox:
+  max_bytes: 4GB # of one account
+  max_items: 1000000
+  tombstone_retention: 14d
+  max_origin_share: 25 # percent of a mailbox one other domain may fill
+  inbound_per_domain_per_minute: 60000
+  inbound_per_pair_per_hour: 600 # from one domain to one account, as the next one
+  inbound_bytes_per_pair_per_day: 256MB
+  requests_per_sender_per_day: 50 # contact requests
+  requests_per_pair_per_day: 3
+  invitations_per_pair_per_day: 20 # 0 for any number, as for the next one
+  notifications_per_pair_per_day: 500
+
+# boards and group chats alike
+spaces:
+  private_spaces: true # nobody can tell who creates a private space
+  cleanup_min: 1d # the shortest Auto Cleanup and mail retention people may choose
+  max_writer_share: 25 # percent of a private space one writer fills in a day
+  max_requests: 1000 # open requests to join
+  join_request_lifetime: 30d
+
+boards:
+  remote_create: false # lets accounts of other domains create boards here
+  max_owned: 100
+  max_bytes: 64GB # files of other domains' uploaders in one board
+  max_private_bytes: 16GB
+
+chats:
+  remote_create: false # lets accounts of other domains create public groups here
+  max_owned: 100
+  max_direct: 1000000
+  max_bot_aliases: 64
+  max_history_bytes: 64GB # messages of one group
+  max_file_bytes: 16GB # files of other domains' uploaders in one group
+  relay_max_bytes: 8GB # direct chat events held for the devices of one account
+  relay_retention: 30d
+  roster_window: 1s # gathers joins and leaves into one signed batch
+  roster_max_batches: 1000
+  typing_fanout: 20 # typing signals per second and chat
+
+p2p:
+  max_participants: 200 # devices in one group call
+  max_call_sessions_per_network: 8
+  max_call_sessions_per_account: 4
+  mailbox_max: 256
+  stun_urls: []
+  turn_urls: [] # with the static-auth-secret of coturn
+  turn_secret: ""
+  turn_api_url: "" # or the credential API of a TURN service
+  turn_api_token: ""
+  turn_ttl: 1h
+  third_party_relay: false # tells clients that someone else runs these servers
+
+bots:
+  max_per_account: 10
+  features: # all, or the features bots may use
+    - "all"
+  rate_scale: 2.0
+  remote_rate_scale: 1.0
+  accept_remote: true
 
 plugins:
   directory: "/opt/socialbox/plugins"
   enabled: []
-  # example_plugin:
+  # example_plugin: # the settings of a plugin go under its name
   #   some_setting: "value"
