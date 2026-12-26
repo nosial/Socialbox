@@ -1,5 +1,13 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.files.archive.ArchiveRecord;
+import net.nosial.socialbox.objects.portable.AuthorProof;
+import net.nosial.socialbox.client.classes.LocalHistory;
+import net.nosial.socialbox.objects.addresses.BoardAddress;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.interfaces.SpaceAddressInterface;
+import net.nosial.socialbox.objects.inbox.MessageSummary;
+import net.nosial.socialbox.objects.inbox.InboxItem;
 import net.nosial.socialbox.classes.RelationshipLog;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.Codec;
@@ -7,6 +15,7 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.client.classes.PeerCache;
 import net.nosial.socialbox.client.objects.contacts.BlockedPeer;
+import net.nosial.socialbox.client.objects.contacts.ContactGroup;
 import net.nosial.socialbox.client.objects.contacts.Relationship;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
@@ -32,7 +41,9 @@ import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.accounts.AccountState;
+import net.nosial.socialbox.objects.transparency.TransparencyProof;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.classes.Uuids;
@@ -49,11 +60,15 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.shareables.ContactCard;
 
+import java.util.Comparator;
 import java.util.function.UnaryOperator;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.Arrays;
+import java.util.stream.Stream;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +82,7 @@ public final class ContactsMethods extends AbstractMethods
     private static final int MAX_CACHED_SIGNERS = 1_024;
     private static final long PASS_REISSUE_INTERVAL = 24L * 3600 * 1000;
     private final Map<PeerAddress, CachedSigners> signers = new ConcurrentHashMap<>();
+    private final Map<PeerAddress, ReachPass> lent = new ConcurrentHashMap<>();
     public static final String COLLECTION = FunctionSet.CORE.collection("contacts");
     public static final String BLOCKS = FunctionSet.CORE.collection("blocks");
     public static final String GRANTS = FunctionSet.CORE.collection("grants");
@@ -74,9 +90,15 @@ public final class ContactsMethods extends AbstractMethods
     // Link passes this account was given, by the address they reach, and the contact links it made, by pass
     public static final String PASSES = FunctionSet.CORE.collection("passes");
     public static final String LINKS = FunctionSet.CORE.collection("links");
+    public static final String SPACE_PASSES = FunctionSet.CORE.collection("space_passes");
+    private static final int MAX_LENT = 10_000;
     public static final String RELATIONSHIPS = FunctionSet.CORE.collection("relationships");
+    public static final String GROUPS = FunctionSet.CORE.collection("contact_groups");
     public static final String PIN_BLOCKS = "blocks";
     public static final String PIN_REVOCATIONS = "revocations";
+    public static final String BLOCK_SALT = "block_salt";
+    public static final String REACH_KEY = "reach_key";
+    private static final long UNREACHABLE_RETRY = 30_000L;
     private static final long STATE_TTL = 60_000L;
     public static final long CHECK_INTERVAL = 600_000L;
     private static final int CACHE_SIZE = 25_000;
@@ -90,6 +112,8 @@ public final class ContactsMethods extends AbstractMethods
     private final long[] checked = new long[2];
     private volatile VerificationException relationshipsProblem;
     private final AtomicBoolean checking = new AtomicBoolean();
+    private final Object keptLock = new Object();
+    private final Map<String, Long> unreachable = new ConcurrentHashMap<>();
 
     /**
      * Creates the method group.
@@ -110,7 +134,7 @@ public final class ContactsMethods extends AbstractMethods
      */
     public Contact get(PeerAddress address)
     {
-        if(this.client.getAddress() == null)
+        if(this.client.getAddress() == null || this.client.getAddress().isHost())
         {
             return null;
         }
@@ -339,6 +363,7 @@ public final class ContactsMethods extends AbstractMethods
             for(boolean blockList : new boolean[]{true, false})
             {
                 this.checkList(blockList, force);
+                this.keepList(blockList);
             }
 
             this.relationshipsProblem = null;
@@ -498,6 +523,146 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
+     * Keeps the account's block list or grant revocation list in the local history, so a device that sees a record can
+     * verify it against the list. The server is asked for the whole list, which is checked against the pinned head and
+     * applied to the local history. The history is used to check a record's signature and time, and to keep the list
+     * available offline.
+     *
+     * @param blockList Whether to keep the block list; the grant revocation list otherwise.
+     */
+    private void keepList(boolean blockList)
+    {
+        LocalHistory history = this.client.getHistory();
+        if(history == null || !history.isUnlocked())
+        {
+            return;
+        }
+
+        String name = archiveOf(blockList);
+        synchronized(this.keptLock)
+        {
+            List<RelationshipEntry> held = this.keptEntries(blockList);
+            RelationshipEntry last = held.isEmpty() ? null : held.getLast();
+            AccountState state = this.client.resolveOwnState();
+            PeerAddress self = this.client.requireOrigin();
+            RelationshipLog log = last != null ? null : blockList ? RelationshipLog.blocks(self) : RelationshipLog.revocations(self);
+            long after = last == null ? -1 : last.seq() - 1;
+
+            while(true)
+            {
+                RelationshipPage page = blockList ? this.listBlocks(after, null) : this.listGrants(after, null);
+                List<RelationshipEntry> entries = page.entries();
+                if(log == null)
+                {
+                    if(entries.isEmpty() || entries.getFirst().seq() != last.seq() || !Arrays.equals(entries.getFirst().hash(), last.hash()))
+                    {
+                        held.forEach(entry -> history.forget(name, String.valueOf(entry.seq())));
+                        log = blockList ? RelationshipLog.blocks(self) : RelationshipLog.revocations(self);
+                        after = -1;
+                        continue;
+                    }
+
+                    log = RelationshipLog.resume(self, blockList, state, new RelationshipHead(last.seq(), last.hash(), last.time()), entries.getFirst());
+                    entries = entries.subList(1, entries.size());
+                }
+
+                for(RelationshipEntry entry : entries)
+                {
+                    log.apply(state, entry);
+                    history.keep(name, String.valueOf(entry.seq()), entry.time(), entry);
+                }
+
+                after = log.getSeq();
+                if(blockList && page.salt() != null && !Arrays.equals(page.salt(), this.client.sync().get(RELATIONSHIPS, BLOCK_SALT)))
+                {
+                    this.client.sync().put(RELATIONSHIPS, BLOCK_SALT, page.salt());
+                }
+
+                if(!page.more() || page.entries().isEmpty())
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns the entries of one of the account's lists this device kept, from the first one on.
+     *
+     * @param blockList Whether to return the block list; the grant revocation list otherwise.
+     * @return The entries, empty without a local history.
+     */
+    public List<RelationshipEntry> keptEntries(boolean blockList)
+    {
+        LocalHistory history = this.client.getHistory();
+        String name = archiveOf(blockList);
+        List<RelationshipEntry> entries = new ArrayList<>();
+        if(history != null && history.isUnlocked() && history.has(name))
+        {
+            for(ArchiveRecord record : history.archive(name).latest())
+            {
+                if(!record.deleted())
+                {
+                    entries.add(record.object(RelationshipEntry.class));
+                }
+            }
+
+            entries.sort(Comparator.comparingLong(RelationshipEntry::seq));
+        }
+
+        return entries;
+    }
+
+    private static String archiveOf(boolean blockList)
+    {
+        return RELATIONSHIPS + (blockList ? ".blocks" : ".revocations");
+    }
+
+    /**
+     * Hands the server an account just moved to entries of its lists, which take effect as they were signed.
+     *
+     * @param entries The entries, each list in order, at most 128.
+     * @param salt The key the block list's tags are made under, null to leave it.
+     */
+    public void importRelationships(List<RelationshipEntry> entries, byte[] salt)
+    {
+        this.call(StandardMethod.RELATIONSHIPS_IMPORT, parameters("entries", entries, "salt", salt), Boolean.class);
+    }
+
+    /**
+     * Puts every account in the sealed block records on the block list again, for a server that could not be given the list itself.
+     */
+    public void restoreBlocks()
+    {
+        RelationshipLog log;
+        synchronized(this.relationshipLock)
+        {
+            log = this.loadList(true);
+        }
+
+        for(byte[] value : this.client.sync().getAll(BLOCKS).values())
+        {
+            PeerAddress address = Codec.decode(Encoding.MSGPACK, value, BlockedPeer.class).address();
+            if(!log.isBlocked(RelationshipLog.tag(this.blockSalt, address)))
+            {
+                this.block(address);
+            }
+        }
+    }
+
+    /**
+     * Keeps the account's block salt with what its devices bring to another server. The uuids of the account's files are made
+     * under it, so the files are only hosted again where the salt arrived first.
+     */
+    void keepSalt()
+    {
+        if(this.client.sync().get(RELATIONSHIPS, BLOCK_SALT) == null)
+        {
+            this.client.sync().put(RELATIONSHIPS, BLOCK_SALT, this.listBlocks(-1, 1).salt());
+        }
+    }
+
+    /**
      * Returns the account's own block list after a position, as its server holds it (unverified).
      *
      * @param after The position of the last entry held, -1 for the whole list.
@@ -620,6 +785,15 @@ public final class ContactsMethods extends AbstractMethods
 
         log.apply(this.client.resolveOwnState(), entry);
         this.pinHead(blockList, log.getHead());
+        try
+        {
+            this.keepList(blockList);
+        }
+        catch(SocialboxException | VerificationException e)
+        {
+            // The entry is in force; the next check of the lists keeps it
+        }
+
         return true;
     }
 
@@ -735,9 +909,8 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         long now = System.currentTimeMillis();
-        Contact updated = this.change(address, current -> current == null ? null : new Contact(current.address(), current.accountKey(), current.logSeq(),
-                current.logHash(), current.pinned(), trust, current.displayName(), current.notes(), current.added(), now,
-                trust == ContactTrust.TRUSTED ? now : current.verified(), current.accountId(), current.addresses()));
+        Contact updated = this.change(address, current -> current == null ? null : new Contact(current.address(), current.accountKey(), current.pins(), trust, current.displayName(), current.notes(), current.added(), now,
+                trust == ContactTrust.TRUSTED ? now : current.verified(), current.accountId(), current.addresses(), current.replaced(), current.gone()));
         if(updated == null)
         {
             throw new IllegalArgumentException(address + " is not a contact (block strangers with block())");
@@ -848,6 +1021,30 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
+     * Hands a new grant, with the same scopes and lapse, to every peer holding one that a revoked session signed, since
+     * peers stop taking a grant once its signer is revoked. Nothing happens when the revoked session is this one.
+     *
+     * @param sessionKey The signing key of the revoked session.
+     */
+    public void reissueGrantsOf(TypedKey sessionKey)
+    {
+        if(sessionKey.equals(this.signingKeyPair().publicKey()))
+        {
+            return;
+        }
+
+        for(byte[] value : this.client.sync().getAll(ISSUED).values())
+        {
+            TrustGrant issued = Codec.decode(Encoding.MSGPACK, value, TrustGrant.class);
+            if(issued != null && sessionKey.equals(issued.signer()) && (issued.expires() == 0 || issued.expires() > System.currentTimeMillis()))
+            {
+                this.grant(issued.grantee(), issued.scopes().stream().map(scope -> NamedEnumInterface.fromName(TrustScope.class, scope))
+                        .filter(Objects::nonNull).toList(), issued.expires());
+            }
+        }
+    }
+
+    /**
      * Returns the contact reach pass of a grant this account issued.
      */
     private ReachPass passOf(TrustGrant grant)
@@ -912,22 +1109,126 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
-     * Returns the head of a peer's log this account pinned (a contact) or cached, which shows the peer's server that
-     * this account knew the peer already.
+     * Takes the scoped pass of a thread or a space, which shows this client the keys of an account it is about to write to.
+     * It is held in memory only, since the message or space it came from keeps it.
+     *
+     * @param peer The account.
+     * @param pass The scoped pass, null for none.
+     */
+    public void lend(PeerAddress peer, ReachPass pass)
+    {
+        if(pass == null || peer.equals(this.client.getAddress()))
+        {
+            return;
+        }
+
+        if(this.lent.size() >= MAX_LENT)
+        {
+            this.lent.clear();
+        }
+
+        this.lent.put(peer, pass);
+    }
+
+    /**
+     * Returns the pass that shows this client a peer's keys, its own or else a scoped one it was lent.
      *
      * @param peer The peer.
-     * @return The head, null if none.
+     * @return The pass, null if none.
+     */
+    public ReachPass shownPass(PeerAddress peer)
+    {
+        ReachPass own = this.reachPass(peer);
+        return own != null ? own : this.lent.get(peer);
+    }
+
+    /**
+     * Returns the pass this account hands the other members of a private space, for invitations, new keys and device alerts
+     * of that space only. The whole pass it is made from stays in the sealed {@code core.space_passes} collection.
+     *
+     * @param space The private space.
+     * @return The scoped pass.
+     */
+    public ReachPass spacePass(SpaceAddressInterface space)
+    {
+        byte[] reachKey = this.client.settings().getReach().key();
+        byte[] held = this.client.sync().get(SPACE_PASSES, space.toString());
+        if(held == null)
+        {
+            byte[] made = Codec.encode(Encoding.MSGPACK, ReachPass.create(reachKey, ReachPassType.LINK, Uuids.generate(), null));
+            held = this.client.sync().update(SPACE_PASSES, space.toString(), current -> current == null ? made : current);
+        }
+
+        // Made again each time, since the reach key is another one after a move
+        return ReachPass.create(reachKey, ReachPassType.LINK, Codec.decode(Encoding.MSGPACK, held, ReachPass.class).passUuid(), null).forSpace();
+    }
+
+    /**
+     * Revokes the pass this account handed the members of a private space, once it left.
+     *
+     * @param space The private space.
+     */
+    public void revokeSpacePass(SpaceAddressInterface space)
+    {
+        byte[] held = this.client.sync().get(SPACE_PASSES, space.toString());
+        if(held != null)
+        {
+            this.addRevocation(Codec.decode(Encoding.MSGPACK, held, ReachPass.class).passUuid());
+            this.client.sync().delete(SPACE_PASSES, space.toString());
+        }
+    }
+
+    /**
+     * Returns whether a scoped pass was used for something else than it was made for. It works in its own thread only. A pass
+     * the members of a space hold brings the space's invitations, new keys and alerts, and one the recipients of a mail
+     * hold brings mail and read receipts.
+     *
+     * @param item The item it came with.
+     * @param summary The item's opened summary.
+     * @return True if the item must be dropped.
+     */
+    public boolean isOutOfScope(InboxItem item, MessageSummary summary)
+    {
+        if(item.passScope() == null)
+        {
+            return false;
+        }
+
+        for(Map.Entry<String, byte[]> held : this.client.sync().getAll(SPACE_PASSES).entrySet())
+        {
+            if(Codec.decode(Encoding.MSGPACK, held.getValue(), ReachPass.class).passUuid().equals(item.passUuid()))
+            {
+                SpaceAddressInterface space = held.getKey().startsWith("#") ? ChatAddress.parse(held.getKey()) : BoardAddress.parse(held.getKey());
+                boolean allowed = switch(summary.type())
+                {
+                    case BOARD_INVITE, CHAT_INVITE, ALERT -> true;
+                    default -> false;
+                };
+                return !allowed || !item.passScope().equals(ReachPass.scopeOf(item.passUuid())) || !space.alertThread().equals(summary.threadUuid());
+            }
+        }
+
+        boolean mail = summary.type() == InboxMessageType.MAIL || summary.type() == InboxMessageType.RECEIPT;
+        return !mail || summary.threadUuid() == null || !item.passScope().equals(ReachPass.scopeOf(summary.threadUuid()));
+    }
+
+    /**
+     * Returns what shows a peer's server that this account knew the peer already. That is the peer's account id in place of
+     * the genesis entry's hash (core section 5.9), since a recovery replaces later entries and the id never changes.
+     *
+     * @param peer The peer, a contact or one this client cached.
+     * @return The proof, null if this account never saw the peer.
      */
     public AccountLogHead knownHead(PeerAddress peer)
     {
         Contact contact = this.get(peer);
-        if(contact != null && contact.logHash() != null)
+        if(contact != null && contact.accountId() != null)
         {
-            return new AccountLogHead(contact.logSeq(), contact.logHash());
+            return new AccountLogHead(0, contact.accountId());
         }
 
         PeerCache.Entry entry = this.peers.get(peer);
-        return entry == null || entry.state().isEmpty() ? null : entry.state().getHead();
+        return entry == null || entry.state().isEmpty() ? null : new AccountLogHead(0, entry.state().getAccountId());
     }
 
     /**
@@ -1085,13 +1386,15 @@ public final class ContactsMethods extends AbstractMethods
      *
      * @param log The account's log, as {@code core.moved} or the account's new server carries it.
      * @return The contact at its new address, null if no contact held any of the log's addresses.
-     * @throws VerificationException With KEY_CHANGED if the log is of another account than the contact pinned.
+     * @throws VerificationException With KEY_CHANGED if the log is of the contact's account but does not extend its pin.
      */
     public Contact followMove(List<AccountLogEntry> log)
     {
         AccountState state = AccountState.replay(log.getFirst().address(), log);
         PeerAddress now = state.getAddress();
-        for(PeerAddress old : held(state))
+        // An undone move leaves the log, so the contact may stand under an address the log no longer names
+        Stream<PeerAddress> known = this.list().stream().filter(contact -> Arrays.equals(contact.accountId(), state.getAccountId())).map(Contact::address);
+        for(PeerAddress old : Stream.concat(held(state).stream(), known).filter(address -> !address.equals(now)).distinct().toList())
         {
             Contact contact = this.get(old);
             if(contact == null)
@@ -1099,16 +1402,24 @@ public final class ContactsMethods extends AbstractMethods
                 continue;
             }
 
-            if((contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())) ||
-                    (!state.extendsHead(contact.logSeq(), contact.logHash()) && !AccountVerifier.overridesPin(state, contact.logSeq(), contact.pinned())))
+            // Another account that once held the address is not the contact, whose account was deleted rather than moved
+            if(contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId()))
+            {
+                continue;
+            }
+
+            long seen = System.currentTimeMillis();
+            List<TransparencyProof> receipts = this.receiptsFor(state, contact, seen);
+            if(!isAccepted(state, contact, seen, receipts))
             {
                 throw VerificationException.keyChanged(old, state.getAccountKey());
             }
 
-            Contact moved = new Contact(now, state.getAccountKey(), state.getSeq(), state.getHash(), System.currentTimeMillis(), contact.trust(), contact.displayName(), contact.notes(),
+            Contact moved = new Contact(now, state.getAccountKey(), advance(contact, state, seen), contact.trust(), contact.displayName(), contact.notes(),
                     contact.added(), System.currentTimeMillis(), contact.verified(), state.getAccountId(), held(state));
             this.put(moved);
             this.client.sync().delete(COLLECTION, old.toString());
+            this.renameInGroups(old, now);
             if(contact.trust() == ContactTrust.BLOCKED)
             {
                 this.block(now);
@@ -1130,9 +1441,9 @@ public final class ContactsMethods extends AbstractMethods
     public PeerAddress currentAddress(PeerAddress address)
     {
         PeerAddress self = this.client.getAddress();
-        if(self == null)
+        if(self == null || self.isHost())
         {
-            // An anonymous session knows no histories, so every address is where it says
+            // Anonymous and host sessions know no histories, so every address is where it says
             return address;
         }
 
@@ -1512,6 +1823,71 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
+     * Returns the account's contact groups.
+     *
+     * @return The groups, by name.
+     */
+    public List<ContactGroup> listGroups()
+    {
+        return this.client.sync().getAll(GROUPS).values().stream().map(value -> Codec.decode(Encoding.MSGPACK, value, ContactGroup.class))
+                .filter(ContactGroup::isWellFormed).sorted(Comparator.comparing(ContactGroup::name, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    /**
+     * Creates or changes a contact group, on every session. Writing to it means sending to its members as ordinary
+     * recipients.
+     *
+     * @param group The group.
+     * @throws IllegalArgumentException If the group is malformed.
+     */
+    public void saveGroup(ContactGroup group)
+    {
+        if(group == null || !group.isWellFormed())
+        {
+            throw new IllegalArgumentException("A group needs an id, a name of at most " + ContactGroup.MAX_NAME + " characters and no hosts");
+        }
+
+        this.client.sync().put(GROUPS, group.groupUuid().toString(), Codec.encode(Encoding.MSGPACK, group));
+    }
+
+    /**
+     * Deletes a contact group; its members stay contacts.
+     *
+     * @param groupUuid The group.
+     * @return True if it existed.
+     */
+    public boolean deleteGroup(UUID groupUuid)
+    {
+        return this.client.sync().delete(GROUPS, groupUuid.toString());
+    }
+
+    /**
+     * Renames a moved contact in every group that holds its old address.
+     */
+    private void renameInGroups(PeerAddress old, PeerAddress now)
+    {
+        for(String name : this.client.sync().getAll(GROUPS).keySet())
+        {
+            this.client.sync().update(GROUPS, name, current ->
+            {
+                if(current == null)
+                {
+                    return null;
+                }
+
+                ContactGroup group = Codec.decode(Encoding.MSGPACK, current, ContactGroup.class);
+                if(!group.members().contains(old))
+                {
+                    return current;
+                }
+
+                List<PeerAddress> members = new ArrayList<>(group.members().stream().map(member -> member.equals(old) ? now : member).distinct().toList());
+                return Codec.encode(Encoding.MSGPACK, new ContactGroup(group.groupUuid(), group.name(), members));
+            });
+        }
+    }
+
+    /**
      * Keeps an author's resolved signers. Entries past their TTL are dropped once the cache grows, so reading many
      * authors (a large public board, or someone posting from many accounts) never keeps their states for good.
      */
@@ -1545,26 +1921,7 @@ public final class ContactsMethods extends AbstractMethods
         try
         {
             long now = System.currentTimeMillis();
-            CachedSigners cached = this.signers.get(author);
-            AccountState state;
-            if(cached != null && now - cached.resolved() < SIGNERS_TTL)
-            {
-                state = cached.state();
-            }
-            else
-            {
-                state = this.resolveForSigners(author, false, signer);
-                this.cacheSigners(author, new CachedSigners(state, now));
-            }
-
-            AccountSession session = state.getSession(signer);
-            if(session == null && recheck)
-            {
-                state = this.resolveForSigners(author, true, signer);
-                this.cacheSigners(author, new CachedSigners(state, System.currentTimeMillis()));
-                session = state.getSession(signer);
-            }
-
+            AccountSession session = this.sessionOf(author, signer, recheck);
             return session != null && session.vouchesFor(time, now);
         }
         catch(TransportException e)
@@ -1574,6 +1931,116 @@ public final class ContactsMethods extends AbstractMethods
         catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
         {
             return false;
+        }
+    }
+
+
+    /**
+     * Returns an account's session by its signing key, as the account's log lists it. The account's state is kept for a few
+     * seconds.
+     *
+     * @param author The account.
+     * @param signer The signing key.
+     * @param recheck Whether to resolve the account again for a key its kept state does not list.
+     * @return The session, null if the log lists none.
+     */
+    private AccountSession sessionOf(PeerAddress author, TypedKey signer, boolean recheck)
+    {
+        long now = System.currentTimeMillis();
+        CachedSigners cached = this.signers.get(author);
+        AccountState state;
+        if(cached != null && now - cached.resolved() < SIGNERS_TTL)
+        {
+            state = cached.state();
+        }
+        else
+        {
+            state = this.resolveForSigners(author, false, signer);
+            this.cacheSigners(author, new CachedSigners(state, now));
+        }
+
+        AccountSession session = state.getSession(signer);
+        if(session == null && recheck)
+        {
+            state = this.resolveForSigners(author, true, signer);
+            this.cacheSigners(author, new CachedSigners(state, System.currentTimeMillis()));
+            session = state.getSession(signer);
+        }
+
+        return session;
+    }
+
+    /**
+     * Returns an account's session by its signing key if the account's log says it was compromised.
+     *
+     * @param author The account.
+     * @param signer The signing key.
+     * @return The session, null if it is no compromised session of the account.
+     * @throws TransportException If the account could not be resolved, which is not a verdict.
+     */
+    public AccountSession compromisedSession(PeerAddress author, TypedKey signer)
+    {
+        try
+        {
+            AccountSession session = this.sessionOf(author, signer, false);
+            return session != null && session.compromised() ? session : null;
+        }
+        catch(TransportException e)
+        {
+            throw e;
+        }
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * Returns whether the account that signed something at a time no longer holds its address, because its home server
+     * says nobody does or a newer account does. A log that breaks this account's pin says neither.
+     *
+     * @param author The account.
+     * @param signer The key that signed.
+     * @param time The signed time (ms).
+     * @return True if it is gone.
+     * @throws TransportException If the home server could not be reached, which is not a verdict.
+     */
+    public boolean isGone(PeerAddress author, TypedKey signer, long time)
+    {
+        return time < this.goneBefore(author, signer);
+    }
+
+    /**
+     * Returns the time before which whoever signed as an account no longer holds its address, going by what
+     * {@link #isGone} does. A hidden account is not found either, unless it is shown a key or a head of its log.
+     *
+     * @param author The account.
+     * @param signer The key that signed.
+     * @return The time (ms). It is the largest value if nobody holds the address, and the smallest if nothing can be said.
+     * @throws TransportException If the home server could not be reached, which is not a verdict.
+     */
+    public long goneBefore(PeerAddress author, TypedKey signer)
+    {
+        try
+        {
+            return this.resolve(author, false, signer).getGenesisTime() - ProtocolConstant.MAX_CLOCK_SKEW.getValue();
+        }
+        catch(TransportException e)
+        {
+            throw e;
+        }
+        catch(SocialboxException e)
+        {
+            return e.is(StandardError.PEER_NOT_FOUND) ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        catch(VerificationException e)
+        {
+            // A contact's address held by a newer account, unlike a changed key, says the contact's account is gone
+            return e.is(VerificationException.Reason.ACCOUNT_REPLACED) ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        catch(CryptographyException | IllegalArgumentException e)
+        {
+            return Long.MIN_VALUE;
         }
     }
 
@@ -1634,7 +2101,8 @@ public final class ContactsMethods extends AbstractMethods
      *
      * @param address The peer.
      * @param fresh Whether to resolve again even if a recent state is held.
-     * @param signer A session key of the peer, may be null.
+     * @param signer A session key of the peer, may be null. With one, the log this device kept of the author stands in while the
+     *               author's server cannot be reached.
      * @return The peer's verified account state.
      */
     public AccountState resolve(PeerAddress address, boolean fresh, TypedKey signer)
@@ -1645,7 +2113,34 @@ public final class ContactsMethods extends AbstractMethods
             return cached.state();
         }
 
-        AccountState state = this.client.resolveAccountState(address, signer);
+        Long silent = this.unreachable.get(address.domain());
+        if(signer != null && silent != null && System.currentTimeMillis() < silent)
+        {
+            AccountState kept = this.keptAuthor(address);
+            if(kept != null)
+            {
+                return kept;
+            }
+        }
+
+        AccountState state;
+        try
+        {
+            state = this.fetch(address, signer);
+            this.unreachable.remove(address.domain());
+        }
+        catch(TransportException e)
+        {
+            this.unreachable.put(address.domain(), System.currentTimeMillis() + UNREACHABLE_RETRY);
+            AccountState kept = signer == null ? null : this.keptAuthor(address);
+            if(kept == null)
+            {
+                throw e;
+            }
+
+            return kept;
+        }
+
         if(this.get(address) != null)
         {
             this.pin(state);
@@ -1653,6 +2148,102 @@ public final class ContactsMethods extends AbstractMethods
 
         this.peers.observe(state);
         return state;
+    }
+
+    /**
+     * Returns the state of an author's log as this device kept it. A contact's has to reach the contact's pin.
+     */
+    private AccountState keptAuthor(PeerAddress address)
+    {
+        LocalHistory history = this.client.getHistory();
+        AuthorProof proof = history == null ? null : history.author(address);
+        AccountState state = proof == null ? null : proof.state();
+        Contact contact = state == null ? null : this.get(address);
+        return contact != null && contact.logHash() != null && !state.extendsHead(contact.logSeq(), contact.logHash()) ? null : state;
+    }
+
+    /**
+     * Returns whether an account seen before no longer exists, asking its server.
+     *
+     * @param address The account.
+     * @return True if it is gone. An account this client never saw is not told apart from a hidden one and gives false.
+     * @throws TransportException If its server could not be reached, which is not a verdict.
+     */
+    public boolean isDeleted(PeerAddress address)
+    {
+        return this.knownHead(address) != null && (this.goneBefore(address, null) == Long.MAX_VALUE || this.isReplaced(address));
+    }
+
+    /**
+     * Fetches a peer's account state, and marks a contact gone that its server does not find.
+     */
+    private AccountState fetch(PeerAddress address, TypedKey signer)
+    {
+        try
+        {
+            return this.client.resolveAccountState(address, signer);
+        }
+        catch(SocialboxException e)
+        {
+            if(e.is(StandardError.PEER_NOT_FOUND))
+            {
+                this.markGone(address);
+            }
+
+            throw e;
+        }
+    }
+
+    /**
+     * Marks a contact whose account is gone and takes back its grant, which would otherwise reach whoever takes the address
+     * next. Only a contact with a known log head is marked, since the server was shown it and a hidden account answers to
+     * that. An account that moved is not marked either, when only its new server does not find it. Everything else about the
+     * contact stays, and it is unmarked once the account answers again.
+     */
+    private void markGone(PeerAddress address)
+    {
+        try
+        {
+            Contact contact = this.get(address);
+            if(contact == null || contact.logHash() == null || contact.isGone() || this.answers(address, contact.logSeq()))
+            {
+                return;
+            }
+
+            this.revoke(address);
+            long now = System.currentTimeMillis();
+            this.change(address, current -> current == null || current.isGone() ? current : new Contact(current.address(), current.accountKey(), current.pins(), current.trust(), current.displayName(), current.notes(), current.added(), now, current.verified(),
+                    current.accountId(), current.addresses(), current.replaced(), now));
+        }
+        catch(SocialboxException | CryptographyException | VerificationException e)
+        {
+            Logger.getLogger(ContactsMethods.class.getName()).log(Level.WARNING, address + " is gone, but could not be marked yet", e);
+        }
+    }
+
+    /**
+     * Returns whether a peer answers its account log after a given sequence number, which means it still holds its address.
+     *
+     * @param address The peer.
+     * @param after The sequence number.
+     * @return True if it answers.
+     */
+    private boolean answers(PeerAddress address, long after)
+    {
+        try
+        {
+            this.client.getAccountLog(address, after);
+            return true;
+        }
+        catch(SocialboxException e)
+        {
+            if(e.is(StandardError.PEER_NOT_FOUND))
+            {
+                return false;
+            }
+
+            throw e;
+        }
     }
 
     /**
@@ -1669,6 +2260,49 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
+     * Returns whether another account holds an address than the one seen there before: a contact marked replaced, or a
+     * cached peer whose account id changed. The account seen before was deleted rather than moved (core section 5.9).
+     *
+     * @param address The address.
+     * @return True if the address belongs to another account now.
+     */
+    public boolean isReplaced(PeerAddress address)
+    {
+        Contact contact = this.get(address);
+        if(contact != null)
+        {
+            return contact.isReplaced();
+        }
+
+        PeerCache.Entry entry = this.peers.get(address);
+        return entry != null && entry.replaced();
+    }
+
+    /**
+     * Takes the account that holds a replaced contact's address now as the contact, which only the user decides. The
+     * name and notes stay; the pin, the verification and the replacement mark start over, and the trust is
+     * {@code known} again, unless the address is blocked.
+     *
+     * @param address The contact's address.
+     * @return The contact, null if there was none.
+     */
+    public Contact replace(PeerAddress address)
+    {
+        AccountState state = this.client.resolveAccountState(address);
+        if(state.isEmpty())
+        {
+            throw new VerificationException(VerificationException.Reason.LOG_INVALID, address + " has no account log");
+        }
+
+        long now = System.currentTimeMillis();
+        Contact contact = this.change(address, current -> current == null ? null : new Contact(address, state.getAccountKey(), AccountPins.of(state, now),
+                current.trust() == ContactTrust.BLOCKED ? ContactTrust.BLOCKED : ContactTrust.KNOWN, current.displayName(), current.notes(), now, now, 0,
+                state.getAccountId(), held(state)));
+        this.peers.observe(state);
+        return contact;
+    }
+
+    /**
      * Resolves a peer the user interacts with directly (sending or opening mail, a direct chat, a private space
      * invitation, an accepted card) and adds it to the address book, pinning its account key.
      *
@@ -1679,7 +2313,7 @@ public final class ContactsMethods extends AbstractMethods
     public AccountState remember(PeerAddress address)
     {
         PeerCache.Entry cached = this.peers.fresh(address);
-        AccountState state = cached != null ? cached.state() : this.client.resolveAccountState(address);
+        AccountState state = cached != null ? cached.state() : this.fetch(address, null);
         this.pin(state);
         this.peers.observe(state);
         return state;
@@ -1717,7 +2351,8 @@ public final class ContactsMethods extends AbstractMethods
      *
      * @param state The state.
      * @return The contact.
-     * @throws SocialboxException If the state does not extend the pinned head.
+     * @throws SocialboxException With KEY_CHANGED if the state does not extend the pinned head, or ACCOUNT_REPLACED if it
+     *                            is of another account, which marks the contact replaced and revokes its grant.
      */
     public Contact pin(AccountState state)
     {
@@ -1729,32 +2364,106 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         Contact known = this.get(address);
-        if(known != null && state.getSeq() == known.logSeq() && state.extendsHead(known.logSeq(), known.logHash()))
+        if(known != null && known.accountId() != null && !Arrays.equals(known.accountId(), state.getAccountId()))
+        {
+            // The contact's account was deleted, not moved: keep it as it was, marked, and take back its grant, which
+            // would otherwise reach whoever holds the address now
+            if(!known.isReplaced())
+            {
+                long now = System.currentTimeMillis();
+                this.change(address, current -> current == null || current.isReplaced() || !Arrays.equals(current.accountId(), known.accountId()) ? current :
+                        new Contact(current.address(), current.accountKey(), current.pins(), current.trust(), current.displayName(),
+                                current.notes(), current.added(), now, current.verified(), current.accountId(), current.addresses(), now, current.gone()));
+                this.revoke(address);
+            }
+
+            throw VerificationException.accountReplaced(address, state.getAccountKey());
+        }
+
+        if(known != null && known.gone() == 0 && state.getSeq() == known.logSeq() && state.extendsHead(known.logSeq(), known.logHash()))
         {
             return known;
         }
 
         long now = System.currentTimeMillis();
+        List<TransparencyProof> receipts = this.receiptsFor(state, known, now);
         return this.change(address, contact ->
         {
             if(contact == null)
             {
-                return new Contact(address, state.getAccountKey(), state.getSeq(), state.getHash(), now, ContactTrust.KNOWN, null, null, now, now, 0,
+                return new Contact(address, state.getAccountKey(), AccountPins.of(state, now), ContactTrust.KNOWN, null, null, now, now, 0,
                         state.getAccountId(), held(state));
             }
 
-            boolean recovered = !state.extendsHead(contact.logSeq(), contact.logHash()) && AccountVerifier.overridesPin(state, contact.logSeq(), contact.pinned());
-            if((!state.extendsHead(contact.logSeq(), contact.logHash()) && !recovered) ||
-                    (contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId())))
+            if(contact.accountId() != null && !Arrays.equals(contact.accountId(), state.getAccountId()))
+            {
+                throw VerificationException.accountReplaced(address, state.getAccountKey());
+            }
+
+            if(!isAccepted(state, contact, now, receipts))
             {
                 throw VerificationException.keyChanged(address, state.getAccountKey());
             }
 
-            return state.getSeq() <= contact.logSeq() && !recovered && contact.accountId() != null ? contact : new Contact(address, state.getAccountKey(),
-                    state.getSeq(), state.getHash(), state.getSeq() == contact.logSeq() && !recovered ? contact.pinned() : now, contact.trust(), contact.displayName(),
+            boolean same = contact.pins() != null && state.getSeq() == contact.logSeq() && Arrays.equals(state.getHash(), contact.logHash());
+            return same && contact.accountId() != null && contact.gone() == 0 ? contact : new Contact(address, state.getAccountKey(), advance(contact, state, now), contact.trust(), contact.displayName(),
                     contact.notes(), contact.added(), now, contact.verified(),
                     state.getAccountId(), held(state));
         });
+    }
+
+    /**
+     * Fetches the override receipts of a log that replaced entries which were final for this account. Any other log needs none, and
+     * a server that gives none leaves the pin as it is.
+     *
+     * @param state The verified log.
+     * @param contact The contact, may be null.
+     * @param now The current time (ms).
+     * @return The receipts signed by their domain that fit what this account knows of its history.
+     */
+    private List<TransparencyProof> receiptsFor(AccountState state, Contact contact, long now)
+    {
+        if(contact == null || isAccepted(state, contact, now, List.of()) || !Arrays.equals(contact.accountId(), state.getAccountId()))
+        {
+            return List.of();
+        }
+
+        try
+        {
+            return this.client.getReceipts(state.getAddress()).stream().filter(receipt -> receipt.head() != null && this.client.transparency().agrees(receipt.head())).toList();
+        }
+        catch(SocialboxException e)
+        {
+            return List.of();
+        }
+    }
+
+    /**
+     * Returns whether a contact's pin is accepted by a log that replaced entries which were final for this account. Any other log needs none, and
+     * a server that gives none leaves the pin as it is.
+     *
+     * @param state The verified log.
+     * @param contact The contact.
+     * @param now The current time (ms).
+     * @param receipts The receipts signed by their domain that fit what this account knows of its history.
+     * @return True if the pin is accepted.
+     */
+    private static boolean isAccepted(AccountState state, Contact contact, long now, List<TransparencyProof> receipts)
+    {
+        return contact.pins() == null || AccountVerifier.isAccepted(state, contact.pins(), now, () -> receipts, head -> true);
+    }
+
+    /**
+     * Advances a contact's pin to the newest head of a log that extends it, or creates one if it has none.
+     *
+     * @param contact The contact.
+     * @param state The verified log.
+     * @param now The current time (ms).
+     * @return The new pin.
+     */
+    private static AccountPins advance(Contact contact, AccountState state, long now)
+    {
+        return contact.pins() == null ? AccountPins.of(state, now) : contact.pins().advance(state, now);
     }
 
     /**
@@ -1828,7 +2537,7 @@ public final class ContactsMethods extends AbstractMethods
         }
 
         return this.change(card.address(), current -> current == null || current.displayName() != null ? current : new Contact(current.address(),
-                current.accountKey(), current.logSeq(), current.logHash(), current.pinned(), current.trust(), card.displayName(), current.notes(),
-                current.added(), System.currentTimeMillis(), current.verified(), current.accountId(), current.addresses()));
+                current.accountKey(), current.pins(), current.trust(), card.displayName(), current.notes(),
+                current.added(), System.currentTimeMillis(), current.verified(), current.accountId(), current.addresses(), current.replaced(), current.gone()));
     }
 }
