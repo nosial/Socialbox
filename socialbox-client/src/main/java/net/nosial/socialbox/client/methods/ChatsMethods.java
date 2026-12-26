@@ -1671,6 +1671,128 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Notes that an event was relayed to this device, so it is not held as unopened and is not acknowledged again.
+     *
+     * @param event The event.
+     * @param retried True if it was held as unopened before.
+     */
+    private void noteRelayed(KeptDirectEvent event, boolean retried)
+    {
+        synchronized(this.relayed)
+        {
+            if(retried)
+            {
+                String id = arrivalId(event.envelope());
+                this.relayed.removeIf(noted -> arrivalId(noted.envelope()).equals(id));
+            }
+
+            this.relayed.add(event);
+            while(this.relayed.size() > CACHE_CAPACITY)
+            {
+                this.relayed.removeFirst();
+            }
+        }
+    }
+
+    /**
+     * Opens an event for the history this device keeps.
+     *
+     * @param envelope The event as the server relayed it.
+     * @return The event, still sealed if this device lacks its key.
+     */
+    public KeptDirectEvent openDirect(ChatEnvelope envelope)
+    {
+        try
+        {
+            DirectChat chat = envelope.sealed() == null ? null : this.getDirect(envelope.chatUuid());
+            for(byte[] key : chat == null ? List.<byte[]>of() : chat.candidates(envelope.epoch()))
+            {
+                try
+                {
+                    return KeptDirectEvent.opened(envelope, ChatCryptography.open(key, envelope));
+                }
+                catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+                {
+                    // Sealed under another key of the epoch
+                }
+            }
+        }
+        catch(SocialboxException | CryptographyException | VerificationException e)
+        {
+            // The keys cannot be read now, so the event is opened before they are deleted
+        }
+
+        return new KeptDirectEvent(envelope, null);
+    }
+
+    /**
+     * Deletes the keys of direct chats that a rekey replaced more than 30 days ago, after the history opened what it still
+     * keeps sealed. {@link SocialboxClient#maintainSessions()} calls it.
+     */
+    public void expireDirectKeys()
+    {
+        long now = System.currentTimeMillis();
+        List<DirectChat> due = this.listDirectChats().stream().filter(chat -> chat.withoutOldKeys(now) != chat).toList();
+        LocalHistory history = this.client.getHistory();
+        if(!due.isEmpty() && history != null)
+        {
+            history.openSealedDirect();
+        }
+
+        due.forEach(chat -> this.putDirect(chat.withoutOldKeys(now)));
+    }
+
+    /**
+     * Returns what is known of the author of a direct chat's event. Only the two accounts hold the chat's key, so an event
+     * sealed under it and signed in the peer's name is the peer's even once the account is gone and its log with it.
+     *
+     * @param chat The chat.
+     * @param message The event's message, whose signature was checked.
+     * @return The status, null if neither account signed it.
+     */
+    private AuthorStatus directAuthor(DirectChat chat, ChatMessage message)
+    {
+        if(!message.author().equals(chat.peer()) && !message.author().equals(this.self()))
+        {
+            return null;
+        }
+
+        return this.unlessUnreachable(message.author(), () -> this.isGenuine(message.author(), message.signer(), message.time()) ? AuthorStatus.VERIFIED :
+                message.author().equals(chat.peer()) && this.client.contacts().isGone(message.author(), message.signer(), message.time()) ? AuthorStatus.DELETED : null);
+    }
+
+    /**
+     * Checks whether the peer of a direct chat is still reachable, so the server can deliver messages to it. If it is not,
+     * the peer's account is gone and the chat stays readable but nothing can be sent to it.
+     *
+     * @param chat The chat.
+     */
+    private void checkPeer(DirectChat chat)
+    {
+        try
+        {
+            this.client.contacts().resolve(chat.peer(), true);
+        }
+        catch(SocialboxException | CryptographyException | VerificationException e)
+        {
+            // Only the mark matters here, and the refused send is reported by the caller
+        }
+    }
+
+    /**
+     * Returns whether the account a direct chat is with no longer exists. The chat stays readable, and nothing can be sent
+     * to it.
+     *
+     * @param chat The chat.
+     * @return True if it is gone.
+     */
+    public boolean isPeerGone(DirectChat chat)
+    {
+        Contact peer = this.client.contacts().get(chat.peer());
+        return peer != null && peer.isGone();
+    }
+
+    /**
      * Creates, validates, encrypts, and sends a direct chat message to the specified direct chat.
      * If the target message is not present in the local cache, a direct sync is attempted before validation.
      * The encrypted envelope is sent idempotently so repeated sends of the same event are de-duplicated by the server.
