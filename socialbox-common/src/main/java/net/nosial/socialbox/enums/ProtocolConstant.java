@@ -227,6 +227,16 @@ public enum ProtocolConstant implements LimitInterface
     MAX_PICTURE_DIMENSION(1_024),
 
     /**
+     * The largest picture of an alias, in bytes of the image.
+     */
+    MAX_ALIAS_PICTURE_SIZE(32L * 1024),
+
+    /**
+     * The largest width and height of an alias picture, in pixels.
+     */
+    MAX_ALIAS_PICTURE_DIMENSION(256),
+
+    /**
      * The most frames an animated display picture may have; a still picture is one frame.
      */
     MAX_PICTURE_FRAMES(120),
