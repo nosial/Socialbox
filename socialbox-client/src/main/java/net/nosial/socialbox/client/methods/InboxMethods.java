@@ -1,37 +1,44 @@
 package net.nosial.socialbox.client.methods;
 
+import java.util.function.Function;
+import net.nosial.socialbox.objects.contacts.SharedPass;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.classes.FolderTree;
 import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.InboxCryptography;
+import net.nosial.socialbox.classes.encoding.Base64Url;
+import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
-import net.nosial.socialbox.client.classes.KeyRing;
 import net.nosial.socialbox.client.classes.Retries;
 import net.nosial.socialbox.client.objects.inbox.ContactRule;
 import net.nosial.socialbox.client.objects.inbox.InboxPreferences;
 import net.nosial.socialbox.client.objects.inbox.MailDraft;
 import net.nosial.socialbox.client.objects.inbox.MailFolder;
+import net.nosial.socialbox.client.objects.inbox.MailLabel;
+import net.nosial.socialbox.client.objects.inbox.MailRule;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.inbox.MailboxState;
 import net.nosial.socialbox.client.objects.inbox.MessageVerification;
 import net.nosial.socialbox.client.objects.inbox.MutedThread;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.client.objects.inbox.SendResult;
+import net.nosial.socialbox.client.objects.inbox.SentReceipts;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.ProtocolConstant;
-import net.nosial.socialbox.enums.ServerProperty;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.TextFormat;
+import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.enums.inbox.DeliveryStatus;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
-import net.nosial.socialbox.enums.TextFormat;
 import net.nosial.socialbox.enums.inbox.SharedCategory;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.VerificationException;
@@ -41,31 +48,35 @@ import net.nosial.socialbox.objects.Folder;
 import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
+import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.contacts.ReachPass;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.inbox.InboxReceipt;
-import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.inbox.Delivery;
 import net.nosial.socialbox.objects.inbox.DeliveryResult;
 import net.nosial.socialbox.objects.inbox.InboxBody;
 import net.nosial.socialbox.objects.inbox.InboxChange;
 import net.nosial.socialbox.objects.inbox.InboxItem;
+import net.nosial.socialbox.objects.inbox.InboxReceipt;
 import net.nosial.socialbox.objects.inbox.InboxSettings;
 import net.nosial.socialbox.objects.inbox.InboxStamp;
 import net.nosial.socialbox.objects.inbox.MailContent;
 import net.nosial.socialbox.objects.inbox.Message;
+import net.nosial.socialbox.objects.inbox.MessageAlias;
 import net.nosial.socialbox.objects.inbox.MessageSummary;
-import net.nosial.socialbox.objects.contacts.ReachPass;
+import net.nosial.socialbox.objects.inbox.NotificationContent;
+import net.nosial.socialbox.objects.inbox.ReadReceipt;
 import net.nosial.socialbox.objects.portable.EmbeddedFile;
 import net.nosial.socialbox.objects.portable.MailFileInterface;
 import net.nosial.socialbox.objects.shareables.Shareable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -73,26 +84,43 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class InboxMethods extends AbstractMethods
 {
+    private static final long DELIVERY_KEYS_KEPT = 30L * 24 * 60 * 60 * 1000;
     public static final String STATE = FunctionSet.INBOX.collection("state");
     public static final String FOLDERS = FunctionSet.INBOX.collection("folders");
     public static final String DRAFTS = FunctionSet.INBOX.collection("drafts");
     public static final String DELIVERIES = FunctionSet.INBOX.collection("deliveries");
     public static final String PREFERENCES = FunctionSet.INBOX.collection("preferences");
     public static final String MUTES = FunctionSet.INBOX.collection("mutes");
+    public static final String ARRIVALS = FunctionSet.INBOX.collection("arrivals");
+    public static final String LABELS = FunctionSet.INBOX.collection("labels");
+    public static final String RULES = FunctionSet.INBOX.collection("rules");
+    public static final String RECEIPTS = FunctionSet.INBOX.collection("receipts");
+    private static final int MAX_ARRIVALS_PER_DAY = 100_000;
     private static final String ROUTING = "routing";
     private static final String CONTACT = "contact:";
+    private static final int STANDING_ROOM = 16 * 1024;
     private static final int SNIPPET_LENGTH = 160;
+    private static final int SUBJECT_LENGTH = 500;
+    private static final int ALERT_RETRIES = 2;
+    private static final long ALERT_SPREAD = 4_000;
+    private static final long RECEIPT_RETRY = 7L * 86_400_000;
 
     private final Object lock;
     private final Map<UUID, MailboxEntry> entries;
+    private final Object rulesLock = new Object();
+    private List<MailRule> rules = List.of();
+    private long rulesHead = Long.MIN_VALUE;
     private long cursor;
     private long archived;
 
@@ -180,7 +208,8 @@ public final class InboxMethods extends AbstractMethods
             InboxReceipt receipt = result.receipt();
             boolean valid = result.status() != DeliveryStatus.DELIVERED || (receipt != null && result.recipient() != null &&
                     result.recipient().equals(receipt.recipient()) && Objects.equals(result.deliveryUuid(), receipt.deliveryUuid()) &&
-                    receipt.isWellFormed() && roots.computeIfAbsent(Base64Url.encode(receipt.hash()), hash -> this.trustedRoot(receipt)));
+                    receipt.isWellFormed() && receipt.signature() != null &&
+                    roots.computeIfAbsent(Base64Url.encode(receipt.hash()) + "|" + Base64Url.encode(receipt.signature()), key -> this.trustedRoot(receipt)));
             checked.add(valid ? result : new DeliveryResult(result.deliveryUuid(), result.recipient(), DeliveryStatus.FAILED,
                     StandardError.INVALID_SIGNATURE.getCode(), "The delivery has no valid receipt from its recipient's domain", null, result.updated()));
         }
@@ -227,13 +256,14 @@ public final class InboxMethods extends AbstractMethods
     }
 
     /**
-     * Sends a message to its recipients and files the account's own copy in Sent.
+     * Sends a message to its recipients and files the account's own copy in Sent. A recipient whose account is gone or
+     * cannot be reached is listed as failed in the outcome, and the others get the message.
      *
      * @param draft The message.
      * @return The outcome.
-     * @throws SocialboxException If a recipient's keys no longer match the contact pin.
-     * @throws IllegalArgumentException If the draft has no recipient, too many, attachments hosted elsewhere, or a text that
-     *                                  is no valid markup of its format (Rich for mail, Basic otherwise).
+     * @throws SocialboxException If no other account could be reached.
+     * @throws VerificationException If a recipient's keys no longer match the contact pin.
+     * @throws IllegalArgumentException If the draft has no recipient, too many or attachments hosted elsewhere.
      */
     public SendResult send(MailDraft draft)
     {
@@ -1023,6 +1053,190 @@ public final class InboxMethods extends AbstractMethods
     }
 
     /**
+     * Adds what this device kept to the account's arrival ledger ({@link #ARRIVALS}), one record per UTC day of arrival,
+     * so every other device can tell mail its server hid from it (inbox section 4.2). Devices merge their additions.
+     *
+     * @param items The items kept.
+     */
+    private void recordArrivals(List<InboxItem> items)
+    {
+        Map<String, List<String>> days = new LinkedHashMap<>();
+        items.stream().filter(item -> item.deliveryUuid() != null).forEach(item ->
+                days.computeIfAbsent(arrivalDay(item.received()), day -> new ArrayList<>()).add(item.deliveryUuid().toString()));
+        days.forEach((day, added) -> this.addArrivals(ARRIVALS, day, added, MAX_ARRIVALS_PER_DAY));
+    }
+
+    /**
+     * Adds ids to a day of an arrival ledger, merging with what other devices wrote.
+     *
+     * @param collection The ledger.
+     * @param day The day.
+     * @param added The ids.
+     * @param limit The most ids a day holds; more are left out.
+     */
+    void addArrivals(String collection, String day, List<String> added, int limit)
+    {
+        this.client.sync().update(collection, day, current ->
+        {
+            Set<String> merged = new LinkedHashSet<>(decodeArrivals(current));
+            return merged.addAll(added) ? Codec.encode(Encoding.MSGPACK, merged.stream().limit(limit).toList()) : current;
+        });
+    }
+
+    /**
+     * Takes deliveries out of the arrival ledger, before they are deleted, so another device that sees the deletion
+     * never takes them for hidden mail.
+     *
+     * @param entries The entries about to be deleted.
+     */
+    private void forgetArrivals(List<MailboxEntry> entries)
+    {
+        Map<String, Set<String>> days = new LinkedHashMap<>();
+        entries.stream().filter(entry -> entry.item().deliveryUuid() != null).forEach(entry ->
+                days.computeIfAbsent(arrivalDay(entry.item().received()), day -> new HashSet<>()).add(entry.item().deliveryUuid().toString()));
+        days.forEach((day, removed) -> this.client.sync().update(ARRIVALS, day, current ->
+        {
+            if(current == null)
+            {
+                return null;
+            }
+
+            List<String> left = decodeArrivals(current).stream().filter(uuid -> !removed.contains(uuid)).toList();
+            return left.isEmpty() ? null : Codec.encode(Encoding.MSGPACK, left);
+        }));
+    }
+
+    /**
+     * Returns the arrival ledger, by UTC day number, as the deliveries any device of the account kept that day.
+     *
+     * @return The ledger.
+     */
+    public Map<Long, List<UUID>> listArrivals()
+    {
+        Map<Long, List<UUID>> ledger = new HashMap<>();
+        this.client.sync().getAll(ARRIVALS).forEach((day, value) ->
+        {
+            try
+            {
+                ledger.put(Long.parseLong(day), decodeArrivals(value).stream().map(UUID::fromString).toList());
+            }
+            catch(IllegalArgumentException e)
+            {
+                // Any session writes the collection; a record that is not a ledger day is ignored
+                Logger.getLogger(InboxMethods.class.getName()).log(Level.FINE, "Ignoring a malformed arrival ledger record", e);
+            }
+        });
+        return ledger;
+    }
+
+    /**
+     * Deletes the account's older delivery keys, 30 days after a new generation replaced them and once the mailbox holds no
+     * mail sealed to them, so mail a server recorded and the user deleted stays shut even for whoever steals a device later.
+     * {@link SocialboxClient#maintainSessions()} calls it.
+     */
+    public void expireDeliveryKeys()
+    {
+        AccountState state = this.client.resolveOwnState();
+        long now = System.currentTimeMillis();
+        Set<Long> replaced = new HashSet<>();
+        for(String name : this.client.sync().list(SyncMethods.KEYS))
+        {
+            if(name.matches("[0-9]{1,9}") && now - state.getReplaced(Long.parseLong(name)) > DELIVERY_KEYS_KEPT)
+            {
+                replaced.add(Long.parseLong(name));
+            }
+        }
+
+        // Mail the server still holds must open on every device, however old it is
+        Set<Long> unused = new HashSet<>(replaced);
+        long position = 0;
+        while(!unused.isEmpty())
+        {
+            CursorPage<InboxItem> page = this.list(position, null);
+            page.items().forEach(item -> unused.remove((long) item.generation()));
+            if(!page.more() || page.cursor() <= position)
+            {
+                break;
+            }
+
+            position = page.cursor();
+        }
+
+        unused.forEach(generation -> this.client.sync().delete(SyncMethods.KEYS, String.valueOf(generation)));
+    }
+
+    /**
+     * Drops ledger days older than a time, since mail that old is past the account's retention.
+     *
+     * @param before The time (ms).
+     */
+    public void expireArrivals(long before)
+    {
+        this.expireArrivals(ARRIVALS, before);
+    }
+
+    /**
+     * Drops ledger days older than a time, since mail that old is past the account's retention.
+     *
+     * @param collection The ledger.
+     * @param before The time (ms).
+     */
+    void expireArrivals(String collection, long before)
+    {
+        long cutoff = Long.parseLong(arrivalDay(before));
+        for(String day : this.client.sync().getAll(collection).keySet())
+        {
+            try
+            {
+                if(Long.parseLong(day) < cutoff)
+                {
+                    this.client.sync().delete(collection, day);
+                }
+            }
+            catch(NumberFormatException e)
+            {
+                this.client.sync().delete(collection, day);
+            }
+        }
+    }
+
+    /**
+     * Returns the ledger day of an arrival time, its UTC day number.
+     *
+     * @param received The time (ms).
+     * @return The day, as the record name.
+     */
+    public static String arrivalDay(long received)
+    {
+        return Long.toString(Math.floorDiv(received, 86_400_000L));
+    }
+
+    /**
+     * Decodes a day's ledger record, which is a list of delivery UUIDs.
+     *
+     * @param value The record's bytes.
+     * @return The UUIDs, at most {@link #MAX_ARRIVALS_PER_DAY} of them.
+     */
+    static List<String> decodeArrivals(byte[] value)
+    {
+        if(value == null)
+        {
+            return List.of();
+        }
+
+        try
+        {
+            List<String> uuids = Codec.decode(Encoding.MSGPACK, value, new TypeReference<List<String>>() {});
+            return uuids == null ? List.of() : uuids.size() > MAX_ARRIVALS_PER_DAY ? uuids.subList(0, MAX_ARRIVALS_PER_DAY) : uuids;
+        }
+        catch(RuntimeException e)
+        {
+            // Any session writes the collection, so a record that does not decode counts as empty
+            return List.of();
+        }
+    }
+
+    /**
      * Tells the server this device stored the mailbox through a position, for applications that keep mail their own
      * way (or bots that keep none).
      *
@@ -1687,6 +1901,289 @@ public final class InboxMethods extends AbstractMethods
     public boolean isThreadMuted(UUID threadUuid, PeerAddress sender)
     {
         return threadUuid != null && sender != null && this.client.sync().get(MUTES, muteName(sender, threadUuid)) != null;
+    }
+
+    /**
+     * Returns the account's labels.
+     *
+     * @return The labels, by name.
+     */
+    public List<MailLabel> listLabels()
+    {
+        return decodeAll(LABELS, MailLabel.class).stream().filter(MailLabel::isWellFormed).sorted(Comparator.comparing(MailLabel::name, String.CASE_INSENSITIVE_ORDER))
+                .limit(MailLabel.MAX_LABELS).toList();
+    }
+
+    /**
+     * Creates or changes a label, on every session.
+     *
+     * @param label The label.
+     * @throws IllegalArgumentException If the label is malformed.
+     */
+    public void saveLabel(MailLabel label)
+    {
+        if(label == null || !label.isWellFormed())
+        {
+            throw new IllegalArgumentException("A label needs an id and a name of at most " + MailLabel.MAX_NAME + " characters");
+        }
+
+        if(this.client.sync().get(LABELS, label.labelUuid().toString()) == null && this.client.sync().list(LABELS).size() >= MailLabel.MAX_LABELS)
+        {
+            throw new IllegalArgumentException("An account has at most " + MailLabel.MAX_LABELS + " labels");
+        }
+
+        this.client.sync().put(LABELS, label.labelUuid().toString(), Codec.encode(Encoding.MSGPACK, label));
+    }
+
+    /**
+     * Deletes a label. Messages keep its id, which is ignored from then on.
+     *
+     * @param labelUuid The label.
+     * @return True if it existed.
+     */
+    public boolean deleteLabel(UUID labelUuid)
+    {
+        return this.client.sync().delete(LABELS, labelUuid.toString());
+    }
+
+    /**
+     * Attaches a label to a message or takes it off.
+     *
+     * @param entry The message.
+     * @param labelUuid The label.
+     * @param set Whether to attach it.
+     */
+    public void setLabel(MailboxEntry entry, UUID labelUuid, boolean set)
+    {
+        String label = labelUuid.toString();
+        this.changeState(entry, state ->
+        {
+            List<String> labels = new ArrayList<>(state.labels());
+            labels.remove(label);
+            if(set)
+            {
+                labels.add(label);
+            }
+
+            return new MailboxState(state.folderUuid(), state.flags(), labels);
+        });
+    }
+
+    /**
+     * Returns the account's filter rules in the order they apply.
+     *
+     * @return The rules.
+     */
+    public List<MailRule> listRules()
+    {
+        long head = this.client.sync().head(RULES);
+        synchronized(this.rulesLock)
+        {
+            if(head != this.rulesHead)
+            {
+                this.rules = MailRule.order(decodeAll(RULES, MailRule.class));
+                this.rulesHead = head;
+            }
+
+            return this.rules;
+        }
+    }
+
+    /**
+     * Creates or changes a filter rule, on every session. Messages not moved by hand are filed by it at once.
+     *
+     * @param rule The rule.
+     * @throws IllegalArgumentException If the rule is malformed.
+     */
+    public void saveRule(MailRule rule)
+    {
+        if(rule == null || !rule.isWellFormed())
+        {
+            throw new IllegalArgumentException("A rule needs an id, a name, a match and 1 to " + MailRule.MAX_CONDITIONS + " conditions");
+        }
+
+        if(this.client.sync().get(RULES, rule.ruleUuid().toString()) == null && this.client.sync().list(RULES).size() >= MailRule.MAX_RULES)
+        {
+            throw new IllegalArgumentException("An account has at most " + MailRule.MAX_RULES + " rules");
+        }
+
+        this.client.sync().put(RULES, rule.ruleUuid().toString(), Codec.encode(Encoding.MSGPACK, rule));
+    }
+
+    /**
+     * Deletes a filter rule. What earlier changes recorded in messages' states stays.
+     *
+     * @param ruleUuid The rule.
+     * @return True if it existed.
+     */
+    public boolean deleteRule(UUID ruleUuid)
+    {
+        return this.client.sync().delete(RULES, ruleUuid.toString());
+    }
+
+    /**
+     * Sends a read receipt for mail that asked for one. Call it only when the user agrees, for this message or by a
+     * setting of the app; nothing sends one on its own. Every session of the account sends at most one per message.
+     *
+     * @param opened The message read.
+     * @return True if a receipt was sent, false if the message asked for none, came from this account or a host, did
+     *         not verify, or was answered already.
+     * @throws SocialboxException With CONFLICT if another device sent one meanwhile.
+     */
+    public boolean sendReadReceipt(OpenedMessage opened)
+    {
+        PeerAddress self = this.client.requireAddress();
+        PeerAddress sender = opened.message().from();
+        MailboxEntry entry = opened.entry();
+        if(opened.mail() == null || !opened.mail().readReceipt() || sender.equals(self) || sender.isHost() || entry.verification() == null ||
+                !entry.verification().isVerified() || this.getState(entry).hasFlag(MailFolder.FLAG_RECEIPT))
+        {
+            return false;
+        }
+
+        this.changeState(entry, state ->
+        {
+            if(state.hasFlag(MailFolder.FLAG_RECEIPT))
+            {
+                throw new SocialboxException(StandardError.CONFLICT, "A read receipt was already sent from another device");
+            }
+
+            List<String> flags = new ArrayList<>(state.flags());
+            flags.add(MailFolder.FLAG_RECEIPT);
+            return new MailboxState(state.folderUuid(), flags, state.labels());
+        });
+
+        try
+        {
+            ReadReceipt receipt = new ReadReceipt(opened.message().messageUuid(), System.currentTimeMillis());
+            this.send(new MailDraft(InboxMessageType.RECEIPT, List.of(sender), null, null, null, null, Codec.toMap(receipt), null, null, null,
+                    opened.message().threadUuid(), null));
+        }
+        catch(RuntimeException e)
+        {
+            this.setFlag(entry, MailFolder.FLAG_RECEIPT, false);
+            throw e;
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns the read receipts of a sent message that asked for them.
+     *
+     * @param sent The sender's copy of the message.
+     * @return The receipts, null if the message asked for none.
+     */
+    public SentReceipts getReadReceipts(MailboxEntry sent)
+    {
+        if(sent.summary() == null || sent.summary().messageUuid() == null)
+        {
+            return null;
+        }
+
+        byte[] value = this.client.sync().get(RECEIPTS, sent.summary().messageUuid().toString());
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, SentReceipts.class);
+    }
+
+    /**
+     * Takes arriving read receipts and deletes them. A receipt counts only if it verified, its sender is a recipient of
+     * a message of this account that asked for receipts, no receipt of that recipient was taken before, and its time
+     * lies between the message's sending and the receipt's stamp. One whose sender's log could not be fetched yet is
+     * kept and checked again on later syncs, for at most {@link #RECEIPT_RETRY}.
+     */
+    private void receiveReceipts(List<MailboxEntry> receipts)
+    {
+        PeerAddress self = this.client.requireAddress();
+        long now = System.currentTimeMillis();
+        List<MailboxEntry> done = new ArrayList<>();
+        for(MailboxEntry entry : receipts)
+        {
+            MessageVerification verification = entry.verification();
+            if(verification != null && verification.status() == MessageVerification.Status.UNAVAILABLE && now - entry.item().received() < RECEIPT_RETRY)
+            {
+                continue;
+            }
+
+            done.add(entry);
+            if(entry.stamp() == null || verification == null || !verification.isVerified() || self.equals(entry.stamp().sender()))
+            {
+                continue;
+            }
+
+            try
+            {
+                ReadReceipt receipt = Codec.convert(this.open(entry).message().content(), ReadReceipt.class);
+                if(receipt != null && receipt.isWellFormed())
+                {
+                    this.takeReceipt(entry.stamp().sender(), receipt, entry.stamp().time());
+                }
+            }
+            catch(RuntimeException e)
+            {
+                Logger.getLogger(InboxMethods.class.getName()).log(Level.FINE, "A read receipt did not open", e);
+            }
+        }
+
+        this.deleteForGood(done);
+    }
+
+    /**
+     * Records one recipient's receipt in the sent message's record, once.
+     *
+     * @param reader The receipt's verified sender.
+     * @param receipt The receipt.
+     * @param stamped When the receipt's sender signed it (ms).
+     */
+    private void takeReceipt(PeerAddress reader, ReadReceipt receipt, long stamped)
+    {
+        String name = receipt.messageUuid().toString();
+        this.client.sync().update(RECEIPTS, name, current ->
+        {
+            if(current == null)
+            {
+                return null;
+            }
+
+            SentReceipts sent = Codec.decode(Encoding.MSGPACK, current, SentReceipts.class);
+            boolean timely = receipt.read() >= sent.sent() && receipt.read() <= stamped + ProtocolConstant.MAX_CLOCK_SKEW.getValue();
+            if(!receipt.messageUuid().equals(sent.messageUuid()) || !sent.recipients().contains(reader) || sent.read().containsKey(reader.toString()) || !timely)
+            {
+                return current;
+            }
+
+            Map<String, Long> read = new LinkedHashMap<>(sent.read());
+            read.put(reader.toString(), receipt.read());
+            return Codec.encode(Encoding.MSGPACK, new SentReceipts(sent.messageUuid(), sent.sent(), sent.recipients(), read));
+        });
+    }
+
+    /**
+     * Returns whether an entry is a read receipt.
+     */
+    private static boolean isReceipt(MailboxEntry entry)
+    {
+        return entry.summary() != null && entry.summary().type() == InboxMessageType.RECEIPT;
+    }
+
+    /**
+     * Decodes every record of a collection, skipping those that do not decode, which a newer client may have written.
+     */
+    private <T> List<T> decodeAll(String collection, Class<T> type)
+    {
+        List<T> values = new ArrayList<>();
+        for(byte[] value : this.client.sync().getAll(collection).values())
+        {
+            try
+            {
+                values.add(Codec.decode(Encoding.MSGPACK, value, type));
+            }
+            catch(RuntimeException e)
+            {
+                Logger.getLogger(InboxMethods.class.getName()).log(Level.FINE, "A record of " + collection + " did not decode", e);
+            }
+        }
+
+        return values;
     }
 
     /**
