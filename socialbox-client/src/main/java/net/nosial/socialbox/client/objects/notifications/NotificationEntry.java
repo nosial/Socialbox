@@ -1,6 +1,5 @@
 package net.nosial.socialbox.client.objects.notifications;
 
-import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
@@ -16,10 +15,19 @@ import java.util.List;
  * @param entry The mailbox entry.
  * @param content The notification, null if its body did not open or does not match what the sender signed.
  * @param read Whether one of the account's sessions marked it read.
- * @param participants The people the notification names (its participant aliases), as the sender gave them.
  */
-public record NotificationEntry(MailboxEntry entry, NotificationContent content, boolean read, List<Alias> participants)
+public record NotificationEntry(MailboxEntry entry, NotificationContent content, boolean read)
 {
+    /**
+     * Returns the accounts the notification is about, as the sender gave them.
+     *
+     * @return The accounts, newest first.
+     */
+    public List<PeerAddress> participants()
+    {
+        return this.content == null ? List.of() : this.content.participants();
+    }
+
     /**
      * Returns the message's id as text.
      *
