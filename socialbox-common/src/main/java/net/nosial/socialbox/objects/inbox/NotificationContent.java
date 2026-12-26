@@ -29,15 +29,17 @@ import java.util.UUID;
  * @param unsubscribable Whether the sender stops sending the thread when asked.
  * @param actions The buttons, at most {@link #MAX_ACTIONS}.
  * @param details The values of what happened, null if the category says it all.
+ * @param participants The accounts it is about, newest first, at most {@link #MAX_PARTICIPANTS}.
  */
 public record NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions,
-                                  NotificationDetails details)
+                                  NotificationDetails details, List<PeerAddress> participants)
 {
     private static final String ACCOUNT_PREFIX = "account.";
     public static final int MAX_CATEGORY = 64;
     public static final int MAX_TITLE = 500;
     public static final int MAX_TEXT = 10_000;
     public static final int MAX_ACTIONS = 4;
+    public static final int MAX_PARTICIPANTS = 50;
     public static final int MAX_TOPIC = 256;
     public static final int EXCERPT_LENGTH = 280;
 
@@ -47,10 +49,11 @@ public record NotificationContent(String category, String title, String text, in
     public NotificationContent
     {
         actions = actions == null ? List.of() : List.copyOf(actions);
+        participants = participants == null ? List.of() : List.copyOf(participants);
     }
 
     /**
-     * Creates content without details.
+     * Creates content without details and participants.
      *
      * @param category What happened.
      * @param title The title, may be null.
@@ -62,7 +65,7 @@ public record NotificationContent(String category, String title, String text, in
      */
     public NotificationContent(String category, String title, String text, int count, Hotlink link, boolean unsubscribable, List<NotificationAction> actions)
     {
-        this(category, title, text, count, link, unsubscribable, actions, null);
+        this(category, title, text, count, link, unsubscribable, actions, null, null);
     }
 
     /**
@@ -108,7 +111,7 @@ public record NotificationContent(String category, String title, String text, in
     {
         if(this.category == null || this.category.isBlank() || this.category.length() > MAX_CATEGORY || (this.title != null &&
                 this.title.length() > MAX_TITLE) || (this.text != null && this.text.length() > MAX_TEXT) || this.count < 1 ||
-                this.actions.size() > MAX_ACTIONS || (this.details != null && !this.details.isWellFormed()))
+                this.actions.size() > MAX_ACTIONS || this.participants.size() > MAX_PARTICIPANTS || (this.details != null && !this.details.isWellFormed()))
         {
             return false;
         }
