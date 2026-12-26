@@ -25,17 +25,20 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public final class DatabaseConnection
 {
     private static final Logger log = LoggerFactory.getLogger(DatabaseConnection.class);
-    public static final String SCHEMA_VERSION = "0";
+    public static final String SCHEMA_VERSION = "1";
 
     private static final ScopedValue<Connection> TRANSACTION = ScopedValue.newInstance();
     private static final ScopedValue<List<Runnable>> AFTER_COMMIT = ScopedValue.newInstance();
     private static final Pattern STATEMENT_END = Pattern.compile(";\\s*(?:\\r?\\n|$)");
+    private static final long UNAVAILABLE_WARNING_INTERVAL = 10_000L;
+    private static final AtomicLong UNAVAILABLE_WARNED = new AtomicLong();
     private static volatile HikariDataSource dataSource;
 
     /**
@@ -53,11 +56,27 @@ public final class DatabaseConnection
         catch(SQLTransientConnectionException e)
         {
             Refusals.busy();
+            warnUnavailable(e);
             throw new SocialboxException(StandardError.SERVER_UNAVAILABLE, "The server is busy", Map.of(SocialboxException.RETRY_AFTER, 1L));
         }
         catch(SQLException e)
         {
             throw SocialboxException.internal("Failed to obtain a database connection", e);
+        }
+    }
+
+    /**
+     * Warns that no connection could be had, once per interval, since every request meets it while the database is down.
+     *
+     * @param e The SQL exception.
+     */
+    private static void warnUnavailable(SQLException e)
+    {
+        long now = System.currentTimeMillis();
+        long warned = UNAVAILABLE_WARNED.get();
+        if(now - warned >= UNAVAILABLE_WARNING_INTERVAL && UNAVAILABLE_WARNED.compareAndSet(warned, now))
+        {
+            log.warn("No database connection, requests are refused: {}", describe(e));
         }
     }
 
@@ -79,7 +98,7 @@ public final class DatabaseConnection
         }
         catch(SQLException e)
         {
-            throw SocialboxException.internal("Database update failed: " + e.getMessage(), e);
+            throw refused("Database update failed: ", e);
         }
     }
 
@@ -122,8 +141,21 @@ public final class DatabaseConnection
         }
         catch(SQLException e)
         {
-            throw SocialboxException.internal("Database batch failed: " + e.getMessage(), e);
+            throw refused("Database batch failed: ", e);
         }
+    }
+
+    /**
+     * Returns a SocialboxException for a refused statement, with INVALID_ARGUMENTS if it is a malformed UUID.
+     *
+     * @param message The message.
+     * @param e The SQL exception.
+     * @return The SocialboxException.
+     */
+    static SocialboxException refused(String message, SQLException e)
+    {
+        return String.valueOf(e.getMessage()).contains("Incorrect uuid value") ?
+                new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "A UUID is not valid") : SocialboxException.internal(message + e.getMessage(), e);
     }
 
     /**
@@ -182,9 +214,24 @@ public final class DatabaseConnection
             }
             catch(RuntimeException e)
             {
-                log.warn("An after-commit action failed: {}", e.getMessage(), e);
+                log.error("An after-commit action failed", e);
             }
         }
+    }
+
+    /**
+     * Runs work in one transaction and returns its result.
+     *
+     * @param work The work.
+     * @param <T> The result type.
+     * @return The result, may be null.
+     * @see #transaction(Runnable)
+     */
+    public static <T> T inTransaction(Supplier<T> work)
+    {
+        List<T> result = new ArrayList<>(1);
+        transaction(() -> result.add(work.get()));
+        return result.getFirst();
     }
 
     /**
@@ -414,19 +461,27 @@ public final class DatabaseConnection
     }
 
     /**
-     * Creates every missing table, retrying while the database starts up. A database of another schema version is
-     * dropped first and created again, because there are no migrations.
+     * Creates every missing table, retrying while the database starts up. A database of another schema version is refused and
+     * left as it is, because there are no migrations.
      *
+     * @param reset Whether to drop what the database holds first.
      * @throws SocialboxException If the tables cannot be created.
+     * @throws IllegalStateException If the database is of another schema version or domain.
      */
-    public static void initializeTables()
+    public static void initializeTables(boolean reset)
     {
         SQLException lastError = null;
         for(int attempt = 1; attempt <= 30; attempt++)
         {
             try(Connection connection = getDataSource().getConnection(); Statement statement = connection.createStatement())
             {
-                dropOtherSchema(statement);
+                requireOwnDomain(statement);
+                if(reset)
+                {
+                    dropTables(statement);
+                }
+
+                requireOwnSchema(statement);
                 for(DatabaseTable table : DatabaseTable.getOrderedTables())
                 {
                     for(String sql : STATEMENT_END.split(readResource(table.getResourcePath())))
@@ -439,6 +494,7 @@ public final class DatabaseConnection
                 }
 
                 setMetadata("schema_version", SCHEMA_VERSION);
+                setMetadata("domain", ServerIdentity.getDomain());
                 log.info("Database tables are ready (schema {})", SCHEMA_VERSION);
                 return;
             }
@@ -462,13 +518,13 @@ public final class DatabaseConnection
     }
 
     /**
-     * Drops every table of a database whose schema version is not this server's, so the tables are created again
-     * as this version defines them. A database without the metadata table is new, and is left alone.
+     * Refuses a database whose schema version is not this server's. A database without the metadata table is new.
      *
      * @param statement A statement on a connection to the database.
-     * @throws SQLException If the database cannot be read or changed.
+     * @throws SQLException If the database cannot be read.
+     * @throws IllegalStateException If it is of another version.
      */
-    private static void dropOtherSchema(Statement statement) throws SQLException
+    private static void requireOwnSchema(Statement statement) throws SQLException
     {
         String version = null;
         try(ResultSet tables = statement.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='database_metadata'"))
@@ -487,12 +543,21 @@ public final class DatabaseConnection
             }
         }
 
-        if(SCHEMA_VERSION.equals(version))
+        if(version != null && !SCHEMA_VERSION.equals(version))
         {
-            return;
+            throw new IllegalStateException("The database has schema " + version + " and this server needs " + SCHEMA_VERSION + ". Its data was left as it is. " +
+                    "Go on with the server version that made it, or drop all of it with 'initialize --reset'");
         }
+    }
 
-        log.warn("The database has schema {}, not {}, so it is created again and its data is dropped", version, SCHEMA_VERSION);
+    /**
+     * Drops every table.
+     *
+     * @param statement A statement on a connection to the database.
+     * @throws SQLException If the database cannot be changed.
+     */
+    private static void dropTables(Statement statement) throws SQLException
+    {
         List<DatabaseTable> tables = new ArrayList<>(DatabaseTable.getOrderedTables());
         Collections.reverse(tables);
         statement.execute("SET FOREIGN_KEY_CHECKS=0");
@@ -508,6 +573,34 @@ public final class DatabaseConnection
         finally
         {
             statement.execute("SET FOREIGN_KEY_CHECKS=1");
+        }
+    }
+
+    /**
+     * Refuses a database that belongs to another domain. A server's domain never changes, because every address, signature
+     * and key derivation in the database names it.
+     *
+     * @param statement A statement on a connection to the database.
+     * @throws SQLException If the database cannot be read.
+     * @throws IllegalStateException If it belongs to another domain.
+     */
+    private static void requireOwnDomain(Statement statement) throws SQLException
+    {
+        try(ResultSet tables = statement.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='database_metadata'"))
+        {
+            if(!tables.next())
+            {
+                return;
+            }
+        }
+
+        try(ResultSet value = statement.executeQuery("SELECT value FROM database_metadata WHERE name='domain'"))
+        {
+            if(value.next() && !value.getString(1).equals(ServerIdentity.getDomain()))
+            {
+                throw new IllegalStateException("The database belongs to " + value.getString(1) + ". A server's domain cannot change, so " +
+                        ServerIdentity.getDomain() + " needs an empty database and new keys");
+            }
         }
     }
 
@@ -580,6 +673,15 @@ public final class DatabaseConnection
                 config.addDataSourceProperty("cachePrepStmts", "true");
                 config.addDataSourceProperty("prepStmtCacheSize", "500");
                 config.addDataSourceProperty("useBulkStmts", "true");
+                if(configuration.tls())
+                {
+                    config.addDataSourceProperty("sslMode", "verify-full");
+                    if(!configuration.tlsCertificate().isEmpty())
+                    {
+                        config.addDataSourceProperty("serverSslCert", configuration.tlsCertificate());
+                    }
+                }
+
                 if(log.isDebugEnabled())
                 {
                     config.setLeakDetectionThreshold(30_000);
