@@ -1753,15 +1753,28 @@ public final class ContactsMethods extends AbstractMethods
     }
 
     /**
-     * Returns whether a peer trusts this account now, per {@link #check(PeerAddress)}.
+     * Returns whether a peer trusts this account now, per {@link #check(PeerAddress)}. Every contact holds a grant to
+     * find and write to the peer, which alone is no trust.
      *
      * @param peer The peer.
-     * @return True if it handed this account a grant that still holds.
+     * @return True if it handed this account a grant with the {@code contact} scope that still holds.
      */
     public boolean isTrustedBy(PeerAddress peer)
     {
-        GrantCheck check = this.check(peer);
-        return check != null && check.status() == GrantStatus.VALID;
+        return this.mayActOn(peer, TrustScope.CONTACT);
+    }
+
+    /**
+     * Returns whether a peer lets this account do what a scope says now, per {@link #check(PeerAddress)}.
+     *
+     * @param peer The peer.
+     * @param scope The scope.
+     * @return True if it handed this account a grant with the scope that still holds.
+     */
+    public boolean mayActOn(PeerAddress peer, TrustScope scope)
+    {
+        TrustGrant grant = this.held(peer);
+        return grant != null && grant.has(scope) && this.check(peer).status() == GrantStatus.VALID;
     }
 
     /**
