@@ -2772,6 +2772,80 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Saves the unsent text of a chat for every device of the account. Without a text and an answered message the draft is
+     * deleted. Sending a message to the chat deletes it too.
+     *
+     * @param chat The chat's address, or {@code direct:<chat_uuid>}.
+     * @param text The text, may be null.
+     * @param replyTo The message it answers, may be null.
+     */
+    public void saveDraft(String chat, String text, UUID replyTo)
+    {
+        if(!ChatMessage.isDirect(chat))
+        {
+            ChatAddress.parse(chat);
+        }
+
+        if((text == null || text.isEmpty()) && replyTo == null)
+        {
+            this.deleteDraft(chat);
+            return;
+        }
+
+        this.client.sync().put(DRAFTS, chat, Codec.encode(Encoding.MSGPACK, new ChatDraft(text, replyTo, System.currentTimeMillis())));
+    }
+
+    /**
+     * Returns the unsent text of a chat.
+     *
+     * @param chat The chat's address, or {@code direct:<chat_uuid>}.
+     * @return The draft, null if there is none.
+     */
+    public ChatDraft getDraft(String chat)
+    {
+        byte[] value = this.client.sync().get(DRAFTS, chat);
+        return value == null ? null : Codec.decode(Encoding.MSGPACK, value, ChatDraft.class);
+    }
+
+    /**
+     * Returns the account's chat drafts.
+     *
+     * @return The drafts by chat.
+     */
+    public Map<String, ChatDraft> listDrafts()
+    {
+        Map<String, ChatDraft> drafts = new HashMap<>();
+        this.client.sync().getAll(DRAFTS).forEach((chat, value) -> drafts.put(chat, Codec.decode(Encoding.MSGPACK, value, ChatDraft.class)));
+        return drafts;
+    }
+
+    /**
+     * Deletes a chat's draft on every device.
+     *
+     * @param chat The chat's address, or {@code direct:<chat_uuid>}.
+     * @return True if there was one.
+     */
+    public boolean deleteDraft(String chat)
+    {
+        return this.client.sync().delete(DRAFTS, chat);
+    }
+
+    private void dropSentDraft(ChatMessage message)
+    {
+        try
+        {
+            if(message.type() == ChatMessageType.MESSAGE && this.client.sync().get(DRAFTS, message.chat()) != null)
+            {
+                this.deleteDraft(message.chat());
+            }
+        }
+        catch(RuntimeException e)
+        {
+            // The message is sent, so a draft left behind is no reason to report a failure
+        }
+    }
+
+    /**
      * Returns how far the account read a chat.
      *
      * @param chat The chat's address, or {@code direct:<hex chat id>}.
