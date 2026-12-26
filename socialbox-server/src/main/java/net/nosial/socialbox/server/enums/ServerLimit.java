@@ -71,7 +71,6 @@ public enum ServerLimit implements LimitInterface
      */
     INBOX_MAX_ITEMS("inbox.max_items", SettingType.NUMBER, 1, 100_000_000, 1_000_000),
 
-
     /**
      * How long a host retries delivering a notification, in milliseconds.
      */
