@@ -1,0 +1,51 @@
+package net.nosial.socialbox.server.methods.files;
+
+import net.nosial.socialbox.objects.methods.FilesMethods;
+import net.nosial.socialbox.enums.EventType;
+import net.nosial.socialbox.classes.cryptography.FileCryptography;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.enums.StandardMethod;
+import net.nosial.socialbox.enums.files.FileStatus;
+import net.nosial.socialbox.enums.files.TransferMode;
+import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.objects.files.FileChange;
+import net.nosial.socialbox.objects.files.FileInfo;
+import net.nosial.socialbox.objects.files.FileUpload;
+import net.nosial.socialbox.server.annotations.RateLimit;
+import net.nosial.socialbox.server.annotations.RpcMethod;
+import net.nosial.socialbox.server.classes.DataTransfers;
+import net.nosial.socialbox.server.classes.EventJournal;
+import net.nosial.socialbox.server.classes.FileStorage;
+import net.nosial.socialbox.server.classes.managers.FileManager;
+import net.nosial.socialbox.server.classes.rpc.RequestContext;
+import net.nosial.socialbox.server.enums.RateLimitScope;
+import net.nosial.socialbox.server.interfaces.MethodInterface;
+
+import java.util.List;
+
+@RateLimit(scope = RateLimitScope.ACCOUNT, permits = 300, seconds = 60)
+@RpcMethod(value = StandardMethod.FILES_CREATE, requireAuthentication = false)
+public final class FilesCreate implements MethodInterface<FilesMethods.FilesCreate, FileUpload>
+{
+    @Override
+    public FileUpload execute(RequestContext context, FilesMethods.FilesCreate parameters)
+    {
+        FileManager.requireCaller(context.getSession());
+        int chunkSize = parameters.chunkSize();
+        if(!FileCryptography.isAllowedChunkSize(chunkSize))
+        {
+            throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "chunk_size must be one of files_chunk_sizes");
+        }
+
+        FileInfo file = FileManager.create(context.getSession(), chunkSize, parameters.chunkCount(), parameters.finalSize(),
+                parameters.container(), parameters.containerProof());
+        if(context.getSession().getAccountUuid() != null)
+        {
+            EventJournal.publish(context.getSession().getAccountUuid(), EventType.FILES_CHANGED, List.of(new FileChange(file.fileUuid(), FileStatus.UPLOADING)));
+        }
+
+        List<Long> missing = FileManager.getMissingChunks(file, FilesGetUpload.MISSING_PAGE);
+        return new FileUpload(file, DataTransfers.issue(FileStorage.getInstance(), file.fileUuid().toString(), context.getSession(), TransferMode.UPLOAD),
+                missing, file.chunkCount());
+    }
+}
