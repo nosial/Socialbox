@@ -84,7 +84,6 @@ public final class Configuration
     private static final Section<PluginsConfiguration> PLUGINS = new Section<>(PluginsConfiguration::load);
 
     private static volatile Map<String, Object> values = Map.of();
-    /** What administrators set in place of the configuration, by its keys. */
     private static volatile Map<String, Object> overrides = Map.of();
     private static volatile Map<String, String> dnsMocks = Map.of();
     private static volatile boolean initialized;
