@@ -53,7 +53,19 @@ public enum EventType implements NamedEnumInterface
      * The account's erasure was scheduled or cancelled. Data: {@code {erase_at}}, the time it happens, 0 once
      * cancelled. Every session shows it, so an erasure nobody asked for is seen in time to cancel it.
      */
-    SETTINGS_ERASE("settings.erase");
+    SETTINGS_ERASE("settings.erase"),
+
+    /**
+     * A profile field, the display picture or anything else {@code peersResolve} answers with changed. No data; whoever
+     * hears it resolves the account again. On an account's own stream it covers every field, on the streams others follow
+     * only what they may see.
+     */
+    PROFILE_CHANGED("profile.changed"),
+
+    /**
+     * The account's reach settings, password or one-time passwords changed. No data; sessions that show them read them again.
+     */
+    SETTINGS_CHANGED("settings.changed");
 
     private final String name;
 
