@@ -1,5 +1,10 @@
 package net.nosial.socialbox.client.classes;
 
+import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.portable.AuthorProof;
+import net.nosial.socialbox.client.objects.KeptAccount;
+import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.Uuids;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
@@ -7,6 +12,8 @@ import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.VerificationException;
+import net.nosial.socialbox.client.methods.ChatsMethods;
+import net.nosial.socialbox.client.methods.InboxMethods;
 import net.nosial.socialbox.files.Blobs;
 import net.nosial.socialbox.files.FileFormat;
 import net.nosial.socialbox.interfaces.FileKey;
@@ -15,8 +22,11 @@ import net.nosial.socialbox.files.archive.ArchiveOptions;
 import net.nosial.socialbox.files.archive.ArchiveRecord;
 import net.nosial.socialbox.files.archive.ArchiveSet;
 import net.nosial.socialbox.objects.Event;
+import net.nosial.socialbox.objects.chats.ChatEnvelope;
+import net.nosial.socialbox.objects.chats.KeptDirectEvent;
 import net.nosial.socialbox.objects.files.FileReference;
 import net.nosial.socialbox.objects.portable.MailFileInterface;
+import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.objects.updates.UpdatePage;
 
 import java.util.Arrays;
@@ -47,20 +57,31 @@ import java.util.logging.Logger;
 public final class LocalHistory implements EventListenerInterface, Closeable
 {
     private static final String CURSORS = "cursors.sbx";
+    private static final String AUTHORS = "authors";
+    private static final String ACCOUNT = "account.sbx";
+    private static final String ACCOUNT_MIME = SocialboxFileFormat.OBJECT_PREFIX + "account";
     private static final String CURSORS_MIME = SocialboxFileFormat.OBJECT_PREFIX + "history-cursors";
     private static final String STATE_MIME = SocialboxFileFormat.OBJECT_PREFIX + "history-state";
     private static final String MAIL_MARK = "mail";
+    private static final String ARRIVALS_MARK = "arrivals";
+    private static final String DIRECT_ARRIVALS_MARK = "direct-arrivals";
+    private static final String SEALED_DIRECT_MARK = "direct-sealed";
     private static final String SEQ_MARK = "seq:";
     private static final String SET_ASIDE = "set-aside";
     private static final long RETRY_INTERVAL = 15_000L;
     private static final Logger LOGGER = Logger.getLogger(LocalHistory.class.getName());
+    public static final String HANDOFF = FunctionSet.INBOX.collection("handoff");
+    private static final long HANDOFF_LIFETIME = 7L * 24 * 3600 * 1000;
     public static final String MAIL = "mail";
 
+
     private final SocialboxClient client;
+    private final Map<String, String> authors = new ConcurrentHashMap<>();
     private final Path directory;
     private final Map<String, ArchiveSet> open;
     private final Map<String, Long> cursors;
     private final Map<String, Long> marks;
+    private final Set<String> askedArrivals = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService flusher;
     private volatile boolean dirty;
     private volatile boolean unlocked;
@@ -170,20 +191,12 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         return stream;
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public void onEvent(Event event)
     {
         // Account events arrive as pages too
     }
 
-    /**
-     * Appends a page's items to its stream's archive and moves the stream's cursor.
-     *
-     * @param page The page.
-     */
     @Override
     public synchronized void onUpdate(UpdatePage page)
     {
@@ -210,23 +223,22 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         for(Object item : page.items())
         {
             seq++;
-            archive.append(toRecord(page.stream(), seq, item));
+            archive.append(UpdateStreams.DIRECT.equals(page.stream()) ? this.directRecord(this.client.chats().openDirect(Codec.convert(item, ChatEnvelope.class))) : toRecord(page.stream(), seq, item));
         }
 
         this.cursors.put(page.stream(), page.cursor());
         this.dirty = true;
     }
 
-    /**
-     * {@inheritDoc}
-     * <p>
-     * The stream's position is no longer covered by the server. What the archive kept stays, and the stream continues
-     * from where the server stands now (the follower reloads it from there).
-     */
     @Override
     public synchronized void onReset(String stream)
     {
         this.cursors.remove(stream);
+        if(UpdateStreams.DIRECT.equals(stream))
+        {
+            this.marks.put(DIRECT_ARRIVALS_MARK, System.currentTimeMillis());
+        }
+
         this.dirty = true;
     }
 
@@ -431,14 +443,178 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         this.forget(MAIL, deliveryUuid.toString());
     }
 
-    // Handing history over between the account's devices
+    /**
+     * Checks this device's kept mail against the account's arrival ledger (inbox section 4.2). A delivery another device
+     * kept, of a day after this device started keeping mail, that this device neither kept nor saw deleted was hidden
+     * from it by its server, since a server lets mail go only once every device kept it. Those are asked for from the
+     * account's other devices, once each, and reported. Ledger days past the account's retention are dropped. It keeps
+     * the mail that arrived first, after reading the ledger, so whatever the ledger names arrived before this device
+     * synced.
+     *
+     * @param attachments Whether to embed the attachments of the mail it keeps.
+     * @throws VerificationException With INBOX_WITHHELD naming the hidden deliveries, after asking for them.
+     */
+    public synchronized void checkArrivals(boolean attachments)
+    {
+        long now = System.currentTimeMillis();
+        long since = this.marks.computeIfAbsent(ARRIVALS_MARK, name -> now);
+        if(since == now)
+        {
+            this.dirty = true;
+            this.flush();
+        }
+
+        long retention = this.client.inbox().getSettings().retention();
+        if(retention > 0)
+        {
+            this.client.inbox().expireArrivals(now - retention - 86_400_000L);
+        }
+
+        // The day this device started is partial, so only the days after it are compared
+        long firstDay = Long.parseLong(InboxMethods.arrivalDay(since)) + 1;
+        Map<Long, List<UUID>> ledger = this.client.inbox().listArrivals();
+        this.keepMail(attachments);
+        ArchiveSet archive = this.archive(MAIL);
+        List<UUID> hidden = new ArrayList<>();
+        ledger.forEach((day, deliveries) ->
+        {
+            if(day >= firstDay)
+            {
+                deliveries.stream().filter(uuid -> archive.get(uuid.toString()) == null).forEach(hidden::add);
+            }
+        });
+        if(hidden.isEmpty())
+        {
+            return;
+        }
+
+        List<UUID> unasked = hidden.stream().filter(uuid -> this.askedArrivals.add(uuid.toString())).toList();
+        if(!unasked.isEmpty())
+        {
+            this.requestMail(unasked);
+        }
+
+        throw new VerificationException(VerificationException.Reason.INBOX_WITHHELD, String.format("%d message(s) another device of this account kept were " +
+                "hidden from this device by its server", hidden.size()));
+    }
 
     /**
-     * The sync collection of requests for kept history. A late device asks, and another device of the account answers.
+     * Checks this device's kept direct chats against the account's arrival ledger (chats section 6), as
+     * {@link #checkArrivals} does for mail. It first reads the ledger and then the rest of the account's relay, so
+     * whatever the ledger names was there for this device to read. Missing events are asked for from the account's other
+     * devices, once each, and reported. A device whose position fell below the relay's floor missed events honestly and
+     * already asked for them, so only later days count for it. Does nothing if this history keeps no direct chats.
+     *
+     * @throws VerificationException With CHATS_WITHHELD, after asking for the events.
      */
-    public static final String HANDOFF = FunctionSet.INBOX.collection("handoff");
+    public synchronized void checkDirectArrivals()
+    {
+        if(!this.cursors.containsKey(UpdateStreams.DIRECT))
+        {
+            return;
+        }
 
-    private static final long HANDOFF_LIFETIME = 7L * 24 * 3600 * 1000;
+        long now = System.currentTimeMillis();
+        this.marks.putIfAbsent(DIRECT_ARRIVALS_MARK, now);
+        Map<Long, List<String>> ledger = this.client.chats().listArrivals();
+        boolean more = true;
+        while(more)
+        {
+            long cursor = this.cursors.getOrDefault(UpdateStreams.DIRECT, 0L);
+            UpdatePage page = this.client.updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, cursor)), null, null).streams().getFirst();
+            if(page.reset() || (page.floor() != null && page.floor() > cursor))
+            {
+                this.marks.put(DIRECT_ARRIVALS_MARK, now);
+            }
+
+            this.onUpdate(page);
+            more = page.more() && page.cursor() > cursor;
+        }
+
+        this.dirty = true;
+        this.flush();
+        long firstDay = Long.parseLong(InboxMethods.arrivalDay(this.marks.get(DIRECT_ARRIVALS_MARK))) + 1;
+        ArchiveSet archive = this.archive(UpdateStreams.DIRECT);
+        List<String> hidden = ledger.entrySet().stream().filter(day -> day.getKey() >= firstDay).flatMap(day -> day.getValue().stream())
+                .filter(id -> archive.get(id) == null).toList();
+        if(hidden.isEmpty())
+        {
+            return;
+        }
+
+        List<String> unasked = hidden.stream().filter(this.askedArrivals::add).toList();
+        if(!unasked.isEmpty())
+        {
+            this.client.chats().requestEvents(unasked);
+        }
+
+        throw new VerificationException(VerificationException.Reason.CHATS_WITHHELD, String.format("%d direct chat event(s) another device of this account " +
+                "received were hidden from this device by its server", hidden.size()));
+    }
+
+    /**
+     * Keeps direct chat events another device of the account handed over.
+     *
+     * @param events The events.
+     */
+    public synchronized void keepDirect(List<KeptDirectEvent> events)
+    {
+        if(!this.unlocked)
+        {
+            return;
+        }
+
+        ArchiveSet archive = this.archive(UpdateStreams.DIRECT);
+        events.stream().filter(event -> archive.get(ChatsMethods.arrivalId(event.envelope())) == null).forEach(event -> archive.append(this.directRecord(event)));
+        this.dirty = true;
+    }
+
+    /**
+     * Opens the direct chat events this history still keeps sealed, before their keys are deleted.
+     */
+    public synchronized void openSealedDirect()
+    {
+        if(!this.unlocked || !this.marks.containsKey(SEALED_DIRECT_MARK))
+        {
+            return;
+        }
+
+        this.marks.remove(SEALED_DIRECT_MARK);
+        ArchiveSet archive = this.archive(UpdateStreams.DIRECT);
+        for(ArchiveRecord kept : archive.latest())
+        {
+            KeptDirectEvent event = kept.deleted() ? null : Codec.decode(Encoding.MSGPACK, kept.object(), KeptDirectEvent.class);
+            if(event == null || event.event() != null)
+            {
+                continue;
+            }
+
+            KeptDirectEvent opened = this.client.chats().openDirect(event.envelope());
+            if(opened.event() != null)
+            {
+                archive.append(this.directRecord(opened));
+            }
+        }
+
+        this.dirty = true;
+    }
+
+    /**
+     * Returns a record for a direct chat event, for appending to the direct archive. If the event is sealed, it marks
+     * that this history has sealed events.
+     *
+     * @param event The event.
+     * @return The record.
+     */
+    private ArchiveRecord directRecord(KeptDirectEvent event)
+    {
+        if(event.event() == null)
+        {
+            this.marks.putIfAbsent(SEALED_DIRECT_MARK, System.currentTimeMillis());
+        }
+
+        return new ArchiveRecord(ChatsMethods.arrivalId(event.envelope()), 0, UpdateStreams.DIRECT, System.currentTimeMillis(), false, Codec.encode(Encoding.MSGPACK, event));
+    }
 
     /**
      * Asks the account's other devices for messages the server let go before this device kept them. The request is a
@@ -635,11 +811,22 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         return taken;
     }
 
+    /**
+     * Returns a string that identifies this device's session, so other devices of the account can hand over kept history
+     * to it. It is the public key of this device's identity key pair.
+     *
+     * @return The session ID.
+     */
     private String sessionId()
     {
         return String.valueOf(this.client.getIdentityKeyPair().publicKey());
     }
 
+    /**
+     * Deletes a directory and everything in it, ignoring errors. Used for temporary directories.
+     *
+     * @param directory The directory.
+     */
     private static void deleteTree(Path directory)
     {
         if(directory == null)
@@ -659,8 +846,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
             // A temporary directory left behind
         }
     }
-
-    // Spaces and other content
 
     /**
      * Keeps an object an application showed, for example a chat message or a board post, so it can be shown again once
@@ -734,8 +919,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         return objects;
     }
 
-    // State
-
     /**
      * Saves a small state object beside the archives, locked under the archive key, replacing the previous one.
      *
@@ -775,6 +958,132 @@ public final class LocalHistory implements EventListenerInterface, Closeable
     }
 
     /**
+     * Keeps the account log of someone whose signature this device checked, so it still checks when that server is gone.
+     *
+     * @param proof The verified log.
+     */
+    public void keepAuthor(AuthorProof proof)
+    {
+        if(!this.unlocked || proof.entries().isEmpty())
+        {
+            return;
+        }
+
+        String address = proof.address().toString();
+        String head = HexFormat.of().formatHex(proof.entries().getLast().signature());
+        synchronized(this)
+        {
+            String kept = this.authors.get(address);
+            if(kept == null)
+            {
+                AuthorProof held = this.author(proof.address());
+                kept = held == null ? "" : HexFormat.of().formatHex(held.entries().getLast().signature());
+            }
+
+            if(!kept.equals(head))
+            {
+                this.keep(AUTHORS, address, System.currentTimeMillis(), proof);
+            }
+
+            this.authors.put(address, head);
+        }
+    }
+
+    /**
+     * Returns the account log kept of an author.
+     *
+     * @param address The author.
+     * @return The log, null if none was kept.
+     */
+    public AuthorProof author(PeerAddress address)
+    {
+        return this.unlocked && this.has(AUTHORS) ? this.get(AUTHORS, address.toString(), AuthorProof.class) : null;
+    }
+
+    /**
+     * Keeps the sealed records of a private space this device does not have yet, whether or not its stream is followed.
+     *
+     * @param space The space's address.
+     * @param records The records as the origin serves them.
+     */
+    public synchronized void keepRecords(String space, List<SealedRecord> records)
+    {
+        if(!this.unlocked || records.isEmpty())
+        {
+            return;
+        }
+
+        ArchiveSet archive = this.archive(space);
+        for(SealedRecord record : records)
+        {
+            if(archive.get(record.recordUuid().toString()) == null)
+            {
+                archive.append(new ArchiveRecord(record.recordUuid().toString(), 0, space, record.stored(), false, Codec.encode(Encoding.MSGPACK, record)));
+                this.dirty = true;
+            }
+        }
+    }
+
+    /**
+     * Returns the sealed records this device kept of a private space, in the origin's order.
+     *
+     * @param space The space's address.
+     * @return The records, empty if none were kept.
+     */
+    public List<SealedRecord> records(String space)
+    {
+        List<SealedRecord> records = new ArrayList<>();
+        if(this.unlocked && this.has(space))
+        {
+            for(ArchiveRecord record : this.archive(space).latest())
+            {
+                if(!record.deleted())
+                {
+                    records.add(record.object(SealedRecord.class));
+                }
+            }
+        }
+
+        records.sort(Comparator.comparingLong(SealedRecord::modseq));
+        return records;
+    }
+
+    /**
+     * Saves what the identity file needs to open this history without a server.
+     *
+     * @param account The account.
+     * @throws IOException If it cannot be written.
+     */
+    public void saveAccount(KeptAccount account) throws IOException
+    {
+        this.requireUnlocked();
+        SocialboxFileFormat.of(ACCOUNT_MIME, null, account, null).save(this.directory.resolve(ACCOUNT), List.of());
+    }
+
+    /**
+     * Returns the account a history directory belongs to, unchecked.
+     *
+     * @param directory The directory.
+     * @return The account, null if none was saved.
+     * @throws IOException If it cannot be read.
+     */
+    public static KeptAccount loadAccount(Path directory) throws IOException
+    {
+        Path file = directory.resolve(ACCOUNT);
+        return Files.exists(file) ? SocialboxFileFormat.load(file, null).require(ACCOUNT_MIME).object(KeptAccount.class) : null;
+    }
+
+    /**
+     * Returns the directory this history lives in.
+     *
+     * @return The directory.
+     */
+    public Path getDirectory()
+    {
+        return this.directory;
+    }
+
+    /**
      * Writes everything buffered and closes the archives.
      *
      * @throws IOException If closing fails.
@@ -783,6 +1092,11 @@ public final class LocalHistory implements EventListenerInterface, Closeable
     public void close() throws IOException
     {
         this.flusher.shutdownNow();
+        if(this.client.getHistory() == this)
+        {
+            this.client.sync().keepWritten();
+        }
+
         this.dirty = true;
         this.flush();
         IOException failure = null;
@@ -805,8 +1119,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
             throw failure;
         }
     }
-
-    // Keys and cursors
 
     /**
      * Returns whether the history is open with its keys, so its cursors are loaded (or it is new) and it can keep and
@@ -854,6 +1166,13 @@ public final class LocalHistory implements EventListenerInterface, Closeable
         return this.unlock(true);
     }
 
+    /**
+     * Opens the history with its keys now if it is not yet open, asking the server only for a key this session does
+     * not know. If the last attempt was less than a minute ago, it does nothing and returns false.
+     *
+     * @param force Whether to try even if the last attempt was less than a minute ago.
+     * @return True if the history is open with its keys.
+     */
     private synchronized boolean unlock(boolean force)
     {
         if(this.unlocked)
@@ -1066,13 +1385,19 @@ public final class LocalHistory implements EventListenerInterface, Closeable
     }
 
     /**
-     * Returns the lock new archive parts get, which is the newest archive key the client knows.
+     * Returns a lock for the account's archive key, so the cursors file can be written beside the archives.
+     *
+     * @return The lock.
      */
     private FileKey lock()
     {
         return this.client.archiveLock();
     }
 
+    /**
+     * Saves the cursors file, locked under the account's archive key. Does nothing if the history is not open with its
+     * keys.
+     */
     private synchronized void saveCursors()
     {
         if(!this.unlocked)
@@ -1101,8 +1426,6 @@ public final class LocalHistory implements EventListenerInterface, Closeable
     public record Cursors(Map<String, Long> cursors, Map<String, Long> marks)
     {
     }
-
-    // Records
 
     /**
      * Turns an update item into an archive record, keyed by the item's UUID where it has one, otherwise by its position
