@@ -10,6 +10,8 @@ create table if not exists account_state
     files              bigint default 0 not null comment 'The number of the account''s files, unfinished uploads included',
     files_bytes        bigint default 0 not null comment 'The sealed bytes of those files',
     files_pending      bigint default 0 not null comment 'The number of unfinished uploads',
+    profile_modseq     bigint default 0 not null comment 'The position of the account''s profile as anyone who may resolve it sees it, raised by every such change',
+    contact_modseq     bigint default 0 not null comment 'The position of its profile as its contacts see it, raised by every change others may see',
     inbox_accept       int              null comment 'The categories of messages it accepts, a bit set: 1 message, 2 share, 4 invitation, 8 notification, 16 refuses bots; null for the defaults',
     inbox_retention    bigint           null comment 'How long mail every active device archived stays on the server (ms), 0 until deleted',
     updated            bigint default 0 not null comment 'When the settings last changed (ms)',
