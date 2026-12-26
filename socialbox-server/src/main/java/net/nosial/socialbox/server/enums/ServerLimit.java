@@ -202,6 +202,11 @@ public enum ServerLimit implements LimitInterface
     CHATS_MAX_BOT_ALIASES("chats.max_bot_aliases", SettingType.NUMBER, 1, 1_000_000, 64),
 
     /**
+     * The most bytes of the pictures one bot shows with aliases; past it those put longest ago are dropped.
+     */
+    BOTS_MAX_PICTURE_BYTES("bots.max_picture_bytes", SettingType.SIZE, 1024L * 1024, 1024L * 1024 * 1024 * 1024, 64L * 1024 * 1024),
+
+    /**
      * The shortest Auto Cleanup an origin accepts, in milliseconds. Content of boards and group chats inactive for
      * longer than their {@code cleanup} setting is removed, and owners may not choose less than this. It is also the
      * shortest mail retention an account may choose.
