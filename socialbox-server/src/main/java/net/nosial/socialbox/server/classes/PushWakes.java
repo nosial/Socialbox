@@ -46,11 +46,11 @@ public final class PushWakes
             .maximumSize(200_000)
             .expireAfterWrite(Duration.ofMinutes(10))
             .build();
-    private static final Cache<UUID, Long> LAST_WAKE = Caffeine.newBuilder()
+    private static final Cache<Wake, Long> LAST_WAKE = Caffeine.newBuilder()
             .maximumSize(200_000)
             .expireAfterWrite(Duration.ofHours(1))
             .build();
-    private static final Set<UUID> PENDING = ConcurrentHashMap.newKeySet();
+    private static final Set<Wake> PENDING = ConcurrentHashMap.newKeySet();
     private static final Cache<UUID, Boolean> RING_WAKES = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofSeconds(5)).build();
 
     /**
@@ -64,6 +64,15 @@ public final class PushWakes
     {
     }
 
+    /**
+     * One kind of wake of a session.
+     *
+     * @param session The session.
+     * @param urgent Whether it is sent at high urgency.
+     */
+    private record Wake(UUID session, boolean urgent)
+    {
+    }
     /**
      * Checks an endpoint a session registers: an HTTPS URL of at most {@link #MAX_ENDPOINT} characters whose host is
      * public.
@@ -113,10 +122,11 @@ public final class PushWakes
      *
      * @param accountUuid The account.
      * @param stream The stream.
+     * @param urgent Whether to wake them at high urgency.
      */
-    public static void changed(UUID accountUuid, String stream)
+    public static void changed(UUID accountUuid, String stream, boolean urgent)
     {
-        if(accountUuid == null || !Configuration.getBoolean("push.enabled"))
+        if(accountUuid == null || !Configuration.getUpdatesConfiguration().pushEnabled())
         {
             return;
         }
@@ -126,7 +136,7 @@ public final class PushWakes
         {
             if(follows(target.streams(), stream) && !isAwake(target.session()))
             {
-                schedule(target);
+                schedule(target, urgent);
             }
         }
     }
@@ -152,7 +162,7 @@ public final class PushWakes
     public static void lost(SessionRow session)
     {
         UUID accountUuid = session.getAccountUuid();
-        if(accountUuid == null || !Configuration.getBoolean("push.enabled"))
+        if(accountUuid == null || !Configuration.getUpdatesConfiguration().pushEnabled())
         {
             return;
         }
@@ -162,14 +172,14 @@ public final class PushWakes
             if(!isAwake(session.getUuid()))
             {
                 TARGETS.get(accountUuid, PushWakes::load).stream().filter(target -> target.session().equals(session.getUuid()))
-                        .forEach(PushWakes::schedule);
+                        .forEach(target -> schedule(target, false));
             }
         }), LOST_DELAY, TimeUnit.MILLISECONDS);
     }
 
     /**
      * Wakes the account's sleeping sessions that follow the {@code p2p} stream at once, for a ring. A
-     * call rings only briefly, so this skips {@code push.min_interval}, and sends {@code Urgency: high}. A session is
+     * call rings only briefly, so this skips {@code updates.push_min_interval}, and sends {@code Urgency: high}. A session is
      * woken for rings at most once every few seconds, so a caller cannot use rings to flood its push service. A session
      * that looks connected is woken too if it stays silent, because its connection may have died unnoticed.
      *
@@ -177,7 +187,7 @@ public final class PushWakes
      */
     public static void ring(UUID accountUuid)
     {
-        if(accountUuid == null || !Configuration.getBoolean("push.enabled"))
+        if(accountUuid == null || !Configuration.getUpdatesConfiguration().pushEnabled())
         {
             return;
         }
@@ -241,30 +251,32 @@ public final class PushWakes
     }
 
     /**
-     * Returns the configured minimum interval between push wakes, constrained to the supported range.
+     * Returns the shortest time between two wakes.
      *
-     * @return The push minimum interval in milliseconds, between 5 seconds and 1 hour.
+     * @return The time in milliseconds.
      */
     private static long interval()
     {
-        return Math.clamp(Configuration.getLong("push.min_interval"), 5_000L, 3_600_000L);
+        return Configuration.getUpdatesConfiguration().pushMinInterval();
     }
 
     /**
-     * Schedules a normal push wake for a session, collapsing duplicate wakes already pending for the same session and delaying
-     * the wake when needed to respect the configured minimum interval.
+     * Schedules a push wake for a session, collapsing duplicate wakes of the same urgency already pending for it and delaying
+     * the wake when needed to respect the configured minimum interval. The two urgencies are limited apart, so new mail never
+     * delays a mention.
      *
      * @param target The session target to wake.
      */
-    private static void schedule(Target target)
+    private static void schedule(Target target, boolean urgent)
     {
-        if(!PENDING.add(target.session()))
+        Wake wake = new Wake(target.session(), urgent);
+        if(!PENDING.add(wake))
         {
             return;
         }
 
-        long wait = delay(LAST_WAKE.getIfPresent(target.session()), System.currentTimeMillis(), interval());
-        Runnable send = () -> Thread.ofVirtual().name("socialbox-push-wake").start(() -> send(target));
+        long wait = delay(LAST_WAKE.getIfPresent(wake), System.currentTimeMillis(), interval());
+        Runnable send = () -> Thread.ofVirtual().name("socialbox-push-wake").start(() -> send(target, wake));
         if(wait == 0)
         {
             send.run();
@@ -276,16 +288,16 @@ public final class PushWakes
     }
 
     /**
-     * Sends a normal push wake for a target immediately, clearing any pending wake for the same session and recording the
+     * Sends a scheduled push wake for a target, clearing it from the pending wakes and recording the
      * current wake time before dispatch.
      *
      * @param target The session target to wake.
      */
-    private static void send(Target target)
+    private static void send(Target target, Wake wake)
     {
-        PENDING.remove(target.session());
-        LAST_WAKE.put(target.session(), System.currentTimeMillis());
-        send(target, "normal");
+        PENDING.remove(wake);
+        LAST_WAKE.put(wake, System.currentTimeMillis());
+        send(target, wake.urgent() ? "high" : "normal");
     }
 
     /**
@@ -310,8 +322,9 @@ public final class PushWakes
             {
                 // The push service says the subscription is gone (RFC 8030)
                 DatabaseConnection.update("UPDATE sessions SET push=NULL WHERE uuid=? AND push=?", target.session().toString(), target.sealed());
-                LAST_WAKE.invalidate(target.session());
+                LAST_WAKE.invalidateAll(List.of(new Wake(target.session(), false), new Wake(target.session(), true)));
                 TARGETS.invalidateAll();
+                log.debug("The push service dropped the subscription of session {}", target.session());
             }
         }
         catch(InterruptedException e)
@@ -332,7 +345,7 @@ public final class PushWakes
      */
     private static List<Target> load(UUID accountUuid)
     {
-        return DatabaseConnection.query("SELECT uuid, push, updates FROM sessions WHERE account_uuid=? AND push IS NOT NULL", resultSet ->
+        return DatabaseConnection.query("SELECT uuid, device_uuid, push, updates FROM sessions WHERE account_uuid=? AND push IS NOT NULL", resultSet ->
         {
             byte[] updates = resultSet.getBytes("updates");
             List<String> streams = List.of();
@@ -350,42 +363,42 @@ public final class PushWakes
 
             UUID session = UUID.fromString(resultSet.getString("uuid"));
             byte[] sealed = resultSet.getBytes("push");
-            return new Target(session, openEndpoint(session, sealed), sealed, streams == null ? List.of() : streams);
+            return new Target(session, openEndpoint(UUID.fromString(resultSet.getString("device_uuid")), sealed), sealed, streams == null ? List.of() : streams);
         }, accountUuid.toString());
     }
 
     /**
-     * Seals a push endpoint for storage under the server's internal key, bound to its session.
+     * Seals a push endpoint for storage under the server's internal key, bound to its device, so it stays when the session is renewed.
      *
-     * @param session The session.
+     * @param device The device.
      * @param endpoint The endpoint.
      * @return The sealed endpoint.
      */
-    public static byte[] sealEndpoint(UUID session, String endpoint)
+    public static byte[] sealEndpoint(UUID device, String endpoint)
     {
-        return Cryptography.seal(ServerIdentity.getInternalKey(), endpoint.getBytes(StandardCharsets.UTF_8), endpointAad(session));
+        return Cryptography.seal(ServerIdentity.getInternalKey(), endpoint.getBytes(StandardCharsets.UTF_8), endpointAad(device));
     }
 
     /**
-     * Opens a sealed push endpoint using the server's internal key and the additional authenticated data bound to the session.
+     * Opens a sealed push endpoint using the server's internal key and the additional authenticated data bound to the device.
      *
-     * @param session The session the sealed endpoint is bound to.
+     * @param device The device the endpoint is bound to.
      * @param sealed The sealed endpoint bytes.
      * @return The unsealed endpoint string.
      */
-    private static String openEndpoint(UUID session, byte[] sealed)
+    private static String openEndpoint(UUID device, byte[] sealed)
     {
-        return new String(Cryptography.unseal(ServerIdentity.getInternalKey(), sealed, endpointAad(session)), StandardCharsets.UTF_8);
+        return new String(Cryptography.unseal(ServerIdentity.getInternalKey(), sealed, endpointAad(device)), StandardCharsets.UTF_8);
     }
 
     /**
-     * Builds the additional authenticated data used to bind a sealed push endpoint to its session.
+     * Builds the additional authenticated data used to bind a sealed push endpoint to its device.
      *
-     * @param session The session the endpoint is bound to.
+     * @param device The device the endpoint is bound to.
      * @return The encoded additional authenticated data for the push endpoint.
      */
-    private static byte[] endpointAad(UUID session)
+    private static byte[] endpointAad(UUID device)
     {
-        return LpWriter.label(DomainLabel.PUSH_ENDPOINT).uuid(session).toByteArray();
+        return LpWriter.label(DomainLabel.PUSH_ENDPOINT).uuid(device).toByteArray();
     }
 }
