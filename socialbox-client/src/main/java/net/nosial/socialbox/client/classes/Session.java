@@ -5,16 +5,21 @@ import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.classes.protocol.ReplayWindow;
 import net.nosial.socialbox.classes.protocol.Transcript;
 import net.nosial.socialbox.enums.EnvelopeType;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
+import net.nosial.socialbox.objects.protocol.ClientFinish;
 import net.nosial.socialbox.objects.protocol.ClientHello;
 import net.nosial.socialbox.objects.protocol.Envelope;
 import net.nosial.socialbox.objects.protocol.EnvelopeHeader;
+import net.nosial.socialbox.objects.protocol.FinishResult;
 import net.nosial.socialbox.objects.protocol.SealedEnvelope;
 import net.nosial.socialbox.objects.protocol.SessionKeys;
+import net.nosial.socialbox.objects.protocol.TransportKey;
 import net.nosial.socialbox.objects.server.ServerHello;
 
 import java.util.UUID;
@@ -22,31 +27,32 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public final class Session
 {
-    private static final int SERVER_WINDOW = 1 << 16;
+    private static final int SERVER_WINDOW = TransportKey.EPOCH_LENGTH;
 
     private final UUID sessionUuid;
-    private final SessionKeys keys;
-    private final SigningKeyPair identityKeyPair;
+    private final TransportKey clientKey;
+    private final TransportKey serverKey;
     private final AtomicLong seq;
     private final ReplayWindow serverWindow;
     private final long maxClockSkew;
+    private final long created;
 
     /**
      * Creates a session.
      *
      * @param sessionUuid The session identifier.
-     * @param keys The session keys.
-     * @param identityKeyPair The key that signs requests, null for anonymous sessions.
-     * @param lastSeq The last sequence number used (0 for a new session).
+     * @param clientKey The key of what the client sends.
+     * @param serverKey The key of what the server sends.
      * @param replayWindow The server's {@code replay_window}.
      * @param maxClockSkew The server's {@code max_clock_skew} in milliseconds.
      */
-    public Session(UUID sessionUuid, SessionKeys keys, SigningKeyPair identityKeyPair, long lastSeq, int replayWindow, long maxClockSkew)
+    public Session(UUID sessionUuid, TransportKey clientKey, TransportKey serverKey, int replayWindow, long maxClockSkew)
     {
         this.sessionUuid = sessionUuid;
-        this.keys = keys;
-        this.identityKeyPair = identityKeyPair;
-        this.seq = new AtomicLong(lastSeq);
+        this.clientKey = clientKey;
+        this.serverKey = serverKey;
+        this.created = System.currentTimeMillis();
+        this.seq = new AtomicLong();
         this.maxClockSkew = maxClockSkew;
         // Server envelopes can arrive out of order (pushes and answers are sealed on different threads); the receiving
         // side chooses how far back it accepts, and a lost push costs a catch-up
@@ -60,14 +66,13 @@ public final class Session
      * @param clientHello The hello the client sent.
      * @param serverHello The hello the server answered.
      * @param ephemeral The client's ephemeral key pair.
-     * @param identityKeyPair The key that signs requests, null for anonymous sessions.
      * @param replayWindow The server's {@code replay_window}.
      * @param maxClockSkew The server's {@code max_clock_skew} in milliseconds.
-     * @return The session, and the transcript for the FINISH signature.
+     * @return The session, and the transcript for the FINISH signatures.
      * @throws SocialboxException If the server answered with another protocol version.
      * @throws SocialboxException If the server's signature is invalid.
      */
-    public static Established establish(ClientHello clientHello, ServerHello serverHello, KeyExchangeKeyPair ephemeral, SigningKeyPair identityKeyPair, int replayWindow, long maxClockSkew)
+    public static Established establish(ClientHello clientHello, ServerHello serverHello, KeyExchangeKeyPair ephemeral, int replayWindow, long maxClockSkew)
     {
         if(!Protocol.isCompatible(serverHello.version()))
         {
@@ -86,37 +91,60 @@ public final class Session
         }
 
         SessionKeys keys = SessionKeys.derive(transcript, ephemeral.decapsulate(serverHello.encapsulation()));
-        return new Established(new Session(serverHello.sessionUuid(), keys, identityKeyPair, 0, replayWindow, maxClockSkew), transcript);
+        return new Established(new Session(serverHello.sessionUuid(), new TransportKey(0, keys.clientToServer()), new TransportKey(0, keys.serverToClient()), replayWindow, maxClockSkew), transcript);
     }
 
     /**
-     * Seals the FINISH envelope, proving possession of the identity key by signing the transcript (empty when
-     * anonymous).
+     * Seals the FINISH envelope, which says who the session is and proves it.
      *
      * @param transcript The handshake transcript.
+     * @param finish What the client claims, without signatures.
+     * @param identityKeyPair The session's signing key, null for anonymous sessions.
+     * @param accountKeyPair The account key pair, which a session the account log does not list yet needs to sign in, null
+     *                       without the identity file.
      * @return The envelope.
      */
-    public SealedEnvelope sealFinish(byte[] transcript)
+    public SealedEnvelope sealFinish(byte[] transcript, ClientFinish finish, SigningKeyPair identityKeyPair, SigningKeyPair accountKeyPair)
     {
-        byte[] signature = this.identityKeyPair == null ? new byte[0] : this.identityKeyPair.sign(Transcript.finishSignatureInput(transcript));
-        return Envelope.seal(EnvelopeHeader.now(EnvelopeType.FINISH, this.sessionUuid, this.nextSeq()), this.keys.clientToServer(), new byte[0], signature);
+        ClientFinish signed = identityKeyPair == null ? finish : finish.signed(identityKeyPair.sign(Transcript.finishSignatureInput(transcript, finish)),
+                accountKeyPair == null ? null : accountKeyPair.sign(Transcript.accountProofInput(transcript, finish)));
+        return this.seal(EnvelopeType.FINISH, Capnp.encode(signed));
     }
 
     /**
-     * Seals a MESSAGES envelope, signed by the identity key over the header and the body.
+     * Seals a MESSAGES envelope.
      *
      * @param body The packed RPC messages.
      * @return The envelope.
      */
     public SealedEnvelope sealMessages(byte[] body)
     {
-        EnvelopeHeader header = EnvelopeHeader.now(EnvelopeType.MESSAGES, this.sessionUuid, this.nextSeq());
-        byte[] signature = this.identityKeyPair == null ? new byte[0] : this.identityKeyPair.sign(Envelope.requestSignatureInput(header.encode(), body));
-        return Envelope.seal(header, this.keys.clientToServer(), body, signature);
+        return this.seal(EnvelopeType.MESSAGES, body);
+    }
+
+    private SealedEnvelope seal(EnvelopeType type, byte[] body)
+    {
+        EnvelopeHeader header = EnvelopeHeader.now(type, this.sessionUuid, this.nextSeq());
+        byte[] key = this.clientKey.at(header.seq());
+        this.clientKey.advance(header.seq());
+        return Envelope.seal(header, key, body);
     }
 
     /**
-     * Opens an envelope of the server. Every server envelope is MESSAGES, and its sequence number is checked against a
+     * Opens the server's FINISH envelope.
+     *
+     * @param sealed The envelope.
+     * @return The session, or why the server refused it.
+     * @throws SocialboxException If it does not authenticate.
+     * @throws IllegalArgumentException If it is not a fresh finish of this handshake.
+     */
+    public FinishResult openFinish(SealedEnvelope sealed)
+    {
+        return Capnp.decode(this.open(sealed, EnvelopeType.FINISH).body(), FinishResult.class, ProtocolConstant.MAX_FRAME_SIZE.getInt());
+    }
+
+    /**
+     * Opens a MESSAGES envelope of the server. Its sequence number is checked against a
      * replay window, since none is bound to a request of the client.
      *
      * @param sealed The envelope.
@@ -126,9 +154,14 @@ public final class Session
      */
     public Envelope open(SealedEnvelope sealed)
     {
-        Envelope envelope = Envelope.open(sealed, this.keys.serverToClient());
+        return this.open(sealed, EnvelopeType.MESSAGES);
+    }
+
+    private Envelope open(SealedEnvelope sealed, EnvelopeType type)
+    {
+        Envelope envelope = Envelope.open(sealed, this.serverKey.at(sealed.header().seq()));
         EnvelopeHeader header = envelope.header();
-        if(header.type() != EnvelopeType.MESSAGES || !this.sessionUuid.equals(header.sessionUuid()))
+        if(header.type() != type || !this.sessionUuid.equals(header.sessionUuid()))
         {
             throw new IllegalArgumentException("The server sent an unexpected envelope");
         }
@@ -143,6 +176,7 @@ public final class Session
             throw new IllegalArgumentException("The server's envelope was received before");
         }
 
+        this.serverKey.advance(header.seq());
         return envelope;
     }
 
@@ -157,23 +191,13 @@ public final class Session
     }
 
     /**
-     * Returns the session keys.
+     * Returns how long ago the handshake made the transport keys.
      *
-     * @return The keys.
+     * @return The age in milliseconds.
      */
-    public SessionKeys getKeys()
+    public long getAge()
     {
-        return this.keys;
-    }
-
-    /**
-     * Returns the last sequence number used.
-     *
-     * @return The sequence number.
-     */
-    public long getSeq()
-    {
-        return this.seq.get();
+        return System.currentTimeMillis() - this.created;
     }
 
     /**
@@ -182,11 +206,11 @@ public final class Session
      * server's window instead of spread over several windows (where the lower ones would be refused once more).
      *
      * @param highest The server's highest received sequence number (or its restored floor).
-     * @return False if the value is unusable (negative, or leaving no sequence numbers); the counter is unchanged then.
+     * @return False if the value is unusable (negative, too far ahead, or leaving no sequence numbers); the counter is unchanged then.
      */
     public boolean advancePast(long highest)
     {
-        if(highest < 0 || highest >= EnvelopeHeader.MAX_SEQ)
+        if(highest < 0 || highest >= EnvelopeHeader.MAX_SEQ || highest / TransportKey.EPOCH_LENGTH - this.clientKey.getEpoch() >= TransportKey.MAX_SKIPPED)
         {
             return false;
         }
