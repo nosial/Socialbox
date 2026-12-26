@@ -6,6 +6,7 @@ create table if not exists bots
     account_key        text   not null comment 'The bot''s account key, sealed under the server''s internal key',
     enabled            text   not null comment 'The features its owner enabled, comma separated',
     commands           blob   null comment 'The commands it answers (MessagePack)',
+    requirements       blob   null comment 'What it asks for of spaces and users (MessagePack), null for nothing',
     created            bigint not null comment 'When it was created (ms)',
     constraint bots_bot_fk
     foreign key (bot_account_uuid) references accounts (uuid)
