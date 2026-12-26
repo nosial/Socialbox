@@ -269,6 +269,7 @@ p2p:
 
 bots:
   max_per_account: 10
+  max_picture_bytes: 64MB # pictures one bot shows with aliases
   features: # all, or the features bots may use
     - "all"
   rate_scale: 2.0
