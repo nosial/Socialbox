@@ -18,6 +18,7 @@ import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.util.List;
+import java.util.UUID;
 
 public final class BotsMethods extends AbstractMethods
 {
@@ -109,6 +110,32 @@ public final class BotsMethods extends AbstractMethods
     public boolean revokeKey(PeerAddress bot, TypedKey sessionKey)
     {
         return this.callBoolean(StandardMethod.BOTS_REVOKE_KEY, parameters("bot", bot, "session_key", sessionKey));
+    }
+
+    /**
+     * Presses a button of a bot's content. The press goes to the bot's own server, as this account, and only ever to
+     * the content's verified author, so a client passes the signer it verified and never an alias or an address the
+     * content names. Mail names only the message, a direct chat its chat, and a public group chat or board its space. A
+     * chat message or board item also names its signed content hash as shown (of its newest edit), which the bot checks
+     * against its own content, so only someone who read it can press.
+     *
+     * @param bot The content's author, a bot or a host. A host's presses reach its server's plugins.
+     * @param action The button's {@code action}.
+     * @param messageUuid The mail, chat message or board item the button is on.
+     * @param chatUuid The direct chat, null otherwise.
+     * @param space The public group chat or board, null otherwise.
+     * @param contentSha256 The signed {@code content_sha256} of the chat message or board item shown, null for mail.
+     * @return True once the bot's server took it, whatever the bot makes of it.
+     */
+    public boolean press(PeerAddress bot, String action, UUID messageUuid, UUID chatUuid, String space, byte[] contentSha256)
+    {
+        if(!bot.isBot() && !bot.isHost())
+        {
+            throw new IllegalArgumentException("Only the buttons of bots and hosts are pressed");
+        }
+
+        return Boolean.TRUE.equals(this.client.forDomain(bot.domain()).call(StandardMethod.BOTS_PRESS, parameters("bot", bot, "action", action,
+                "message_uuid", messageUuid, "chat_uuid", chatUuid, "space", space, "content_sha256", contentSha256), Boolean.class));
     }
 
     /**
