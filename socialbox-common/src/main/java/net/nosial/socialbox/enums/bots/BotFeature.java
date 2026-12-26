@@ -12,7 +12,7 @@ public enum BotFeature implements NamedEnumInterface
     UNKNOWN,
 
     /**
-     * Sends and receives mail.
+     * Sends and receives mail and shares. Grants, notifications and the invitations of other features reach a bot without it.
      */
     INBOX,
 
@@ -47,7 +47,7 @@ public enum BotFeature implements NamedEnumInterface
     REMOTE,
 
     /**
-     * May be made an administrator of the spaces it is in.
+     * May be made an administrator of a space, which is the only way a bot takes part in one.
      */
     ADMIN,
 
