@@ -18,7 +18,7 @@ public class NotificationContentTest
     public void testWhatNeedsNoWords()
     {
         NotificationContent content = new NotificationContent(NotificationCategory.CHAT_ROLE.getName(), null, null, 1, null, true, List.of(NotificationAction.open()),
-                NotificationDetails.role(SpaceRole.ADMIN));
+                NotificationDetails.role(SpaceRole.ADMIN), null);
         assertTrue(content.isWellFormed());
         assertFalse(with(NotificationAction.open("reply", null)).isWellFormed());
         assertTrue(with(NotificationAction.open("reply", "Reply")).isWellFormed());
@@ -26,7 +26,7 @@ public class NotificationContentTest
 
     private static NotificationContent with(NotificationAction action)
     {
-        return new NotificationContent(NotificationCategory.CHAT_ROLE.getName(), null, null, 1, null, true, List.of(action), null);
+        return new NotificationContent(NotificationCategory.CHAT_ROLE.getName(), null, null, 1, null, true, List.of(action), null, null);
     }
 
     private static boolean mayCome(String category, Hotlink link, String sender)

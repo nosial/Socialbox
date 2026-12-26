@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import java.util.EnumSet;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -210,13 +211,29 @@ public class SpaceGovernanceTest
         assertNotNull(BoardRules.checkEntry(board, board(board, USER, BoardEntryType.INVITE, bot, SpaceRole.ADMIN, List.of(SpacePermission.BAN))));
 
         ChatState chat = governedChat(CHAT);
-        assertNull(ChatRules.checkEntry(chat, chat(chat, OWNER, ChatEntryType.INVITE, bot, null, null, 0)));
-        assertNull(ChatRules.checkEntry(chat, chat(chat, PROMOTER, ChatEntryType.INVITE, bot, null, null, 0)));
-        assertNotNull(ChatRules.checkEntry(chat, chat(chat, ADMIN, ChatEntryType.INVITE, bot, null, null, 0)), "Without MEMBERS");
+        List<SpacePermission> pin = List.of(SpacePermission.PIN);
+        assertNull(ChatRules.checkEntry(chat, chat(chat, OWNER, ChatEntryType.INVITE, bot, SpaceRole.ADMIN, pin, 0)));
+        assertNotNull(ChatRules.checkEntry(chat, chat(chat, OWNER, ChatEntryType.INVITE, bot, null, null, 0)), "Never as a member");
+        assertNotNull(ChatRules.checkEntry(chat, chat(chat, ADMIN, ChatEntryType.INVITE, bot, SpaceRole.ADMIN, List.of(), 0)), "Without MEMBERS");
+        assertNotNull(ChatRules.checkJoinRoster(chat, bot), "Bots are added by others");
+        assertFalse(ChatRules.isMember(chat, bot, true));
+
+        ChatState invited = chat.apply(chat(chat, OWNER, ChatEntryType.INVITE, bot, SpaceRole.ADMIN, pin, 0));
+        assertTrue(SpaceRoles.mayBotRead(invited, bot));
+        assertNotNull(ChatRules.checkJoinRoster(invited, bot), "Accepting is a signed entry");
+        assertNull(ChatRules.checkEntry(invited, chat(invited, bot, ChatEntryType.JOIN, null, null, null, 0)));
+        ChatState joined = invited.apply(chat(invited, bot, ChatEntryType.JOIN, null, null, null, 0));
+        assertTrue(ChatRules.isMember(joined, bot, true));
+        assertNull(ChatRules.checkJoinRoster(joined, bot), "An administrator that left comes back");
+        assertNotNull(ChatRules.checkEntry(joined, chat(joined, OWNER, ChatEntryType.ROLE, bot, SpaceRole.MEMBER, null, 0)), "Never a plain member");
+        assertNull(ChatRules.checkEntry(joined, chat(joined, OWNER, ChatEntryType.ROLE, bot, SpaceRole.ADMIN, List.of(), 0)));
+        ChatState removed = joined.apply(chat(joined, OWNER, ChatEntryType.ROLE, bot, SpaceRole.VISITOR, null, 0));
+        assertFalse(SpaceRoles.mayBotRead(removed, bot));
+        assertNotNull(ChatRules.checkJoinRoster(removed, bot));
 
         ChatState privateChat = governedChat(PRIVATE_CHAT);
-        assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, OWNER, ChatEntryType.INVITE, bot, null, null, 0)), "Bots never join private spaces");
-        assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, PROMOTER, ChatEntryType.INVITE, bot, null, null, 0)));
+        assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, OWNER, ChatEntryType.INVITE, bot, SpaceRole.ADMIN, pin, 0)), "Bots never join private spaces");
+        assertNotNull(ChatRules.checkEntry(privateChat, chat(privateChat, PROMOTER, ChatEntryType.INVITE, bot, SpaceRole.ADMIN, pin, 0)));
 
         assertNotNull(BoardRules.checkEntry(BoardState.empty(BOARD, BoardType.COMMUNITY), BoardEntry.create(BOARD, null, BoardEntryType.CREATE, bot,
                 null, null, null, BoardSettings.community("Bots", null), null, KEY)));

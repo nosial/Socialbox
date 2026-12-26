@@ -108,6 +108,9 @@ public class CapnpMapperTest
         Event event = new Event(7, EventType.FILES_CHANGED, data, 1234);
         Event read = Capnp.decode(Capnp.encode(event), Event.class, MAX);
         assertEquals(event, read);
+
+        Event empty = new Event(8, EventType.PROFILE_CHANGED, null, 0);
+        assertEquals(empty, Capnp.decode(Capnp.encode(empty), Event.class, MAX));
     }
 
     @Test

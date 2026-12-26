@@ -291,7 +291,11 @@ public class SpaceRolesTest
     {
         Space open = new Space(false);
         assertNull(SpaceRoles.checkInvite(open, PROMOTER, VISITOR, SpaceRole.MEMBER, null));
-        assertNull(SpaceRoles.checkInvite(open, PROMOTER, BOT, SpaceRole.MEMBER, null));
+        assertNull(SpaceRoles.checkInvite(open, PROMOTER, BOT, SpaceRole.ADMIN, List.of(SpacePermission.MODERATE)));
+        assertNull(SpaceRoles.checkInvite(open, PROMOTER, BOT, SpaceRole.ADMIN, null));
+        assertNotNull(SpaceRoles.checkInvite(open, OWNER, BOT, SpaceRole.MEMBER, null));
+        assertNotNull(SpaceRoles.checkInvite(open, OWNER, BOT, null, null));
+        assertFalse(SpaceRoles.mayBotRead(open, BOT));
         assertNotNull(SpaceRoles.checkInvite(open, MODERATOR, VISITOR, SpaceRole.MEMBER, null));
         assertNotNull(SpaceRoles.checkInvite(open, MEMBER, VISITOR, SpaceRole.MEMBER, null));
         assertNotNull(SpaceRoles.checkInvite(open, PROMOTER, MEMBER, SpaceRole.MEMBER, null));
@@ -301,7 +305,7 @@ public class SpaceRolesTest
         assertNotNull(SpaceRoles.checkInvite(open, PROMOTER, VISITOR, SpaceRole.ADMIN, List.of(SpacePermission.PROMOTE)));
         assertNull(SpaceRoles.checkInvite(open, PROMOTER, VISITOR, SpaceRole.ADMIN, List.of(SpacePermission.MODERATE)));
 
-        assertNotNull(SpaceRoles.checkInvite(new Space(true), OWNER, BOT, SpaceRole.MEMBER, null));
+        assertNotNull(SpaceRoles.checkInvite(new Space(true), OWNER, BOT, SpaceRole.ADMIN, null));
     }
 
     @Test

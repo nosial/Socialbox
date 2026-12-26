@@ -122,7 +122,7 @@ public class SpacesKeysTest extends SocialboxTestCase
     private UpdateCursor cursor(SpaceFixture space, SocialboxClient client, Long after)
     {
         return new UpdateCursor(space.space.toString(), after, space.proof(client, StandardMethod.UPDATES_SUBSCRIBE,
-                SpaceCryptography.digestContainer(space.space.toString()), false));
+                SpaceCryptography.digestContainer(space.space.toString()), false), null);
     }
 
     @Test

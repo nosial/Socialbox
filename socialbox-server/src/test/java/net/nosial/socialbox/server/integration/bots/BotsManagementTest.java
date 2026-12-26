@@ -8,6 +8,8 @@ import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.bots.BotCommand;
 import net.nosial.socialbox.objects.bots.BotCreated;
+import net.nosial.socialbox.objects.bots.BotRequirements;
+import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -91,6 +93,27 @@ public class BotsManagementTest extends SocialboxTestCase
         assertEquals(List.of("start", "help"), alice.client().bots().get(bot).commands().stream().map(BotCommand::command).toList());
         alice.client().bots().setCommands(bot, List.of());
         assertTrue(alice.client().bots().get(bot).commands().isEmpty());
+    }
+
+    @Test
+    public void testRequirements()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser mallory = this.register("mallory", this.home);
+        BotCreated created = alice.client().bots().create(botName("needs"), null);
+        PeerAddress bot = created.bot().address();
+        assertEquals(BotRequirements.NONE, created.bot().requirements());
+
+        BotRequirements needs = new BotRequirements(List.of(SpacePermission.PIN), List.of("chats"));
+        assertEquals(needs, alice.client().bots().setRequirements(bot, needs).requirements());
+        assertEquals(needs, mallory.client().resolvePeer(bot).bot().requirements());
+        assertEquals(needs, alice.client().bots().get(bot).requirements());
+        assertError(StandardError.NOT_FOUND, () -> mallory.client().bots().setRequirements(bot, BotRequirements.NONE));
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> alice.client().bots().setRequirements(bot,
+                new BotRequirements(List.of(SpacePermission.PIN, SpacePermission.PIN), List.of())));
+
+        SocialboxClient botClient = this.track(SocialboxClient.builder().bot(created.key()).connect());
+        assertEquals(BotRequirements.NONE, botClient.bots().setRequirements(bot, BotRequirements.NONE).requirements());
     }
 
     @Test

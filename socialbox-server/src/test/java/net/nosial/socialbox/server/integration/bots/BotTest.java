@@ -1,6 +1,7 @@
 package net.nosial.socialbox.server.integration.bots;
 
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.classes.SocialboxBot;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.SocialboxTestCase;
@@ -13,6 +14,7 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.boards.BoardEntryType;
 import net.nosial.socialbox.enums.bots.BotFeature;
+import net.nosial.socialbox.enums.contacts.TrustScope;
 import net.nosial.socialbox.enums.chats.ChatEntryType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
@@ -170,6 +172,7 @@ public class BotTest extends SocialboxTestCase
         TestUser erin = this.register("erin", this.home);
         BotCreated created = alice.client().bots().create(botName("chat"), null);
         PeerAddress address = created.bot().address();
+        List<SpacePermission> pin = List.of(SpacePermission.PIN);
         alice.client().bots().update(address, List.of(BotFeature.GROUPS));
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
         ChatAddress chat = alice.client().chats().create(uniqueName("bots"), ChatSettings.group("Bots", null)).chat();
@@ -177,21 +180,21 @@ public class BotTest extends SocialboxTestCase
         carol.client().chats().join(chat);
         dave.client().chats().join(chat);
         erin.client().chats().join(chat);
-        alice.client().chats().setRole(chat, carol.address(), SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS));
+        alice.client().chats().setRole(chat, carol.address(), SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS, SpacePermission.PROMOTE, SpacePermission.PIN));
         alice.client().chats().setRole(chat, dave.address(), SpaceRole.ADMIN, List.of(SpacePermission.BAN));
-        assertRefused(() -> dave.client().chats().invite(chat, address));
-        assertRefused(() -> erin.client().chats().invite(chat, address));
+        assertRefused(() -> dave.client().chats().invite(chat, address, SpaceRole.ADMIN, List.of()));
+        assertRefused(() -> erin.client().chats().invite(chat, address, SpaceRole.ADMIN, List.of()));
+        assertRefused(() -> alice.client().chats().invite(chat, address));
         assertError(StandardError.FORBIDDEN, () -> bot.chats().join(chat));
+        assertError(StandardError.FORBIDDEN, () -> bot.chats().resolve(chat));
 
-        carol.client().chats().invite(chat, address);
-        bot.chats().join(chat);
-        assertError(StandardError.FORBIDDEN, () -> alice.client().chats().setRole(chat, address, SpaceRole.ADMIN, List.of(SpacePermission.PIN)));
+        assertError(StandardError.FORBIDDEN, () -> carol.client().chats().invite(chat, address, SpaceRole.ADMIN, pin));
         alice.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.ADMIN));
         eventually(() ->
         {
             try
             {
-                alice.client().chats().setRole(chat, address, SpaceRole.ADMIN, List.of(SpacePermission.PIN));
+                carol.client().chats().invite(chat, address, SpaceRole.ADMIN, pin);
                 return true;
             }
             catch(RuntimeException e)
@@ -199,7 +202,33 @@ public class BotTest extends SocialboxTestCase
                 return false;
             }
         }, done -> done);
+        assertNotNull(bot.chats().resolve(chat));
+        bot.chats().join(chat);
+        assertEquals(SpaceRole.ADMIN, alice.client().chats().getState(chat).roleOf(address));
+        assertRefused(() -> alice.client().chats().setRole(chat, address, SpaceRole.MEMBER, null));
         assertRefused(() -> alice.client().chats().transfer(chat, address));
+    }
+
+    @Test
+    public void testInvitedWithoutInbox()
+    {
+        TestUser alice = this.register("alice", this.home);
+        BotCreated created = alice.client().bots().create(botName("quiet"), null);
+        PeerAddress address = created.bot().address();
+        alice.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.ADMIN));
+        ChatAddress chat = alice.client().chats().create(uniqueName("quiet"), ChatSettings.group("Quiet", null)).chat();
+        try(SocialboxBot bot = SocialboxBot.builder(created.key()).build())
+        {
+            bot.start();
+            alice.client().chats().invite(chat, address, SpaceRole.ADMIN, List.of(SpacePermission.PIN));
+            eventually(() -> bot.accessTo(chat).role(), SpaceRole.ADMIN::equals);
+
+            alice.client().contacts().grant(address, List.of(TrustScope.CONTACT), 0);
+            eventually(() -> bot.accessTo(alice.address()).scopes(), scopes -> scopes.contains(TrustScope.CONTACT.getName()));
+
+            assertTrue(alice.client().inbox().send(MailDraft.mail(List.of(address), "Hi", "Not read here")).results().stream()
+                    .anyMatch(result -> result.recipient().equals(address) && result.error() == StandardError.RECIPIENT_REJECTED.getCode()), "Mail still needs inbox");
+        }
     }
 
     @Test
@@ -214,14 +243,17 @@ public class BotTest extends SocialboxTestCase
         ChatAddress chat = new ChatAddress(uniqueName("botchat"), this.home);
         ChatEntry chatEntry = ChatEntry.create(chat, null, ChatEntryType.CREATE, address, null, null, null, ChatSettings.group("Bots", null), null,
                 bot.getIdentityKeyPair());
-        assertError(StandardError.FORBIDDEN, () -> bot.call(StandardMethod.CHATS_CREATE, Map.of("entry", chatEntry), Object.class));
+        assertError(StandardError.BOT_REFUSED, () -> bot.call(StandardMethod.CHATS_CREATE, Map.of("entry", chatEntry), Object.class));
         BoardAddress board = new BoardAddress(uniqueName("botboard"), this.home);
         BoardEntry boardEntry = BoardEntry.create(board, null, BoardEntryType.CREATE, address, null, null, null,
                 BoardSettings.community("Bots", null), null, bot.getIdentityKeyPair());
-        assertError(StandardError.FORBIDDEN, () -> bot.call(StandardMethod.BOARDS_CREATE, Map.of("entry", boardEntry), Object.class));
+        assertError(StandardError.BOT_REFUSED, () -> bot.call(StandardMethod.BOARDS_CREATE, Map.of("entry", boardEntry), Object.class));
         assertError(StandardError.NOT_FOUND, () -> alice.client().boards().resolve(new BoardAddress(address.username(), address.domain())));
 
-        assertNotNull(bot.chats().startDirect(alice.address()));
+        assertFalse(bot.getAllowedMethodNames().contains(StandardMethod.CHATS_LIST_DIRECTORY.getName()));
+        assertFalse(bot.getAllowedMethodNames().contains(StandardMethod.BOARDS_LIST_DIRECTORY.getName()));
+        assertTrue(bot.getAllowedMethodNames().contains(StandardMethod.CHATS_LIST_DIRECT.getName()));
+        assertError(StandardError.FORBIDDEN, () -> bot.chats().startDirect(alice.address()));
     }
 
     private static void assertRefused(Executable executable)

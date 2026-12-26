@@ -16,7 +16,6 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.TransportException;
-import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Challenge;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -387,7 +386,7 @@ public abstract class SocialboxTestCase
 
     protected static List<String> names(NotificationEntry entry)
     {
-        return entry.participants().stream().map(Alias::address).toList();
+        return entry.participants().stream().map(PeerAddress::toString).toList();
     }
 
     protected NotificationEntry awaitNotification(TestUser user, String category)

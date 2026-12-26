@@ -129,7 +129,7 @@ public class ChatFeaturesTest extends ChatTestSupport
         bob.client().chats().send(chat, ChatContent.text("Still here, " + alice.address()), null);
         carol.client().chats().send(chat, ChatContent.text("Ping " + alice.address()), null);
         NotificationEntry forAlice = this.awaitAlert(alice, "chats.mention");
-        assertTrue(forAlice.participants().stream().noneMatch(participant -> participant.address().contains(bob.address().toString())),
+        assertTrue(forAlice.participants().stream().noneMatch(bob.address()::equals),
                 forAlice.participants().toString());
         assertTrue(alice.client().chats().listHistory(chat, null, 10).stream().anyMatch(view -> view.content() != null && view.content().text() != null &&
                 view.content().text().startsWith("Still here")));

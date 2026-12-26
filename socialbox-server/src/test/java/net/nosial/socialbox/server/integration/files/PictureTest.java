@@ -1,7 +1,9 @@
 package net.nosial.socialbox.server.integration.files;
 
 import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.Picture;
+import net.nosial.socialbox.objects.UsageEntry;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
@@ -21,6 +23,7 @@ import net.nosial.socialbox.objects.Peer;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.boards.BoardSettings;
+import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.chats.ChatSettings;
@@ -38,6 +41,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -229,6 +233,37 @@ public class PictureTest extends SocialboxTestCase
     private static byte[] get(SocialboxClient client, Picture picture)
     {
         return client.call(StandardMethod.PICTURES_GET, AbstractMethods.parameters("picture_uuid", picture.pictureUuid()), byte[].class);
+    }
+
+    @Test
+    public void testAliasPictures() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser john = this.register("john", this.remote);
+        BotCreated created = alice.client().bots().create(uniqueName("mask") + "bot", null);
+        PeerAddress address = created.bot().address();
+        SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
+        byte[] image = fixture("valid-64.jxl");
+
+        Picture picture = bot.bots().putPicture(image);
+        assertEquals(picture, bot.bots().putPicture(image), "The same image is kept once");
+        assertNotEquals(picture, bot.bots().putPicture(fixture("valid-alpha-128.jxl")));
+        assertNull(bot.getSelf().picture(), "An alias picture is not the bot's own");
+        UsageEntry usage = bot.getUsage().stream().filter(entry -> entry.scope().equals("pictures")).findFirst().orElseThrow();
+        assertEquals(2, usage.items());
+        assertEquals(image.length + fixture("valid-alpha-128.jxl").length, usage.bytes());
+        assertTrue(usage.bytesLimit() > 0);
+        assertTrue(alice.client().getUsage().stream().noneMatch(entry -> entry.scope().equals("pictures")));
+        Alias alias = new Alias("john", "John", "telegram").withPicture(picture);
+        assertArrayEquals(image, john.client().pictures().of(alias, address));
+        assertNull(john.client().pictures().of(alias, john.address()), "Only bots speak for aliases");
+
+        assertProblem(PictureProblem.FRAMES, () -> bot.bots().putPicture(fixture("animated-too-long.jxl")));
+        assertProblem(PictureProblem.SIZE, () -> bot.bots().putPicture(new byte[(int) ProtocolConstant.MAX_ALIAS_PICTURE_SIZE.getValue() + 1]));
+        assertError(StandardError.FORBIDDEN, () -> alice.client().bots().putPicture(image));
+
+        assertTrue(alice.client().bots().delete(address));
+        assertError(StandardError.NOT_FOUND, () -> get(this.anonymous(this.home, TransportType.HTTP), picture));
     }
 
     private Path write(String fixture) throws IOException

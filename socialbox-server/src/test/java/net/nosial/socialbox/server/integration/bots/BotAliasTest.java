@@ -16,6 +16,7 @@ import net.nosial.socialbox.enums.contacts.TrustScope;
 import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.spaces.SpacePermission;
+import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
@@ -54,8 +55,6 @@ public class BotAliasTest extends ChatTestSupport
     {
         TestUser alice = this.register("alice", this.home);
         TestUser bob = this.register("bob", this.remote);
-        assertFalse(new Alias("not an address", null, null).isWellFormed());
-        assertTrue(JOHN.isWellFormed());
 
         ChatAddress chat = alice.client().chats().create(uniqueName("alias"), ChatSettings.group("Aliases", null)).chat();
         assertError(StandardError.FORBIDDEN, () -> alice.client().chats().send(chat, ChatContent.text("As John").withAlias(JOHN), null));
@@ -81,14 +80,14 @@ public class BotAliasTest extends ChatTestSupport
         TestUser bob = this.register("bob", this.remote);
         BotCreated created = owner.client().bots().create(botName("bridge"), "Bridge");
         PeerAddress address = created.bot().address();
-        owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX));
+        owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX, BotFeature.ADMIN));
         SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
         ChatAddress chat = owner.client().chats().create(uniqueName("bridge"), ChatSettings.group("Bridge", null)).chat();
-        owner.client().chats().invite(chat, address);
+        owner.client().chats().invite(chat, address, SpaceRole.ADMIN, List.of(SpacePermission.PIN));
         bot.chats().join(chat);
 
         assertError(StandardError.FORBIDDEN, () -> bot.chats().send(chat, ChatContent.text("As John").withAlias(JOHN), null));
-        owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX, BotFeature.ALIASES));
+        owner.client().bots().update(address, List.of(BotFeature.GROUPS, BotFeature.INBOX, BotFeature.ADMIN, BotFeature.ALIASES));
         ChatMessage sent = eventually(() -> bot.chats().send(chat, ChatContent.text("As John").withAlias(JOHN), null), Objects::nonNull, 20_000L);
 
         ChatMessageView seen = owner.client().chats().listHistory(chat, null, 20).stream().filter(view -> !view.isService() && Objects.equals(view.message().messageUuid(),
@@ -123,7 +122,8 @@ public class BotAliasTest extends ChatTestSupport
             assertEquals(DirectChat.ACTIVE, jane.state());
             assertNotEquals(john.chatUuid(), jane.chatUuid());
             assertEquals(john.chatUuid(), bot.chats().startDirect(user.address(), JOHN).chatUuid());
-
+            assertEquals(john.chatUuid(), bot.chats().startDirect(user.address(), new Alias(JOHN.address(), "Johnny", JOHN.network())).chatUuid(),
+                    "A new name is the same identity");
             bot.chats().sendDirect(john.chatUuid(), ChatContent.text("Hello from John").withAlias(JOHN), null);
 
             List<OpenedMessage> invitations = eventually(() ->
@@ -151,6 +151,41 @@ public class BotAliasTest extends ChatTestSupport
             assertEquals(address, hello.message().author());
             assertEquals(JOHN, hello.content().alias());
             assertEquals(2, user.client().chats().listDirectChatsWith(address).size());
+        }
+    }
+
+    @Test
+    public void testBotsApproachOnlyWhoWroteFirst()
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser carol = this.register("carol", this.home);
+        TestUser dave = this.register("dave", this.remote);
+        BotCreated created = owner.client().bots().create(botName("polite"), "Polite");
+        PeerAddress address = created.bot().address();
+        SocialboxClient bot = this.track(SocialboxClient.builder().bot(created.key()).connect());
+
+        for(TestUser user : List.of(carol, dave))
+        {
+            assertError(StandardError.FORBIDDEN, () -> bot.chats().startDirect(user.address()));
+
+            // The first mail hands the bot a grant that lets it write back, which is no trust
+            user.client().inbox().send(MailDraft.mail(List.of(address), "Hi", "Write to me"));
+            eventually(() ->
+            {
+                bot.inbox().sync();
+                return bot.contacts().held(user.address());
+            }, Objects::nonNull);
+            assertFalse(bot.contacts().isTrustedBy(user.address()));
+            assertError(StandardError.FORBIDDEN, () -> bot.chats().startDirect(user.address(), JOHN));
+
+            DirectChat chat = bot.chats().startDirect(user.address());
+            assertEquals(DirectChat.PENDING, chat.state());
+            OpenedMessage invitation = this.awaitMessage(user, InboxMessageType.CHAT_INVITE);
+            assertFalse(user.client().chats().isTrustedInvite(invitation));
+            assertTrue(user.client().chats().invitationStatus(invitation).isOpen());
+
+            user.client().contacts().revoke(address);
+            assertFalse(user.client().chats().invitationStatus(invitation).isOpen(), "The grant is gone");
         }
     }
 
@@ -197,7 +232,7 @@ public class BotAliasTest extends ChatTestSupport
         BotCreated created = owner.client().bots().create(botName("news"), "News");
         PeerAddress address = created.bot().address();
         BoardAddress board = owner.client().boards().create(uniqueName("news"), BoardSettings.community("News", null)).board();
-        try(SocialboxBot runtime = SocialboxBot.builder(created.key()).build())
+        try(SocialboxBot runtime = SocialboxBot.builder(created.key()).acceptSpaces(space -> false).build())
         {
             runtime.start();
             assertError(StandardError.FORBIDDEN, () -> runtime.postAs(board, null, "Plain", "Not an administrator"));

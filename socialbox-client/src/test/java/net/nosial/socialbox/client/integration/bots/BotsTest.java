@@ -1,8 +1,11 @@
 package net.nosial.socialbox.client.integration.bots;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.client.objects.BotUpdate;
+import net.nosial.socialbox.client.objects.PeerAccess;
+import net.nosial.socialbox.client.objects.SpaceAccess;
 import net.nosial.socialbox.client.integration.support.Servers;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -21,6 +24,7 @@ import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.enums.chats.ChatType;
 import net.nosial.socialbox.enums.chats.ChatMessageType;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
+import net.nosial.socialbox.enums.spaces.SpacePermission;
 import net.nosial.socialbox.enums.spaces.SpaceRole;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
@@ -47,6 +51,7 @@ import java.util.Objects;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import net.nosial.socialbox.objects.bots.BotCreated;
+import net.nosial.socialbox.objects.bots.BotRequirements;
 import net.nosial.socialbox.client.classes.SocialboxBot;
 import net.nosial.socialbox.client.objects.inbox.MailboxEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
@@ -120,9 +125,10 @@ public class BotsTest extends ChatTestSupport
         TestUser owner = this.register("owner", this.home);
         TestUser alice = this.register("alice", this.home);
         BotCreated created = owner.client().bots().create(uniqueName("Update") + "Bot", "Updates");
-        owner.client().bots().update(created.bot().address(), List.of(BotFeature.INBOX, BotFeature.GROUPS));
+        owner.client().bots().update(created.bot().address(), List.of(BotFeature.INBOX, BotFeature.GROUPS, BotFeature.ADMIN));
+        owner.client().bots().setRequirements(created.bot().address(), new BotRequirements(List.of(SpacePermission.PIN, SpacePermission.BAN), List.of("chats")));
         ChatAddress chat = alice.client().chats().create(uniqueName("updates"), ChatSettings.group("Updates", null)).chat();
-        alice.client().chats().invite(chat, created.bot().address());
+        alice.client().chats().invite(chat, created.bot().address(), SpaceRole.ADMIN, List.of(SpacePermission.PIN));
         List<BotUpdate> updates = new CopyOnWriteArrayList<>();
         AtomicBoolean failed = new AtomicBoolean();
         Consumer<BotUpdate> handler = update ->
@@ -139,7 +145,13 @@ public class BotsTest extends ChatTestSupport
         try(SocialboxBot bot = SocialboxBot.builder(created.key()).history(directory).onUpdate(handler).build())
         {
             bot.start();
-            bot.getClient().chats().join(chat);
+            // It accepts the invitation by itself
+            SpaceAccess access = eventually(() -> bot.accessTo(chat), current -> current.role() == SpaceRole.ADMIN);
+            assertEquals(List.of(SpacePermission.PIN), access.permissions());
+            assertEquals(List.of(SpacePermission.BAN), access.missing());
+            PeerAccess stranger = bot.accessTo(alice.address());
+            assertNull(stranger.status());
+            assertEquals(List.of("chats"), stranger.missing());
             bot.refresh();
             command = alice.client().chats().send(chat, ChatContent.text("/echo hi"), null);
             BotUpdate update = eventually(() -> updates.stream().filter(item -> BotUpdate.CHAT_MESSAGE.equals(item.type())).findFirst().orElse(null), Objects::nonNull);
