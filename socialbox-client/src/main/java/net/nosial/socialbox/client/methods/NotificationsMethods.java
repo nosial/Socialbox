@@ -15,7 +15,6 @@ import net.nosial.socialbox.client.objects.notifications.NotificationStack;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
-import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.notifications.NotificationActionType;
@@ -23,12 +22,10 @@ import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.VerificationException;
-import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.inbox.InboxItem;
-import net.nosial.socialbox.objects.inbox.MessageAlias;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
 import net.nosial.socialbox.objects.inbox.NotificationResponse;
@@ -54,7 +51,6 @@ public final class NotificationsMethods extends AbstractMethods
     private static final int DISMISS_BATCH = 256;
 
     private final Map<UUID, NotificationContent> contents;
-    private final Map<UUID, List<Alias>> participants = new ConcurrentHashMap<>();
     private final Map<String, Consumer<NotificationEntry>> commands;
     private final Map<UUID, NotificationEntry> alerts = new LinkedHashMap<>();
     private final Map<UUID, Boolean> alerted = new LinkedHashMap<>()
@@ -115,8 +111,7 @@ public final class NotificationsMethods extends AbstractMethods
             }
 
             NotificationContent content = this.content(entry);
-            entries.add(new NotificationEntry(entry, content, state.hasFlag(MailFolder.FLAG_SEEN), content == null ? List.of() :
-                    this.participants.getOrDefault(entry.item().itemUuid(), List.of())));
+            entries.add(new NotificationEntry(entry, content, state.hasFlag(MailFolder.FLAG_SEEN)));
         }
 
         entries.sort(Comparator.comparingLong(NotificationEntry::time).reversed());
@@ -361,15 +356,15 @@ public final class NotificationsMethods extends AbstractMethods
                 return null;
             }
 
-            List<Alias> people = this.participants.getOrDefault(item.itemUuid(), List.of());
+            List<PeerAddress> people = content.participants();
             this.forget(item.itemUuid());
-            if(!people.isEmpty() && people.stream().allMatch(person -> this.client.contacts().isBlocked(PeerAddress.parse(person.address()))))
+            if(!people.isEmpty() && people.stream().allMatch(this.client.contacts()::isBlocked))
             {
                 return null;
             }
 
             return !this.client.chats().mayAlert(chat, entry.stamp().sender()) || this.isAlertsMuted(chat) || this.isRead(chat, link.itemUuid(), null) ? null :
-                    new NotificationEntry(entry, content, false, people);
+                    new NotificationEntry(entry, content, false);
         }
         catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
         {
@@ -531,14 +526,13 @@ public final class NotificationsMethods extends AbstractMethods
     }
 
     /**
-     * Forgets a notification's content and participants, on this device only.
+     * Forgets a notification's content, on this device only.
      *
      * @param itemUuid The inbox item.
      */
     private void forget(UUID itemUuid)
     {
         this.contents.remove(itemUuid);
-        this.participants.remove(itemUuid);
     }
     /**
      * Returns the thread id a server's host sends notifications of a topic under.
@@ -658,8 +652,6 @@ public final class NotificationsMethods extends AbstractMethods
                 return null;
             }
 
-            this.participants.put(entry.item().itemUuid(), opened.message().aliases().stream().filter(alias -> alias.role() == AliasRole.PARTICIPANT)
-                    .map(MessageAlias::alias).toList());
             this.contents.put(entry.item().itemUuid(), content);
             return content;
         }
