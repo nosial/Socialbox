@@ -1,53 +1,80 @@
 package net.nosial.socialbox.objects;
 
+import net.nosial.socialbox.classes.Pictures;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
-import net.nosial.socialbox.exceptions.SocialboxException;
-import net.nosial.socialbox.interfaces.AddressInterface;
+import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 
-import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 
 /**
- * An identity of another network or service that content speaks for, {@code alice@gmail.com} in mail
- * a bridge relays, {@code john@telegram.org} in a bridged chat. An alias is written as an address
- * ({@code name@domain}, {@code !board@domain} or {@code #chat@domain}) the author signs as part of its content. Only
- * bots and hosts speak for aliases ({@link #mayUse}), servers refuse aliases of anyone else on public content, and
- * clients ignore them on sealed content. Aliases never replace the author, clients always show the signed author
- * with them ("John via TelegramBot@coffee.com"), never resolve, fetch or link them on their own.
+ * An identity of another network or service that content speaks for, {@code alice@gmail.com} in mail a bridge relays,
+ * {@code @john} or {@code 48151623} in a bridged chat. It is a mask the author wears. The author signs it as part of its
+ * content and stays the author, so clients always show the signed author with it ("John via TelegramBot@coffee.com").
+ * <p>
+ * An alias is never a Socialbox address, even when it reads like one. Nothing parses, folds, resolves, links or mentions
+ * it. Only bots and hosts speak for aliases ({@link #mayUse}), servers refuse aliases of anyone else on public content,
+ * and clients ignore them on sealed content.
  *
- * @param address The identity on its network, e.g. {@code alice@gmail.com}, a well formed address.
+ * @param address The network's own name for the identity, literal text.
  * @param name A display name, null if none.
  * @param network The network's name, e.g. {@code telegram}, null if none.
+ * @param picture The identity's picture, which the author's own server keeps ({@code botsPutPicture}), null if none.
  */
-public record Alias(String address, String name, String network)
+public record Alias(String address, String name, String network, Picture picture)
 {
+    public static final int MAX_ADDRESS = 320;
     public static final int MAX_NAME = 256;
     public static final int MAX_NETWORK = 64;
 
     /**
-     * Returns whether the alias has a sane shape, a well formed peer, board or chat address, and a bounded name and
-     * network without control characters.
+     * Creates an alias without a picture.
+     *
+     * @param address The network's own name for the identity.
+     * @param name A display name, null if none.
+     * @param network The network's name, null if none.
+     */
+    public Alias(String address, String name, String network)
+    {
+        this(address, name, network, null);
+    }
+
+    /**
+     * Returns this alias with a picture.
+     *
+     * @param picture The picture, null for none.
+     * @return The alias.
+     */
+    public Alias withPicture(Picture picture)
+    {
+        return new Alias(this.address, this.name, this.network, picture);
+    }
+
+    /**
+     * Returns whether the alias has a sane shape, bounded labels without control characters and a picture within the
+     * bounds of alias pictures.
      *
      * @return True if well formed.
      */
     public boolean isWellFormed()
     {
-        return Validate.text(this.address, Validate.MAX_ADDRESS_LENGTH) &&
-                normalize(this.address) != null &&
+        return Validate.text(this.address, MAX_ADDRESS) &&
                 Validate.optionalText(this.name, MAX_NAME) &&
-                Validate.optionalText(this.network, MAX_NETWORK);
+                Validate.optionalText(this.network, MAX_NETWORK) &&
+                (this.picture == null || Pictures.isAliasPicture(this.picture));
     }
 
     /**
-     * Returns the alias's address in its canonical form (folded to lower case), which identifies the alias, two
-     * aliases with the same canonical address are the same identity.
+     * Returns whether two aliases are the same identity, whatever name and picture they show.
      *
-     * @return The canonical address, null if the address is not well formed.
+     * @param first An alias, null for none.
+     * @param second Another, null for none.
+     * @return True if both are the same address of the same network, or both are none.
      */
-    public String canonical()
+    public static boolean isSame(Alias first, Alias second)
     {
-        return normalize(this.address);
+        return Objects.equals(key(first), key(second));
     }
 
     /**
@@ -63,28 +90,15 @@ public record Alias(String address, String name, String network)
     }
 
     /**
-     * Returns the key a direct chat is registered by for an alias, which servers exchange as {@code alias_key}, SHA-256
-     * (hex) of the alias's canonical address.
+     * Returns the key a direct chat is registered by for an alias, the hash (hex) of
+     * {@code str(network, empty for none) || str(address)}. Servers see this key and never the alias.
      *
-     * @param alias The alias's address, null for none.
+     * @param alias The alias, null for none.
      * @return The key, null for none.
-     * @throws IllegalArgumentException If the alias is no peer, board or chat address.
      */
-    public static String key(String alias)
+    public static String key(Alias alias)
     {
-        if(alias == null)
-        {
-            return null;
-        }
-
-        String canonical = normalize(alias);
-        if(canonical == null)
-        {
-            throw new IllegalArgumentException("An alias is a peer, board or chat address");
-        }
-
-        return Cryptography.hashHex(
-                canonical.getBytes(StandardCharsets.UTF_8));
+        return alias == null ? null : Cryptography.hashHex(new LpWriter().str(alias.network == null ? "" : alias.network).str(alias.address).toByteArray());
     }
 
     /**
@@ -96,28 +110,5 @@ public record Alias(String address, String name, String network)
     public static boolean isKey(String key)
     {
         return key != null && key.matches("[0-9a-f]{64}");
-    }
-
-    /**
-     * Returns a value's canonical address, null if it is no peer, board or chat address.
-     *
-     * @param value The value.
-     * @return The canonical address.
-     */
-    public static String normalize(String value)
-    {
-        if(value == null || value.isEmpty() || value.length() > Validate.MAX_ADDRESS_LENGTH)
-        {
-            return null;
-        }
-
-        try
-        {
-            return AddressInterface.parse(value).toString();
-        }
-        catch(SocialboxException | IllegalArgumentException e)
-        {
-            return null;
-        }
     }
 }
