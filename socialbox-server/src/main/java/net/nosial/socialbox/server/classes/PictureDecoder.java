@@ -1,6 +1,6 @@
 package net.nosial.socialbox.server.classes;
 
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.server.classes.configuration.PicturesConfiguration;
@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
-
 
 public final class PictureDecoder
 {
@@ -49,13 +48,6 @@ public final class PictureDecoder
         {
             throw new IllegalStateException("Display pictures need " + configuration.djxlPath() + " (libjxl-tools) and " + configuration.prlimitPath() +
                     " (util-linux); install them or set pictures.enabled to false");
-        }
-
-        long needed = memoryFor(Configuration.getLimitsConfiguration().get(ServerProperty.MAX_PICTURE_PIXELS));
-        if(configuration.decodeMemory() < needed)
-        {
-            log.warn("pictures.decode_memory ({}) is below the {} bytes a picture of limits.max_picture_pixels may need; such pictures will be refused " +
-                    "as undecodable", configuration.decodeMemory(), needed);
         }
 
         try
@@ -122,7 +114,6 @@ public final class PictureDecoder
         }
         catch(IOException e)
         {
-            log.warn("Could not decode a picture: {}", e.getMessage());
             throw SocialboxException.internal("Could not check the picture", e);
         }
         finally
@@ -151,8 +142,8 @@ public final class PictureDecoder
      */
     private static PngFrames.Info run(PicturesConfiguration configuration, Path directory, Path input, Path output, long width, long height) throws IOException
     {
-        long maxPixels = Configuration.getLimitsConfiguration().get(ServerProperty.MAX_PICTURE_PIXELS);
-        long maxFrames = Math.min(Configuration.getLimitsConfiguration().get(ServerProperty.MAX_PICTURE_FRAMES), Math.max(1, maxPixels / (width * height)));
+        long maxPixels = ProtocolConstant.MAX_PICTURE_PIXELS.getValue();
+        long maxFrames = Math.min(ProtocolConstant.MAX_PICTURE_FRAMES.getValue(), Math.max(1, maxPixels / (width * height)));
         long maxOutput = maxPixels * 4 + maxFrames * (height + 128) + (maxPixels * 4) / 1024 + 65_536;
         long cpuSeconds = Math.max(1, (configuration.decodeTimeout() + 999) / 1000);
         List<String> command = List.of(configuration.prlimitPath().toString(), "--as=" + configuration.decodeMemory(), "--cpu=" + cpuSeconds,
