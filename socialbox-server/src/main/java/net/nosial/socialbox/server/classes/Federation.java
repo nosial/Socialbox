@@ -1,12 +1,13 @@
 package net.nosial.socialbox.server.classes;
 
+import java.util.List;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.RemovalCause;
 import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.classes.ServerResolver;
-import net.nosial.socialbox.client.classes.resolvers.JndiDnsResolver;
+import net.nosial.socialbox.client.classes.resolvers.ValidatingDnsResolver;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandingStatus;
@@ -17,20 +18,25 @@ import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountPins;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
+import net.nosial.socialbox.objects.protocol.Visit;
 import net.nosial.socialbox.objects.server.DnsRecord;
+import net.nosial.socialbox.objects.server.HostKeyFingerprint;
 import net.nosial.socialbox.objects.server.ServerInfo;
 import net.nosial.socialbox.server.classes.configuration.FederationConfiguration;
 import net.nosial.socialbox.server.classes.managers.AccountLogManager;
 import net.nosial.socialbox.server.classes.managers.AccountPinManager;
+import net.nosial.socialbox.server.classes.managers.ChatManager;
 import net.nosial.socialbox.server.classes.managers.HostKeyManager;
 import net.nosial.socialbox.server.classes.managers.AccountManager;
 import net.nosial.socialbox.server.classes.managers.SessionKeyManager;
 import net.nosial.socialbox.server.objects.AccountRow;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 import java.time.Duration;
 import java.util.Arrays;
@@ -42,17 +48,19 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.IntPredicate;
 
 public final class Federation
 {
     private static final String SERVER_CLIENT_NAME = "Socialbox Server";
-    private static final String SERVER_CLIENT_VERSION = "1.0.0";
+    /** The domains refused because none of their known keys vouches for the new ones, for the operator to look at. */
+    private static final Cache<String, Boolean> CHANGED = Caffeine.newBuilder().maximumSize(1_000).expireAfterWrite(Duration.ofDays(1)).build();
 
     private static final Logger log = LoggerFactory.getLogger(Federation.class);
 
     private static final Cache<String, Host> HOSTS = Caffeine.newBuilder()
             .maximumSize(Configuration.getFederationConfiguration().maxClients())
-            .expireAfterAccess(Duration.ofSeconds(Configuration.getFederationConfiguration().clientIdleTimeout()))
+            .expireAfterAccess(Duration.ofMillis(Configuration.getFederationConfiguration().clientIdleTimeout()))
             .removalListener((String domain, Host peer, RemovalCause cause) ->
             {
                 if(peer != null && cause != RemovalCause.REPLACED)
@@ -77,6 +85,29 @@ public final class Federation
     private static volatile ServerResolver resolver;
 
     /**
+     * Returns the domains refused lately because their server started over or was taken over (core section 4.4).
+     *
+     * @return The domains.
+     */
+    public static List<String> changedDomains()
+    {
+        return CHANGED.asMap().keySet().stream().sorted().toList();
+    }
+
+    /**
+     * Accepts new host keys of a domain in place of the known ones.
+     *
+     * @param domain The domain.
+     * @param keys Every key it publishes.
+     * @throws VerificationException If it publishes others.
+     */
+    public static void acceptHostKeys(String domain, List<HostKeyFingerprint> keys)
+    {
+        getResolver().acceptHostKeys(domain, keys);
+        CHANGED.invalidate(domain);
+    }
+
+    /**
      * Returns the resolver used to find other servers.
      *
      * @return The resolver.
@@ -89,7 +120,7 @@ public final class Federation
             {
                 if(resolver == null)
                 {
-                    ServerResolver created = new ServerResolver(new JndiDnsResolver(Configuration.getDnsConfiguration().server()));
+                    ServerResolver created = new ServerResolver(new ValidatingDnsResolver(Configuration.getDnsConfiguration().server()));
                     created.setHostKeyStore(new HostKeyManager());
                     Configuration.getDnsConfiguration().mocks().forEach(created::addMock);
                     resolver = created;
@@ -106,7 +137,8 @@ public final class Federation
      * <ul>
      *     <li>Calls spread over a few host sessions ({@code federation.connections_per_peer}), at most
      *     {@code federation.max_calls_per_peer} at once.</li>
-     *     <li>A lost session or connection is replaced and the action runs again once. A call that times out fails
+     *     <li>A lost session or connection is replaced and the action runs again once; losing that one too fails
+     *     with {@code SERVER_UNAVAILABLE}, never with the lost session's error. A call that times out fails
      *     alone, and the connection it ran on keeps serving the other calls.</li>
      *     <li>A peer that keeps failing opens a circuit breaker. Calls then fail at once with
      *     {@code SERVER_UNAVAILABLE} and a {@code retry_after} that grows up to a minute, until one probe call gets
@@ -128,7 +160,22 @@ public final class Federation
         }
 
         Host peer = HOSTS.get(domain, Host::new);
-        peer.admit();
+        boolean probe = peer.admit();
+        try
+        {
+            return call(peer, domain, action);
+        }
+        finally
+        {
+            if(probe)
+            {
+                peer.endProbe();
+            }
+        }
+    }
+
+    private static <T> T call(Host peer, String domain, Function<SocialboxClient, T> action)
+    {
         RateLimiter.acquire("outbound/" + domain, Configuration.getFederationConfiguration().outboundPerMinute(), 60);
         try
         {
@@ -146,9 +193,11 @@ public final class Federation
 
         try
         {
+            // The second attempt keeps the slot, so it runs on a new session. The peer may have ended every one this server
+            // holds, and another slot's would be as dead
+            int slot = peer.slot();
             for(int attempt = 1; ; attempt++)
             {
-                int slot = peer.slot();
                 SocialboxClient client;
                 try
                 {
@@ -168,8 +217,6 @@ public final class Federation
                 }
                 catch(SocialboxException e)
                 {
-                    // A lost session or connection is replaced and tried once more; anything else passes through and
-                    // leaves the connection to the other calls
                     boolean lost = !client.isConnected() || e.is(StandardError.SESSION_NOT_FOUND) || e.is(StandardError.SESSION_EXPIRED);
                     if(lost)
                     {
@@ -180,7 +227,14 @@ public final class Federation
                         }
                     }
 
-                    if(lost || (e.isTransport() && unreachable(e)))
+                    if(lost)
+                    {
+                        peer.failed(e.getMessage());
+                        throw new SocialboxException(StandardError.SERVER_UNAVAILABLE, String.format("Lost the connection to %s: %s", domain, e.getMessage()),
+                                Map.of(SocialboxException.RETRY_AFTER, 1L), e);
+                    }
+
+                    if(e.isTransport() && unreachable(e))
                     {
                         peer.failed(e.getMessage());
                     }
@@ -243,7 +297,7 @@ public final class Federation
     /**
      * Issues a standing statement for one of this server's accounts, with its status and the head of its account log.
      * Asked for a session key, the status is SESSION_EXPIRED once this server no longer serves that session, and the
-     * request counts as use of the key if {@code policies.remote_activity_renews} is on (the session is in use on the
+     * request counts as use of the key if {@code accounts.remote_activity_renews} is on (the session is in use on the
      * server that asks).
      *
      * @param address The account.
@@ -263,7 +317,7 @@ public final class Federation
             {
                 status = StandingStatus.SESSION_EXPIRED;
             }
-            else if(Configuration.getPoliciesConfiguration().remoteActivityRenews())
+            else if(Configuration.getAccountsConfiguration().remoteActivityRenews())
             {
                 SessionKeyManager.touch(peer.uuid(), sessionKey);
             }
@@ -311,17 +365,24 @@ public final class Federation
     }
 
     /**
-     * Fetches and verifies a fresh standing statement from an account's home server.
+     * Fetches a standing for a session key where a slightly old answer will do, such as showing later whose key it was.
      *
      * @param address The account of another domain.
-     * @param sessionKey The session key to ask about, may be null.
+     * @param visit The visit of the session key.
      * @return The verified statement.
-     * @throws SocialboxException With STANDING_INVALID if the statement is not authentic or not about the account
-     *                            and session key.
      */
-    public static Standing fetchStanding(PeerAddress address, TypedKey sessionKey)
+    public static Standing fetchRecentStanding(PeerAddress address, Visit visit)
     {
-        return fetchStanding(address, sessionKey, false, AccountPinManager.getPin(address));
+        AccountPinManager.Pin pin = AccountPinManager.getPin(address);
+        return fetchStanding(address, visit, true, proof(pin));
+    }
+
+    /**
+     * Returns what shows an account's home server that this server knew it already: its account id, which no recovery changes.
+     */
+    private static AccountLogHead proof(AccountPinManager.Pin pin)
+    {
+        return pin == null ? null : new AccountLogHead(0, pin.accountId());
     }
 
     /**
@@ -329,15 +390,16 @@ public final class Federation
      * only a caller that tolerates a slightly old answer may reuse a recent one.
      *
      * @param address The account of another domain.
-     * @param sessionKey The session key to ask about, may be null.
+     * @param visit The visit of the session key to ask about, null to ask about the account alone.
      * @param recent Whether a standing fetched within {@code federation.standing_cache} will do. Never for anything
      *               that decides access, because revocations and new sessions must take effect at once.
-     * @param known The head this server pinned of the account, which shows its home server that this server knew it
+     * @param known What this server pinned of the account ({@link #proof}), which shows its home server that this server knew it
      *              already, may be null.
      * @return The verified statement.
      */
-    private static Standing fetchStanding(PeerAddress address, TypedKey sessionKey, boolean recent, AccountLogHead known)
+    private static Standing fetchStanding(PeerAddress address, Visit visit, boolean recent, AccountLogHead known)
     {
+        TypedKey sessionKey = visit == null ? null : visit.signer();
         String key = address + "|" + sessionKey;
         Standing cached = recent ? STANDINGS.getIfPresent(key) : null;
         if(cached != null && cached.expires() > System.currentTimeMillis() + 1_000)
@@ -362,14 +424,14 @@ public final class Federation
 
         try
         {
-            Standing standing = withExternal(address.domain(), client -> client.getStanding(address, sessionKey, null, known));
+            Standing standing = withExternal(address.domain(), client -> client.getStanding(address, sessionKey, null, known, visit));
             AccountVerifier.verifyStanding(standing, address, sessionKey, Configuration.getLimitsConfiguration().get(ProtocolConstant.MAX_CLOCK_SKEW),
                     trusted -> isTrustedHostKey(address.domain(), trusted));
             STANDINGS.put(key, standing);
             mine.complete(standing);
             return standing;
         }
-        catch(RuntimeException e)
+        catch(Throwable e)
         {
             mine.completeExceptionally(e);
             throw e;
@@ -414,12 +476,12 @@ public final class Federation
      * {@link #resolveRemoteAccount(PeerAddress)}.
      *
      * @param address The account of another domain.
-     * @param sessionKey The session key the standing is asked for, may be null.
+     * @param visit The visit of the session the standing is asked for, may be null.
      * @return The verified account.
      */
-    public static RemoteAccount resolveRemoteAccount(PeerAddress address, TypedKey sessionKey)
+    public static RemoteAccount resolveRemoteAccount(PeerAddress address, Visit visit)
     {
-        return resolveRemoteAccount(address, sessionKey, false);
+        return resolveRemoteAccount(address, visit, false);
     }
 
     /**
@@ -428,21 +490,23 @@ public final class Federation
      * state and standing.
      *
      * @param address the peer address of the remote account to resolve
-     * @param sessionKey the session key used to authenticate the account resolution request
+     * @param visit the visit of the session asked about, null for the account alone
      * @param recent whether the standing should be fetched with a preference or requirement for recent information
      * @return the resolved remote account containing the verified account state and fetched standing
      */
-    private static RemoteAccount resolveRemoteAccount(PeerAddress address, TypedKey sessionKey, boolean recent)
+    private static RemoteAccount resolveRemoteAccount(PeerAddress address, Visit visit, boolean recent)
     {
-        AccountLogHead pin = AccountPinManager.getPin(address);
-        Standing standing = fetchStanding(address, sessionKey, recent, pin);
+        TypedKey sessionKey = visit == null ? null : visit.signer();
+        AccountPinManager.Pin pinned = AccountPinManager.getPin(address);
+        Standing standing = fetchStanding(address, visit, recent, proof(pinned));
         if(standing.status() == StandingStatus.NOT_FOUND)
         {
             return new RemoteAccount(AccountState.empty(address), standing);
         }
 
         AccountState state = REMOTE_STATES.getIfPresent(address);
-        if(state == null || state.getSeq() > standing.logSeq())
+        // A cached log at the vouched seq with another hash is of an account that is gone, which replaying would keep
+        if(state == null || state.getSeq() > standing.logSeq() || (state.getSeq() == standing.logSeq() && !Arrays.equals(state.getHash(), standing.logHash())))
         {
             state = AccountState.empty(address);
         }
@@ -459,7 +523,7 @@ public final class Federation
             RateLimiter.acquire("replay/" + address.domain(), federation.replayPerMinute(), 60, (int) Math.min(Integer.MAX_VALUE, unverified));
         }
 
-        AccountVerifier.LogSource source = (peer, after) -> withExternal(peer.domain(), client -> client.getAccountLog(peer, after, null, pin, sessionKey));
+        AccountVerifier.LogSource source = (peer, after) -> withExternal(peer.domain(), client -> client.getAccountLog(peer, after, null, proof(pinned), sessionKey));
         try
         {
             state = AccountVerifier.replay(state, source, standing.logSeq(), null);
@@ -476,16 +540,35 @@ public final class Federation
 
         AccountVerifier.requireHeld(state, address);
         AccountVerifier.requireVouched(state, standing);
-        if(pin != null)
+        // Another account id is another account: the one pinned was deleted, not moved, and nothing it held here passes on
+        boolean replaced = pinned != null && !state.isEmpty() && !Arrays.equals(pinned.accountId(), state.getAccountId());
+        long now = System.currentTimeMillis();
+        AccountState verified = state;
+        if(pinned != null && !replaced)
         {
-            AccountVerifier.requireExtends(state, pin.seq(), pin.hash());
+            AccountVerifier.requireExtends(state, pinned.pins(), now, () -> withExternal(verified.getAddress().domain(), client -> client.getReceipts(verified.getAddress(), null,
+                    proof(pinned), sessionKey)), TransparencyHeads::agrees);
         }
 
         if(!state.isEmpty())
         {
-            if(pin == null || state.getHead().seq() > pin.seq() || !state.extendsHead(pin.seq(), pin.hash()))
+            if(replaced)
             {
-                AccountPinManager.setPin(address, state.getHead());
+                log.info("{} belongs to another account now; dropping what the earlier one held here", address);
+                forgetAddress(address);
+                AccountPinManager.replacePin(address, AccountPins.of(state, now), state.getAccountId());
+            }
+            else if(pinned == null)
+            {
+                AccountPinManager.setPin(address, AccountPins.of(state, now), state.getAccountId());
+            }
+            else if(!state.extendsHead(pinned.pins().head().seq(), pinned.pins().head().hash()))
+            {
+                AccountPinManager.replacePin(address, pinned.pins().advance(state, now), state.getAccountId());
+            }
+            else if(state.getSeq() > pinned.pins().head().seq())
+            {
+                AccountPinManager.setPin(address, pinned.pins().advance(state, now), state.getAccountId());
             }
 
             REMOTE_STATES.put(address, state);
@@ -500,12 +583,28 @@ public final class Federation
      *
      * @param address The user.
      * @param sessionKey The session's signing key.
+     * @param visit The visit the session came with.
      * @return The standing, whose expiry bounds how long the check holds.
-     * @throws SocialboxException With STANDING_INVALID or SESSION_NOT_ACTIVE otherwise.
+     * @throws SocialboxException With STANDING_INVALID or SESSION_NOT_ACTIVE otherwise,
+     *                            SESSION_EXPIRED if the visit is too old, or FORBIDDEN if this server blocked it.
      */
-    public static Standing requireRemoteSession(PeerAddress address, TypedKey sessionKey)
+    public static Standing requireRemoteSession(PeerAddress address, TypedKey sessionKey, Visit visit)
     {
-        RemoteAccount account = resolveRemoteAccount(address, sessionKey);
+        requireNotBlocked(address);
+        long now = System.currentTimeMillis();
+        if(visit != null && !visit.isUsable(now))
+        {
+            throw new SocialboxException(StandardError.SESSION_EXPIRED, "The visit of the session is too old to ask its home server");
+        }
+
+        if(visit == null || !visit.admits(address, sessionKey, ServerIdentity.getDomain(), now))
+        {
+            throw new SocialboxException(StandardError.STANDING_INVALID, "The session brought no visit for this server");
+        }
+
+        RemoteAccount account = resolveRemoteAccount(address, visit);
+        // Again, because its log now tells whether it is a blocked account that moved
+        requireNotBlocked(address);
         if(account.standing().status() == StandingStatus.SESSION_EXPIRED)
         {
             throw new SocialboxException(StandardError.SESSION_NOT_ACTIVE, String.format("%s no longer serves this session", address.domain()));
@@ -522,6 +621,63 @@ public final class Federation
         }
 
         return account.standing();
+    }
+
+    /**
+     * Refuses an account or server this server blocked.
+     *
+     * @param address The account, or {@code host@domain}.
+     * @throws SocialboxException With FORBIDDEN if it is blocked.
+     */
+    public static void requireNotBlocked(PeerAddress address)
+    {
+        if(ServerBlocks.isBlocked(address))
+        {
+            throw blocked(address);
+        }
+    }
+
+    /**
+     * Returns the error a blocked account or server is refused with.
+     *
+     * @param address The account, or {@code host@domain}.
+     * @return The error.
+     */
+    public static SocialboxException blocked(PeerAddress address)
+    {
+        return new SocialboxException(StandardError.FORBIDDEN, String.format("This server does not serve %s", address));
+    }
+
+    /**
+     * Returns the account log of another domain's account as far as this server verified it lately.
+     *
+     * @param address The account.
+     * @return The state, null if it was not verified lately.
+     */
+    public static AccountState getKnownState(PeerAddress address)
+    {
+        return REMOTE_STATES.getIfPresent(address);
+    }
+
+    /**
+     * Drops what this server holds for an address whose account is gone: erased here, or replaced by a new account at
+     * another domain (core section 5.2), so nothing given to the old account passes on to whoever holds the address
+     * next. Signed things, such as space logs and trust grants, are not dropped here. Wherever they are used, what they
+     * give an address is checked against the genesis of the account that holds it now.
+     *
+     * @param address The address.
+     */
+    public static void forgetAddress(PeerAddress address)
+    {
+        String name = address.toString();
+        DatabaseConnection.update("DELETE FROM chat_members WHERE address=?", name);
+        DatabaseConnection.update("DELETE FROM file_grants WHERE grantee_address=?", name);
+        DatabaseConnection.update("DELETE FROM board_watchers WHERE address=?", name);
+        DatabaseConnection.update("DELETE FROM notification_mutes WHERE address=?", name);
+        REMOTE_STATES.invalidate(address);
+        PeerResolver.forget(address);
+        ChatManager.forget(address);
+        Notifications.forget(address);
     }
 
     /**
@@ -572,8 +728,9 @@ public final class Federation
                     .server(domain)
                     .transports(SocialboxClient.preferenceStartingWith(TransportType.TCP))
                     .resolver(getResolver())
-                    .client(SERVER_CLIENT_NAME, SERVER_CLIENT_VERSION)
+                    .client(SERVER_CLIENT_NAME, SocialboxClient.DEFAULT_CLIENT_VERSION)
                     .connect();
+            CHANGED.invalidate(domain);
             log.info("Opened a host session with {} over {}", domain, client.getTransportType().getName());
             return client;
         }
@@ -584,17 +741,47 @@ public final class Federation
         }
         catch(CryptographyException | VerificationException | IllegalArgumentException e)
         {
+            if(e instanceof VerificationException changed && changed.is(VerificationException.Reason.HOST_KEY_CHANGED))
+            {
+                CHANGED.put(domain, true);
+                log.warn("{} publishes new host keys that none of its known keys endorses. If its server started over, accept them with: trust-host-keys {} {}",
+                        domain, domain, String.join(" ", changed.getPresentedKeys().stream().map(HostKeyFingerprint::toString).toList()));
+            }
+
             throw new SocialboxException(StandardError.RESOLUTION_FAILED, String.format("%s could not be verified: %s", domain, e.getMessage()), e);
         }
+    }
+
+    /**
+     * Returns the connection a call takes, which is the one whose turn it is or the next open one after it.
+     *
+     * @param wanted The connection whose turn it is.
+     * @param count How many there are.
+     * @param open Whether a connection is open.
+     * @return The connection, the one whose turn it is if none is open.
+     */
+    static int chooseSlot(int wanted, int count, IntPredicate open)
+    {
+        for(int offset = 0; offset < count; offset++)
+        {
+            int slot = (wanted + offset) % count;
+            if(open.test(slot))
+            {
+                return slot;
+            }
+        }
+
+        return wanted;
     }
 
     /**
      * This server's channel to one other server, with a few host sessions used in turn, a bound on calls in flight,
      * and a circuit breaker.
      */
-    private static final class Host
+    static final class Host
     {
         private static final int BREAKER_THRESHOLD = 5;
+        private static final long OPEN_PAUSE = 10_000L;
 
         private final String domain;
         private final SocialboxClient[] clients;
@@ -605,6 +792,8 @@ public final class Federation
         private long openUntil;
         private boolean probing;
         private String lastFailure;
+        private long openNotBefore;
+        private boolean closed;
 
         Host(String domain)
         {
@@ -616,12 +805,17 @@ public final class Federation
             this.next = new AtomicInteger();
         }
 
-        synchronized void admit()
+        /**
+         * Lets a call through, or refuses it while the breaker is open.
+         *
+         * @return True if the call is the probe of an open breaker, which must end with {@link #endProbe()}.
+         */
+        synchronized boolean admit()
         {
             long now = System.currentTimeMillis();
             if(this.openUntil == 0)
             {
-                return;
+                return false;
             }
 
             if(this.openUntil > now || this.probing)
@@ -632,10 +826,25 @@ public final class Federation
             }
 
             this.probing = true;
+            return true;
+        }
+
+        /**
+         * Lets the next call probe. A probe may end without an outcome, refused by this server's own limits before it
+         * reached the peer.
+         */
+        synchronized void endProbe()
+        {
+            this.probing = false;
         }
 
         synchronized void succeeded()
         {
+            if(this.openUntil != 0)
+            {
+                log.info("{} answers again", this.domain);
+            }
+
             this.failures = 0;
             this.openUntil = 0;
             this.probing = false;
@@ -650,13 +859,68 @@ public final class Federation
             {
                 long wait = Math.min(60_000L, 1_000L << Math.min(6, this.failures - BREAKER_THRESHOLD));
                 this.openUntil = System.currentTimeMillis() + wait;
-                log.warn("{} keeps failing ({}); calls to it pause for {} ms", this.domain, reason, wait);
+                // Warned about once, when the pause starts, and not again with every probe that fails
+                log.atLevel(this.failures == BREAKER_THRESHOLD ? Level.WARN : Level.DEBUG)
+                        .log("{} keeps failing ({}); calls to it pause for {} ms", this.domain, reason, wait);
             }
         }
 
+        /**
+         * Returns the connection to call on. Connections take turns, and one that is not open yet is opened in the
+         * background while an open one takes its turn.
+         */
         int slot()
         {
-            return Math.floorMod(this.next.getAndIncrement(), this.clients.length);
+            int wanted = Math.floorMod(this.next.getAndIncrement(), this.clients.length);
+            int chosen;
+            boolean open = false;
+            synchronized(this)
+            {
+                chosen = chooseSlot(wanted, this.clients.length, slot -> this.clients[slot] != null && this.clients[slot].isConnected());
+                if(chosen != wanted && this.connecting[wanted] == null && System.currentTimeMillis() >= this.openNotBefore)
+                {
+                    // Held off until the attempt ends, so one attempt runs at a time
+                    this.openNotBefore = Long.MAX_VALUE;
+                    open = true;
+                }
+            }
+
+            if(open)
+            {
+                Thread.ofVirtual().name("socialbox-federation-open").start(() -> this.open(wanted));
+            }
+
+            return chosen;
+        }
+
+        /**
+         * Opens a connection in the background. A failure is not counted against the peer, whose other connections
+         * work, and holds off the next attempt for a while.
+         */
+        private void open(int slot)
+        {
+            long notBefore = 0;
+            try
+            {
+                this.client(slot);
+            }
+            catch(RuntimeException e)
+            {
+                notBefore = System.currentTimeMillis() + OPEN_PAUSE;
+                log.debug("Could not open another connection to {}", this.domain, e);
+            }
+
+            boolean late;
+            synchronized(this)
+            {
+                this.openNotBefore = notBefore;
+                late = this.closed;
+            }
+
+            if(late)
+            {
+                this.close();
+            }
         }
 
         SocialboxClient client(int slot)
@@ -722,7 +986,7 @@ public final class Federation
                 future.complete(client);
                 return client;
             }
-            catch(RuntimeException e)
+            catch(Throwable e)
             {
                 future.completeExceptionally(e);
                 throw e;
@@ -756,6 +1020,7 @@ public final class Federation
             SocialboxClient[] open;
             synchronized(this)
             {
+                this.closed = true;
                 open = this.clients.clone();
                 Arrays.fill(this.clients, null);
             }
