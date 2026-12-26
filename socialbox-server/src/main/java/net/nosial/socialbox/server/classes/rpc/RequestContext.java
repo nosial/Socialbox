@@ -5,6 +5,7 @@ import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.server.classes.ServerIdentity;
 import net.nosial.socialbox.server.classes.managers.AccountManager;
 import net.nosial.socialbox.server.interfaces.ConnectionInterface;
 import net.nosial.socialbox.server.objects.AccountRow;
@@ -120,6 +121,16 @@ public final class RequestContext
     public boolean isHost()
     {
         return this.session.isHost();
+    }
+
+    /**
+     * Returns whether the caller is another server, not this server's operator.
+     *
+     * @return True for sessions of other servers.
+     */
+    public boolean isRemoteHost()
+    {
+        return this.isHost() && !ServerIdentity.isLocal(this.session.getAddress());
     }
 
     /**
