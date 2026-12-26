@@ -5,12 +5,14 @@ import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.enums.bots.BotFeature;
 import net.nosial.socialbox.interfaces.MethodParametersInterface;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.bots.BotCommand;
 import net.nosial.socialbox.objects.bots.BotCreated;
 import net.nosial.socialbox.objects.bots.BotInfo;
 import net.nosial.socialbox.objects.bots.BotKey;
 import net.nosial.socialbox.objects.bots.BotProfile;
+import net.nosial.socialbox.objects.bots.BotRequirements;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 
 import java.util.List;
@@ -102,6 +104,22 @@ public final class BotsMethods
     public record BotsUpdate(@Param("bot") PeerAddress bot,
                              @Param(value = "features", maxItems = 64) List<BotFeature> features)
             implements MethodParametersInterface<BotInfo>
+    {
+    }
+
+    /**
+     * The parameters of {@code botsSetRequirements}.
+     */
+    public record BotsSetRequirements(@Param("bot") PeerAddress bot,
+                                      @Param("requirements") BotRequirements requirements)
+            implements MethodParametersInterface<BotProfile>
+    {
+    }
+
+    /**
+     * The parameters of {@code botsPutPicture}.
+     */
+    public record BotsPutPicture(@Param("image") byte[] image) implements MethodParametersInterface<Picture>
     {
     }
 }
