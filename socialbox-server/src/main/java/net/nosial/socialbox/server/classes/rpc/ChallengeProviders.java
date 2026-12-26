@@ -48,10 +48,10 @@ public final class ChallengeProviders
      */
     public static Challenge describe(SessionRow session, SessionFlag flag)
     {
-        Map<String, Object> parameters = flag.getField() == null ? Map.of() : Map.of("field", flag.getField().getName());
+        Map<String, Object> parameters = flag.getField() != null ? Map.of("field", flag.getField().getName()) :
+                flag.isExtension() ? Map.of("flag", flag.getName()) : Map.of();
         Integer length = flag.getInputType() == InputType.OTP ? Totp.DIGITS : null;
-        ChallengeInput input = new ChallengeInput(flag.getInputType(), flag.getParameter(), flag.getLabel(), flag.getDescription(),
-                length, null, null);
+        ChallengeInput input = new ChallengeInput(flag.getInputType(), flag.getParameter(), length, null, null);
         return new Challenge(flag, flag.getMethod() == null ? null : flag.getMethod().getName(), parameters, false, input);
     }
 }
