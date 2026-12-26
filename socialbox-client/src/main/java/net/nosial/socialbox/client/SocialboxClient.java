@@ -1,25 +1,30 @@
 package net.nosial.socialbox.client;
 
+import java.util.function.Supplier;
+import net.nosial.socialbox.client.objects.KeptAccount;
 import net.nosial.socialbox.classes.rpc.RpcState;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpMapper;
 import net.nosial.socialbox.classes.encoding.capnp.CapnpStruct;
 import net.nosial.socialbox.classes.encoding.capnp.StructSchema;
 import net.nosial.socialbox.classes.rpc.RpcMethods;
-import net.nosial.socialbox.classes.encoding.Capnp;
 import net.nosial.socialbox.objects.rpc.CapabilityIndex;
+import net.nosial.socialbox.interfaces.CodedEnumInterface;
 import net.nosial.socialbox.interfaces.NamedEnumInterface;
 import com.fasterxml.jackson.core.type.TypeReference;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.AccountVerifier;
 import net.nosial.socialbox.classes.UpdateStreams;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.cryptography.PasswordAuthenticator;
 import net.nosial.socialbox.classes.cryptography.ProofOfWork;
 import net.nosial.socialbox.classes.cryptography.SyncCryptography;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
+import net.nosial.socialbox.client.abstracts.AbstractSpaceMethods;
 import net.nosial.socialbox.objects.methods.CoreMethods;
 import net.nosial.socialbox.client.abstracts.AbstractStreamingTransport;
+import net.nosial.socialbox.client.classes.DeviceLink;
 import net.nosial.socialbox.client.classes.KeyRing;
 import net.nosial.socialbox.client.classes.LocalHistory;
 import net.nosial.socialbox.client.classes.Outbox;
@@ -34,6 +39,7 @@ import net.nosial.socialbox.client.interfaces.UpdateListenerInterface;
 import net.nosial.socialbox.client.methods.ArchiveMethods;
 import net.nosial.socialbox.client.methods.BoardsMethods;
 import net.nosial.socialbox.client.methods.BotsMethods;
+import net.nosial.socialbox.client.methods.InvitationsMethods;
 import net.nosial.socialbox.client.methods.ManagementMethods;
 import net.nosial.socialbox.client.methods.P2pMethods;
 import net.nosial.socialbox.client.methods.ChatsMethods;
@@ -52,7 +58,9 @@ import net.nosial.socialbox.client.methods.SyncMethods;
 import net.nosial.socialbox.client.methods.ReportsMethods;
 import net.nosial.socialbox.client.methods.UpdatesMethods;
 import net.nosial.socialbox.client.methods.VerificationMethods;
+import net.nosial.socialbox.client.objects.AcceptedHostKeys;
 import net.nosial.socialbox.client.objects.IdentityFile;
+import net.nosial.socialbox.client.objects.LinkedAccount;
 import net.nosial.socialbox.client.objects.ResolvedServer;
 import net.nosial.socialbox.client.objects.SessionFile;
 import net.nosial.socialbox.client.objects.SessionIdentity;
@@ -60,6 +68,7 @@ import net.nosial.socialbox.client.transports.HttpTransport;
 import net.nosial.socialbox.client.transports.Transports;
 import net.nosial.socialbox.enums.CleanupScope;
 import net.nosial.socialbox.enums.Encoding;
+import net.nosial.socialbox.enums.EnvelopeType;
 import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.InputType;
 import net.nosial.socialbox.enums.ProtocolConstant;
@@ -85,8 +94,10 @@ import net.nosial.socialbox.objects.UsageEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountSession;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountLogPage;
+import net.nosial.socialbox.objects.accounts.AccountPins;
+import net.nosial.socialbox.objects.transparency.TransparencyProof;
 import net.nosial.socialbox.objects.contacts.ReachPass;
-import net.nosial.socialbox.objects.contacts.ReachSettings;
 import net.nosial.socialbox.objects.accounts.AccountState;
 import net.nosial.socialbox.objects.accounts.Generation;
 import net.nosial.socialbox.objects.accounts.Heartbeat;
@@ -96,10 +107,12 @@ import net.nosial.socialbox.objects.cryptography.KeyExchangeKeyPair;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.portable.AuthorProof;
+import net.nosial.socialbox.objects.protocol.ClientFinish;
 import net.nosial.socialbox.objects.protocol.ClientHello;
 import net.nosial.socialbox.objects.protocol.Envelope;
+import net.nosial.socialbox.objects.protocol.FinishResult;
 import net.nosial.socialbox.objects.protocol.SealedEnvelope;
-import net.nosial.socialbox.objects.protocol.SessionKeys;
+import net.nosial.socialbox.objects.protocol.Visit;
 import net.nosial.socialbox.objects.server.DnsRecord;
 import net.nosial.socialbox.objects.server.HostKeyFingerprint;
 import net.nosial.socialbox.objects.server.ServerHello;
@@ -110,11 +123,14 @@ import net.nosial.socialbox.objects.updates.UpdatePage;
 import net.nosial.socialbox.objects.updates.UpdatePush;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -125,11 +141,15 @@ import java.util.List;
 import java.util.UUID;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -138,36 +158,52 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.Semaphore;
 
 public final class SocialboxClient implements AutoCloseable
 {
     public static final String DEFAULT_CLIENT_NAME = "Socialbox Java Client";
-    public static final String DEFAULT_CLIENT_VERSION = "1.0.0";
+    public static final String DEFAULT_CLIENT_VERSION = buildVersion();
     public static final long DEFAULT_TIMEOUT = 30_000L;
+    private static final long OWN_STANDING_TTL = 5 * 60_000;
     public static final long KEEPALIVE_INTERVAL = 45_000L;
     private static final ReachPass EMPTY_PASS = new ReachPass(null, null, null, null);
     private static final int MAX_SENDS = 3;
+    private static final long MIN_SESSION_LIFETIME = 3L * 86_400_000;
     private static final int MAX_RESTARTS = 10;
     private static final long ACK_DELAY = 1_000L;
+    private static final int ACK_PAGES = 4;
+    private static final long ACK_PAUSE = 250L;
+    private static final long CALL_PATIENCE = 5_000L;
+    private static final long INFORMATION_FRESHNESS = 600_000L;
     private static final long OWN_STATE_FRESHNESS = 5_000L;
+    private static final long OFFLINE_RETRY = 10_000L;
     private static final long REFILL_WINDOW = 12L * 3600 * 1000;
-    private static final String OWN_LOG = "account-log";
+    private static final long SPACE_HEADS_TIMEOUT = 20_000L;
     private static final long OWN_PROOF_INTERVAL = 300_000L;
+    private static final long RENEW_INTERVAL = 60_000L;
+    private static final long PROOF_PAUSE = 300_000L;
     public static final int DEFAULT_INBOX_WINDOW = 10_000;
 
     private final ServerResolver resolver;
     private final String domain;
     private final PeerAddress address;
     private final PeerAddress origin;
-    // Devices of one account append to its log at once (a fresh sign-in each), so a stale head is retried a few times
     private static final int LOG_ATTEMPTS = 8;
+    private static final long GENERATION_LIFETIME = 14L * 24 * 60 * 60 * 1000;
+    private static final int MAX_BOX_KEYS = 10;
     private final List<TransportType> transports;
     private final SigningKeyPair identityKeyPair;
-    private final KeyExchangeKeyPair encryptionKeyPair;
+    private volatile List<KeyExchangeKeyPair> boxKeys;
+    private volatile KeyExchangeKeyPair pendingBoxKey;
+    private volatile boolean pendingExported;
+    private volatile Map<TypedKey, TypedKey> publishedBoxKeys = Map.of();
     private volatile IdentityFile identity;
     private final KeyRing keyRing;
     private final Object ownLock = new Object();
     private volatile AccountState ownState;
+    private volatile OwnStanding ownStanding;
     private final ArrayDeque<Long> refills = new ArrayDeque<>();
     private UUID refillSession;
     private long refillUsed = -1;
@@ -176,6 +212,7 @@ public final class SocialboxClient implements AutoCloseable
     private volatile List<AccountLogEntry> importLog;
     private volatile long ownFetched;
     private volatile long ownProved;
+    private String keptAccount;
     private final Map<String, Long> syncHeads;
     private final String clientName;
     private final String clientVersion;
@@ -183,6 +220,9 @@ public final class SocialboxClient implements AutoCloseable
     private final Object sendLock = new Object();
     private final Map<FunctionSet, RpcState.Ref> functionSets = new ConcurrentHashMap<>();
     private final AtomicBoolean flushScheduled = new AtomicBoolean();
+    private final AtomicBoolean ackScheduled = new AtomicBoolean();
+    private final AtomicInteger pagesDone = new AtomicInteger();
+    private final Semaphore pingNow = new Semaphore(0);
     private final Receiver receiver = new Receiver();
     private final UpdateListener updateListener = new UpdateListener();
     private final ExecutorService pages = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("socialbox-pages").factory());
@@ -192,6 +232,7 @@ public final class SocialboxClient implements AutoCloseable
     private volatile CompletableFuture<SealedEnvelope> finishing;
     private final List<UpdateListenerInterface> updateListeners;
     private final Map<String, SocialboxClient> remoteClients;
+    private final Map<String, Long> startedOver = new ConcurrentHashMap<>();
     private final Map<String, Object> remoteLocks;
     private final DocumentsMethods documents;
     private final SettingsMethods settings;
@@ -210,6 +251,7 @@ public final class SocialboxClient implements AutoCloseable
     private final NotificationsMethods notifications;
     private final BotsMethods bots;
     private final ManagementMethods management;
+    private final InvitationsMethods invitations;
     private final P2pMethods p2p;
     private final HostMethods host;
     private final LinksMethods links;
@@ -220,9 +262,15 @@ public final class SocialboxClient implements AutoCloseable
     private volatile TransportType transportType;
     private volatile TransportInterface transport;
     private volatile ResolvedServer server;
+    private volatile long informationAt;
+    private volatile long lastAck;
     private volatile Session session;
     private volatile SessionInfo sessionInformation;
-    private volatile AccountLogHead logHead;
+    private volatile AccountPins logPins;
+    private final List<TransparencyProof> ownReceipts = new ArrayList<>();
+    private volatile TypedKey recoveryKey;
+    private volatile List<TransparencyProof> importReceipts = List.of();
+    private boolean importing;
     private volatile SocialboxClient proxy;
     private volatile ProxyTunnel tunnel;
     private volatile boolean proxyRemote;
@@ -231,15 +279,24 @@ public final class SocialboxClient implements AutoCloseable
     private volatile LocalHistory history;
     private volatile long reconnectNotBefore;
     private volatile int reconnectFailures;
+    private final AtomicBoolean reconnecting = new AtomicBoolean();
+    private volatile long offlineUntil;
+    private volatile UUID resumes;
+    private volatile SocialboxException refusal;
+    private volatile boolean keysRefused;
+    private volatile long renewNotBefore;
+    private volatile long provenUntil;
+    private final Set<Object> holds = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
     private volatile Thread keepalive;
+    private volatile byte[] linkedPasswordKey;
 
     /**
      * Creates a client; use {@link #builder()} or {@link #restore(SessionFile, ServerResolver)}.
      */
     private SocialboxClient(ServerResolver resolver, String domain, PeerAddress address, List<TransportType> transports,
-                            SigningKeyPair identityKeyPair, KeyExchangeKeyPair encryptionKeyPair, IdentityFile identity,
-                            List<byte[]> rootSecrets, List<byte[]> archiveKeys, Map<String, Long> syncHeads, AccountLogHead logHead, String clientName,
+                            SigningKeyPair identityKeyPair, List<KeyExchangeKeyPair> boxKeys, IdentityFile identity,
+                            List<byte[]> rootSecrets, List<byte[]> archiveKeys, Map<Long, byte[]> vaults, Map<String, Long> syncHeads, AccountPins logPins, String clientName,
                             String clientVersion, PeerAddress origin)
     {
         this.resolver = resolver;
@@ -249,11 +306,11 @@ public final class SocialboxClient implements AutoCloseable
         this.transports = List.copyOf(transports);
         this.transportType = this.transports.getFirst();
         this.identityKeyPair = identityKeyPair;
-        this.encryptionKeyPair = encryptionKeyPair;
+        this.boxKeys = List.copyOf(boxKeys);
         this.identity = identity;
-        this.keyRing = new KeyRing(this.origin, rootSecrets, archiveKeys);
+        this.keyRing = new KeyRing(this.origin, rootSecrets, archiveKeys, vaults);
         this.syncHeads = new ConcurrentHashMap<>(syncHeads == null ? Map.of() : syncHeads);
-        this.logHead = logHead;
+        this.logPins = logPins;
         this.clientName = clientName;
         this.clientVersion = clientVersion;
         this.updateListeners = new CopyOnWriteArrayList<>();
@@ -275,6 +332,7 @@ public final class SocialboxClient implements AutoCloseable
         this.notifications = new NotificationsMethods(this);
         this.bots = new BotsMethods(this);
         this.management = new ManagementMethods(this);
+        this.invitations = new InvitationsMethods(this);
         this.p2p = new P2pMethods(this);
         this.host = new HostMethods(this);
         this.links = new LinksMethods(this);
@@ -283,6 +341,30 @@ public final class SocialboxClient implements AutoCloseable
         this.boards.registerCommands(this.notifications);
         this.chats = new ChatsMethods(this);
         this.chats.registerCommands(this.notifications);
+    }
+
+    static
+    {
+        Cryptography.selfTest();
+    }
+
+    /**
+     * Returns the version of this client.
+     *
+     * @return The version.
+     */
+    private static String buildVersion()
+    {
+        try(InputStream file = SocialboxClient.class.getResourceAsStream("/socialbox-client.properties"))
+        {
+            Properties properties = new Properties();
+            properties.load(file);
+            return properties.getProperty("version");
+        }
+        catch(IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
@@ -296,8 +378,7 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Continues an exported session. The server is resolved and verified again, and the session is checked
-     * with {@code sessionsGetState}.
+     * Continues an exported session. The server is resolved and verified again, and the session is renewed.
      *
      * @param file The session file.
      * @param resolver The resolver, null for the default resolver.
@@ -306,31 +387,11 @@ public final class SocialboxClient implements AutoCloseable
      */
     public static SocialboxClient restore(SessionFile file, ServerResolver resolver)
     {
-        SigningKeyPair identity = file.identityKey() == null ? null : SigningKeyPair.fromPrivateString(file.identityKey());
-        KeyExchangeKeyPair encryption = file.encryptionKey() == null ? null : KeyExchangeKeyPair.fromPrivateString(file.encryptionKey());
-        SocialboxClient client = new SocialboxClient(resolver == null ? ServerResolver.getDefault() : resolver, file.domain(), file.address(),
-                List.of(file.transport()), identity, encryption, null, file.rootSecrets(), file.archiveKeys(), file.syncHeads(), file.logHead(), file.clientName(),
-                file.clientVersion(), file.origin());
+        SocialboxClient client = fromFile(file, resolver);
         try
         {
             client.openTransport();
-            // Skip past the replay window in case the exporting client kept using the session after the export
-            int replayWindow = (int) ProtocolConstant.REPLAY_WINDOW.getValue();
-            client.session = new Session(file.sessionUuid(), new SessionKeys(file.clientToServerKey(), file.serverToClientKey()), identity,
-                    file.seq() + 2L * replayWindow, replayWindow, ProtocolConstant.MAX_CLOCK_SKEW.getValue());
-            try
-            {
-                client.getSessionState();
-            }
-            catch(RpcException e)
-            {
-                if(e.getError() != StandardError.REPLAY_DETECTED)
-                {
-                    throw e;
-                }
-
-                client.getSessionState();
-            }
+            client.renew();
             client.startKeepalive();
         }
         catch(RuntimeException e)
@@ -339,6 +400,100 @@ public final class SocialboxClient implements AutoCloseable
             throw e;
         }
 
+        return client;
+    }
+
+    /**
+     * Continues an exported session on this device's own copy of the account, without waiting for the server. The history opens and
+     * everything in it can be read at once. The connection is opened in the background and again whenever it can be, and until
+     * then changes fail with {@code SERVER_UNAVAILABLE}. The session file has to hold the root secrets.
+     *
+     * @param file The session file.
+     * @param history The directory of the account's local history.
+     * @param resolver The resolver, null for the default resolver.
+     * @return The client, whose history is open.
+     * @throws IOException If the directory cannot be used.
+     */
+    public static SocialboxClient open(SessionFile file, Path history, ServerResolver resolver) throws IOException
+    {
+        SocialboxClient client = fromFile(file, resolver);
+        try
+        {
+            client.openHistory(history);
+        }
+        catch(IOException | RuntimeException e)
+        {
+            client.close();
+            throw e;
+        }
+
+        client.reconnectSoon();
+        client.startKeepalive();
+        return client;
+    }
+
+    /**
+     * Opens a device's own copy of an account with nothing but the identity file, for when the server and the session file are
+     * gone, or the server shuts the account out. It reads everything the history holds and never connects. The account goes on
+     * at another server with {@link MovingMethods#moveTo}.
+     *
+     * @param identity The account's identity.
+     * @param history The directory of the account's local history.
+     * @param resolver The resolver, null for the default resolver.
+     * @return The client, whose history is open.
+     * @throws IOException If the directory cannot be used.
+     * @throws CryptographyException If the history is not of this account, or the identity file is not its current one.
+     */
+    public static SocialboxClient open(IdentityFile identity, Path history, ServerResolver resolver) throws IOException
+    {
+        KeptAccount kept = LocalHistory.loadAccount(history);
+        if(kept == null || kept.box() == null || kept.entries() == null || kept.entries().isEmpty())
+        {
+            throw new CryptographyException("This directory holds no account the identity file could open");
+        }
+
+        AccountState state = AccountState.replay(kept.entries().getFirst().address(), kept.entries());
+        if(!identity.accountKeyPair().publicKey().equals(state.getAccountKey()))
+        {
+            throw new CryptographyException("The history is not of this account, or its account key was changed since the identity file was exported");
+        }
+
+        SyncCryptography.OpenedBox opened = SyncCryptography.openKeyBox(state, kept.box(), identity.accountKexKeyPair());
+        PeerAddress address = state.getAddress();
+        SessionIdentity session = SessionIdentity.generate(address);
+        SocialboxClient client = new SocialboxClient(resolver == null ? ServerResolver.getDefault() : resolver, address.domain(), address, List.of(TransportType.TCP),
+                session.signingKeyPair(), List.of(session.kexKeyPair()), identity, opened.roots(), null, Map.of(kept.box().generation(), opened.vault()), null,
+                AccountPins.of(identity.logHead(), System.currentTimeMillis()), DEFAULT_CLIENT_NAME, DEFAULT_CLIENT_VERSION, state.getOrigin());
+        try
+        {
+            client.openHistory(history);
+        }
+        catch(IOException | RuntimeException e)
+        {
+            client.close();
+            throw e;
+        }
+
+        return client;
+    }
+
+    /**
+     * Returns the client of a session file, not connected yet.
+     */
+    private static SocialboxClient fromFile(SessionFile file, ServerResolver resolver)
+    {
+        SigningKeyPair identity = file.identityKey() == null ? null : SigningKeyPair.fromPrivateString(file.identityKey());
+        List<KeyExchangeKeyPair> boxKeys = new ArrayList<>();
+        if(file.encryptionKey() != null)
+        {
+            boxKeys.add(KeyExchangeKeyPair.fromPrivateString(file.encryptionKey()));
+            (file.boxKeys() == null ? List.<String>of() : file.boxKeys()).forEach(key -> boxKeys.add(KeyExchangeKeyPair.fromPrivateString(key)));
+        }
+
+        SocialboxClient client = new SocialboxClient(resolver == null ? ServerResolver.getDefault() : resolver, file.domain(), file.address(),
+                List.of(file.transport()), identity, boxKeys, null, file.rootSecrets(), file.archiveKeys(), file.vaults(), file.syncHeads(), file.logPins(), file.clientName(),
+                file.clientVersion(), file.origin());
+        client.resumes = file.sessionUuid();
         return client;
     }
 
@@ -365,7 +520,7 @@ public final class SocialboxClient implements AutoCloseable
         try
         {
             this.openTransport();
-            this.handshake();
+            this.handshake(null);
             this.startKeepalive();
         }
         catch(RuntimeException e)
@@ -387,14 +542,15 @@ public final class SocialboxClient implements AutoCloseable
         DnsRecord record = this.resolver.resolveRecord(this.domain);
         record.crypto().requireSupported();
         SocialboxException last = null;
-        this.tunnel = this.proxy == null ? null : new ProxyTunnel(this.proxy, this.domain, this.identity == null);
+        this.tunnel = this.proxy == null ? null : new ProxyTunnel(this.proxy, this.domain, () -> this.resolver.resolveRecord(this.domain), this.identity == null);
         for(TransportType type : this.tunnel == null ? this.transports : List.of(TransportType.HTTP))
         {
             TransportInterface candidate = null;
             try
             {
                 candidate = this.tunnel != null ? new HttpTransport(record.getEndpoint(type), this.tunnel) : Transports.open(type, record.getEndpoint(type));
-                ServerInfo information = candidate.getInformation();
+                boolean known = this.knowsServer(type, record, candidate);
+                ServerInfo information = known ? this.server.information() : candidate.getInformation();
                 this.resolver.verify(this.domain, record, information);
                 if(information.transports() != null && !information.transports().contains(type))
                 {
@@ -404,12 +560,16 @@ public final class SocialboxClient implements AutoCloseable
                 this.transport = candidate;
                 this.transportType = type;
                 this.server = new ResolvedServer(this.domain, record, information);
-                if(candidate instanceof AbstractStreamingTransport streaming)
+                candidate.setListener(this.receiver);
+                if(known)
                 {
-                    streaming.setMaxFrameSize((int) information.getProperty(ServerProperty.MAX_FRAME_SIZE));
+                    this.refreshInformation((AbstractStreamingTransport) candidate, record);
+                }
+                else
+                {
+                    this.informationAt = System.currentTimeMillis();
                 }
 
-                candidate.setListener(this.receiver);
                 return;
             }
             catch(SocialboxException e)
@@ -419,7 +579,8 @@ public final class SocialboxClient implements AutoCloseable
                     candidate.close();
                 }
 
-                if(e.getError() != StandardError.TRANSPORT_DISABLED)
+                // A network that blocks UDP fails HTTP/3 alone, so the next transport is tried then too
+                if(e.getError() != StandardError.TRANSPORT_DISABLED && !(type == TransportType.HTTP3 && e.getCause() instanceof IOException))
                 {
                     throw e;
                 }
@@ -428,6 +589,7 @@ public final class SocialboxClient implements AutoCloseable
             }
             catch(RuntimeException e)
             {
+                this.informationAt = 0;
                 if(candidate != null)
                 {
                     candidate.close();
@@ -437,21 +599,76 @@ public final class SocialboxClient implements AutoCloseable
             }
         }
 
+        if(last != null && last.getError() != StandardError.TRANSPORT_DISABLED)
+        {
+            throw last;
+        }
+
         throw new TransportException(last == null ? "No transport to try" : last.getMessage(), last);
     }
 
     /**
-     * Performs the handshake. It sends the hello, checks the host key and the transcript signature, derives the keys
-     * and sends the FINISH that proves possession of the identity key.
+     * Returns whether a connection is opened again to a server whose information was fetched a moment ago, over the same
+     * transport and DNS record. Using it again saves a round trip. A server that never answered on the last connection
+     * is asked first, so one that only accepts connections still backs off.
+     *
+     * @param type The transport type.
+     * @param record The DNS record.
+     * @param candidate The transport that would be used.
+     * @return Whether the server is known and the transport can be used again.
      */
-    private void handshake()
+    private boolean knowsServer(TransportType type, DnsRecord record, TransportInterface candidate)
+    {
+        ResolvedServer known = this.server;
+        return known != null && candidate instanceof AbstractStreamingTransport && type == this.transportType && record.equals(known.record()) &&
+                System.currentTimeMillis() - this.informationAt < INFORMATION_FRESHNESS &&
+                this.transport instanceof AbstractStreamingTransport last && last.isAnswered();
+    }
+
+    /**
+     * Fetches the server's information again without holding up the connection, since the server may have restarted
+     * with other settings. Information that does not verify closes the connection.
+     *
+     * @param carrier The transport that is used to fetch the information.
+     * @param record The DNS record that was used to open the transport.
+     */
+    private void refreshInformation(AbstractStreamingTransport carrier, DnsRecord record)
+    {
+        Thread.ofVirtual().name("socialbox-information").start(() ->
+        {
+            try
+            {
+                ServerInfo information = carrier.getInformation();
+                this.resolver.verify(this.domain, record, information);
+                if(this.transport == carrier)
+                {
+                    this.server = new ResolvedServer(this.domain, record, information);
+                    this.informationAt = System.currentTimeMillis();
+                }
+            }
+            catch(VerificationException e)
+            {
+                this.informationAt = 0;
+                carrier.close();
+            }
+            catch(RuntimeException ignored)
+            {
+                // The connection failed, which its calls find out themselves
+            }
+        });
+    }
+
+    /**
+     * Performs the handshake. It sends the hello, checks the host key and the transcript signature, derives the keys
+     * and sends the FINISH that says who the session is and proves it.
+     *
+     * @param renews The session to continue, null to open a new one.
+     */
+    private void handshake(UUID renews)
     {
         DnsRecord record = this.server.record();
         KeyExchangeKeyPair ephemeral = KeyExchangeKeyPair.generate();
-        ClientHello clientHello = new ClientHello(Protocol.VERSION, record.crypto(), ephemeral.publicKey(), this.address,
-                this.identityKeyPair == null ? null : this.identityKeyPair.publicKey(), this.identity == null ? null : this.identity.genesis(),
-                this.domain, this.clientName,
-                this.clientVersion);
+        ClientHello clientHello = new ClientHello(Protocol.VERSION, record.crypto(), ephemeral.publicKey(), this.domain);
 
         ServerHello serverHello = this.transport.hello(clientHello);
         if(serverHello == null || !ServerResolver.isActiveKey(record, serverHello.hostKey()) ||
@@ -462,17 +679,25 @@ public final class SocialboxClient implements AutoCloseable
                     this.domain));
         }
 
-        Session.Established established = Session.establish(clientHello, serverHello, ephemeral, this.identityKeyPair,
-                (int) ProtocolConstant.REPLAY_WINDOW.getValue(), ProtocolConstant.MAX_CLOCK_SKEW.getValue());
-        SealedEnvelope finish = established.session().sealFinish(established.transcript());
+        Session.Established established = Session.establish(clientHello, serverHello, ephemeral,
+                ProtocolConstant.REPLAY_WINDOW.getInt(), ProtocolConstant.MAX_CLOCK_SKEW.getValue());
+        IdentityFile shown = renews == null ? this.identity : null;
+        SealedEnvelope finish = established.session().sealFinish(established.transcript(), new ClientFinish(this.address,
+                this.identityKeyPair == null ? null : this.identityKeyPair.publicKey(), shown == null ? null : shown.genesis(), renews, this.visit(), this.clientName,
+                this.clientVersion, null, null), this.identityKeyPair, shown == null ? null : shown.accountKeyPair());
         CompletableFuture<SealedEnvelope> answer = new CompletableFuture<>();
         this.finishing = answer;
         try
         {
             this.transport.send(finish, 0);
-            Envelope response = established.session().open(await(answer, this.timeout));
-            this.session = established.session();
-            this.sessionInformation = Capnp.decode(response.body(), SessionInfo.class, this.maxFrameSize());
+            FinishResult result = established.session().openFinish(await(answer, this.timeout));
+            if(result.error() != null || result.session() == null)
+            {
+                throw refused(result.error());
+            }
+
+            this.replaceSession(established.session());
+            this.sessionInformation = result.session();
         }
         finally
         {
@@ -483,6 +708,8 @@ public final class SocialboxClient implements AutoCloseable
     /**
      * Returns what lets the server of another domain ask about this session at its home server, null at home and for sessions
      * that belong to no account.
+     *
+     * @return The visit, null at home and for sessions that belong to no account.
      */
     private Visit visit()
     {
@@ -492,6 +719,9 @@ public final class SocialboxClient implements AutoCloseable
 
     /**
      * Returns the transport error of a refused finish, as the server would have sent it had it not been sealed.
+     *
+     * @param failure The handshake failure, null if the server answered nothing.
+     * @return The transport exception.
      */
     private static TransportException refused(FinishResult.Failure failure)
     {
@@ -526,6 +756,8 @@ public final class SocialboxClient implements AutoCloseable
     /**
      * Puts a session in place of the one before. Its RPC starts over, so calls still waiting on the old one fail and
      * followers subscribe again.
+     *
+     * @param established The new session.
      */
     private void replaceSession(Session established)
     {
@@ -558,7 +790,6 @@ public final class SocialboxClient implements AutoCloseable
         {
             this.renewNotBefore = System.currentTimeMillis() + RENEW_INTERVAL;
             this.handshake(this.address == null || this.address.isHost() ? null : this.getSessionUuid());
-            // The first call of the new session ends the old one, and starts its pushes
             this.getSessionState();
         }
     }
@@ -594,6 +825,12 @@ public final class SocialboxClient implements AutoCloseable
         });
     }
 
+    /**
+     * Returns whether the session is due for renewal, which is when it is old enough and nothing runs that would break.
+     *
+     * @param current The current session.
+     * @return Whether the session is due for renewal.
+     */
     private boolean isRenewalDue(Session current)
     {
         RpcState<Void> state = this.rpc;
@@ -639,12 +876,15 @@ public final class SocialboxClient implements AutoCloseable
     /**
      * Solves a registration's proof-of-work challenge, once per session, and only the challenge intended for
      * this server and session, so a server cannot spend the device's power on work of its choosing.
+     *
+     * @param challenge The challenge.
+     * @return The solution.
      */
     private String solveProofOfWork(Challenge challenge)
     {
         Object encoded = challenge.parameters() == null ? null : challenge.parameters().get("challenge");
         Object bits = challenge.parameters() == null ? null : challenge.parameters().get("bits");
-        UUID session = this.getSessionUuid();
+        UUID session = this.provingSession();
         if(!(encoded instanceof String text) || !(bits instanceof Number number) || session == null ||
                 !Arrays.equals(Base64Url.decode(text), ProofOfWork.registrationChallenge(this.domain, session)))
         {
@@ -666,7 +906,7 @@ public final class SocialboxClient implements AutoCloseable
 
     /**
      * Answers the session's challenges until it is authenticated or no challenge is left that can be answered.
-     * Password answers are sent as the password authenticator, never as the password.
+     * A password is never sent. Setting one sends the public key derived from it, and answering for one a signature.
      *
      * @param handler The challenge handler.
      * @return The final session state.
@@ -677,20 +917,31 @@ public final class SocialboxClient implements AutoCloseable
         for(int round = 0; round < 64; round++)
         {
             SessionInfo state = this.getSessionState();
+            if(state.authenticated())
+            {
+                this.linkedPasswordKey = null;
+            }
+
             if(state.authenticated() || state.challenges() == null || state.challenges().isEmpty())
             {
                 return state;
             }
 
-            boolean progressed = false;
-            if(state.challenges().stream().anyMatch(challenge -> challenge.flag() == SessionFlag.LOG_IMPORT))
+            if(this.identity != null && this.recoveryKey == null && !this.importing && state.flags().contains(SessionFlag.REGISTRATION_REQUIRED))
             {
-                // A moved account's log comes before every other step
+                throw noRecoveryKey();
+            }
+
+            boolean progressed = false;
+            List<Challenge> invitation = state.challenges().stream().filter(challenge -> challenge.flag() == SessionFlag.VER_INVITATION).toList();
+            if(invitation.isEmpty() && state.challenges().stream().anyMatch(challenge -> challenge.flag() == SessionFlag.LOG_IMPORT))
+            {
+                // A moved account's log comes before the steps left
                 this.sendImportLog();
                 continue;
             }
 
-            for(Challenge challenge : state.challenges())
+            for(Challenge challenge : invitation.isEmpty() ? state.challenges() : invitation)
             {
                 if(challenge.flag() == SessionFlag.LOG_SESSION)
                 {
@@ -735,7 +986,8 @@ public final class SocialboxClient implements AutoCloseable
                 }
                 else if(challenge.input() != null && challenge.input().parameter() != null)
                 {
-                    parameters.put(challenge.input().parameter(), challenge.input().type() == InputType.PASSWORD ? this.authenticator(answer) : answer);
+                    parameters.put(challenge.input().parameter(), challenge.input().type() != InputType.PASSWORD ? answer :
+                            challenge.flag() == SessionFlag.SET_PASSWORD ? this.passwordKeyPair(answer).publicKey() : this.provePassword(challenge.method(), answer));
                 }
 
                 boolean accepted;
@@ -815,13 +1067,12 @@ public final class SocialboxClient implements AutoCloseable
             this.flushRpc(0);
             try
             {
-                return this.await(method, pending, timeoutMillis);
+                Object result = this.await(method, pending, timeoutMillis);
+                this.renewSoon();
+                return result;
             }
             catch(RpcRestarted e)
             {
-                // Another call's refusal replaced the RPC state before this call was answered. This call is sent
-                // again on the new state, as it would have been after a refusal of its own, without spending one of
-                // its attempts on another call's refusal
                 if(++restarts > MAX_RESTARTS)
                 {
                     throw e;
@@ -839,15 +1090,8 @@ public final class SocialboxClient implements AutoCloseable
                     continue;
                 }
 
-                // The server refused the sequence number, authenticated, and said where its window stands. The counter
-                // continues after it, so this session's next requests are accepted. Only a "stale" refusal (below the
-                // window, so the call never ran) is sent again; a "seen" one may be a duplicate of a call that ran and
-                // goes back to the caller. The refused envelope's other messages were lost with it, so the RPC starts
-                // over. An unauthenticated REPLAY_DETECTED is never acted on, since anyone on the path could send one
                 if(e.getError() == StandardError.RPC_BAD_REQUEST && attempt == 1)
                 {
-                    // The server no longer knows this call's target (it dropped the session's idle RPC state or
-                    // restarted), so the call never ran. The RPC starts over with a new bootstrap and sends it again
                     this.restartRpc(e, sentOn);
                     continue;
                 }
@@ -898,7 +1142,7 @@ public final class SocialboxClient implements AutoCloseable
         }
 
         // Only the named challenge, each count once, and at most MAX_REFILLS in 12 hours, whatever the server asks
-        UUID session = this.getSessionUuid();
+        UUID session = this.provingSession();
         long now = System.currentTimeMillis();
         synchronized(this.refills)
         {
@@ -955,19 +1199,13 @@ public final class SocialboxClient implements AutoCloseable
     RpcState.Pending start(StandardMethod method, Map<String, Object> parameters)
     {
         this.requireConnected();
-        // Servers run any set of function sets, and list them in their signed information; a call to one it does not
-        // run fails here instead of after a round trip. Management is never listed there, because servers advertise it only
-        // to their administrators, so the server alone decides
         if(this.server != null && method.getFunctionSet() != FunctionSet.MANAGEMENT && !this.server.information().supports(method.getFunctionSet()))
         {
             throw new SocialboxException(StandardError.RPC_METHOD_NOT_FOUND, String.format("%s does not run the %s function set", this.domain,
                     method.getFunctionSet().getName()));
         }
 
-        // Checked in the caller's thread, so a bad parameter fails this call alone instead of the envelope it would
-        // have gone in. Capabilities have their index only when the call is sent, so a call that passes one is built then
-        boolean capabilities = parameters != null &&
-                parameters.values().stream().anyMatch(value -> value instanceof RpcState.Target<?>);
+        boolean capabilities = parameters != null && parameters.values().stream().anyMatch(value -> value instanceof RpcState.Target<?>);
         Record prepared = capabilities ? null : RpcMethods.params(method, parameters);
         synchronized(this.rpcLock)
         {
@@ -1035,6 +1273,39 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Waits for a call to return. If the connection stays silent meanwhile it is pinged early, so a call on a
+     * connection that died fails soon and the connection is opened again.
+     *
+     * @param pending The pending call.
+     * @param timeoutMillis How long to wait, 0 for the default.
+     * @return The result.
+     * @throws ExecutionException If the call failed.
+     * @throws InterruptedException If the thread was interrupted while waiting.
+     * @throws TimeoutException If the call timed out.
+     */
+    private RpcState.Returned awaitReturn(RpcState.Pending pending, long timeoutMillis) throws ExecutionException, InterruptedException, TimeoutException
+    {
+        long left = timeoutMillis;
+        if(left > CALL_PATIENCE && this.transport instanceof AbstractStreamingTransport carrier)
+        {
+            try
+            {
+                return pending.result().get(CALL_PATIENCE, TimeUnit.MILLISECONDS);
+            }
+            catch(TimeoutException e)
+            {
+                left -= CALL_PATIENCE;
+                if(carrier.getSilence() >= CALL_PATIENCE)
+                {
+                    this.pingNow.release();
+                }
+            }
+        }
+
+        return pending.result().get(left, TimeUnit.MILLISECONDS);
+    }
+
+    /**
      * Waits for a call's result.
      *
      * @param method The method.
@@ -1049,7 +1320,7 @@ public final class SocialboxClient implements AutoCloseable
         RpcState.Returned returned;
         try
         {
-            returned = pending.result().get(timeoutMillis > 0 ? timeoutMillis : this.timeout, TimeUnit.MILLISECONDS);
+            returned = this.awaitReturn(pending, timeoutMillis > 0 ? timeoutMillis : this.timeout);
         }
         catch(ExecutionException e)
         {
@@ -1100,8 +1371,15 @@ public final class SocialboxClient implements AutoCloseable
      */
     void flushRpc(long waitMillis)
     {
-        RpcState<Void> state = this.rpc;
-        Session current = this.session;
+        RpcState<Void> state;
+        Session current;
+        synchronized(this.rpcLock)
+        {
+            // Together, since a renewal replaces both
+            state = this.rpc;
+            current = this.session;
+        }
+
         TransportInterface carrier = this.transport;
         if(state == null || current == null || carrier == null)
         {
@@ -1115,6 +1393,7 @@ public final class SocialboxClient implements AutoCloseable
             boolean onlyWaiting = false;
             synchronized(this.sendLock)
             {
+                this.pagesDone.set(0);
                 byte[] body = state.flush();
                 if(body == null)
                 {
@@ -1203,6 +1482,8 @@ public final class SocialboxClient implements AutoCloseable
     /**
      * Returns the session's RPC state, starting a fresh one (with its Bootstrap, which tells the server to drop the
      * old one) when there is none.
+     *
+     * @return The RPC state.
      */
     private RpcState<Void> rpc()
     {
@@ -1229,6 +1510,12 @@ public final class SocialboxClient implements AutoCloseable
      */
     private void resetRpc(SocialboxException cause)
     {
+        if(cause.getError() == StandardError.SESSION_EXPIRED)
+        {
+            // Nobody signed that, so it only makes the next call renew first. The calls that failed are not sent again
+            this.keysRefused = true;
+        }
+
         this.resetRpc(cause, null);
     }
 
@@ -1300,16 +1587,45 @@ public final class SocialboxClient implements AutoCloseable
      */
     private void scheduleFlush()
     {
-        if(this.closed || !this.flushScheduled.compareAndSet(false, true))
+        this.flushLater(this.flushScheduled, ACK_DELAY);
+    }
+
+    /**
+     * Counts a page that was taken in. The server sends only a few pages ahead of their answers, so once several wait
+     * they are answered without the usual delay, at most a few times a second.
+     */
+    private void pageDone()
+    {
+        if(this.pagesDone.incrementAndGet() >= ACK_PAGES)
         {
-            return;
+            long now = System.currentTimeMillis();
+            long wait = Math.clamp(this.lastAck + ACK_PAUSE - now, 0L, ACK_PAUSE);
+            if(this.flushLater(this.ackScheduled, wait))
+            {
+                this.lastAck = now + wait;
+            }
+        }
+    }
+
+    /**
+     * Schedules a flush of the session's RPC state after a delay, if not already scheduled.
+     *
+     * @param scheduled an atomic boolean indicating whether a flush is already scheduled
+     * @param delay the delay in milliseconds before the flush should occur
+     * @return true if a flush was scheduled, false if one was already scheduled or the client is closed
+     */
+    private boolean flushLater(AtomicBoolean scheduled, long delay)
+    {
+        if(this.closed || !scheduled.compareAndSet(false, true))
+        {
+            return false;
         }
 
         Thread.ofVirtual().name("socialbox-flush").start(() ->
         {
             try
             {
-                Thread.sleep(ACK_DELAY);
+                Thread.sleep(delay);
             }
             catch(InterruptedException e)
             {
@@ -1317,7 +1633,7 @@ public final class SocialboxClient implements AutoCloseable
             }
             finally
             {
-                this.flushScheduled.set(false);
+                scheduled.set(false);
             }
 
             try
@@ -1329,25 +1645,42 @@ public final class SocialboxClient implements AutoCloseable
                 // The RPC started over; the next call sends again
             }
         });
+        return true;
     }
 
     /**
-     * Throws if no transport is open and it cannot be opened again.
+     * Throws if no transport is open and it cannot be opened again, or if the server refuses to go on with the session.
      */
     private void requireConnected()
     {
-        Session current = this.session;
-        TransportInterface carrier = this.transport;
-        if(current != null && (carrier == null || !carrier.isConnected()) && this.reconnect())
+        if(this.getSessionUuid() != null && (this.session == null || !this.isConnected()))
         {
-            carrier = this.transport;
+            this.reconnect();
         }
 
-        if(current == null || carrier == null || !carrier.isConnected())
+        if(this.session == null || !this.isConnected())
         {
+            SocialboxException reason = this.refusal;
+            if(reason != null)
+            {
+                throw reason;
+            }
+
             long retryAfter = Math.max(1L, (this.reconnectNotBefore - System.currentTimeMillis() + 999) / 1000);
             throw new TransportException(StandardError.SERVER_UNAVAILABLE, "The client is not connected", Map.of(SocialboxException.RETRY_AFTER, retryAfter),
                     null, 0, retryAfter, null);
+        }
+
+        if(this.keysRefused && System.currentTimeMillis() >= this.renewNotBefore)
+        {
+            synchronized(this.reconnectLock)
+            {
+                if(this.keysRefused)
+                {
+                    this.keysRefused = false;
+                    this.renew();
+                }
+            }
         }
     }
 
@@ -1382,16 +1715,13 @@ public final class SocialboxClient implements AutoCloseable
         return replaced;
     }
 
-    /**
-     * Receives what the transport delivers, one envelope at a time in arrival order.
-     */
     private final class Receiver implements TransportInterface.Listener
     {
         @Override
         public void onEnvelope(SealedEnvelope sealed)
         {
             CompletableFuture<SealedEnvelope> answer = SocialboxClient.this.finishing;
-            if(answer != null && !answer.isDone())
+            if(answer != null && !answer.isDone() && sealed.header().type() == EnvelopeType.FINISH)
             {
                 answer.complete(sealed);
                 return;
@@ -1407,7 +1737,7 @@ public final class SocialboxClient implements AutoCloseable
             try
             {
                 Envelope envelope = current.open(sealed);
-                messages = RpcState.readMessages(envelope.body(), SocialboxClient.this.maxFrameSize());
+                messages = RpcState.readMessages(envelope.body(), ProtocolConstant.MAX_FRAME_SIZE.getInt());
             }
             catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
             {
@@ -1466,6 +1796,7 @@ public final class SocialboxClient implements AutoCloseable
                     finally
                     {
                         done.complete(RpcState.Results.of(content -> {}));
+                        SocialboxClient.this.pageDone();
                     }
                 });
             }
@@ -1476,15 +1807,6 @@ public final class SocialboxClient implements AutoCloseable
 
             return done;
         }
-    }
-
-    /**
-     * Returns the largest envelope the server sends.
-     */
-    private int maxFrameSize()
-    {
-        ResolvedServer current = this.server;
-        return current == null ? (int) ServerProperty.MAX_FRAME_SIZE.getMaximum() : (int) current.information().getProperty(ServerProperty.MAX_FRAME_SIZE);
     }
 
     /**
@@ -1789,7 +2111,7 @@ public final class SocialboxClient implements AutoCloseable
 
         try
         {
-            return new Reach(this.contacts().reachPass(peer), this.contacts().knownHead(peer));
+            return new Reach(this.contacts().shownPass(peer), this.contacts().knownHead(peer));
         }
         catch(RuntimeException e)
         {
@@ -1879,8 +2201,63 @@ public final class SocialboxClient implements AutoCloseable
      */
     public List<AccountLogEntry> getAccountLog(PeerAddress peer, long after, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
     {
-        return List.of(this.originOf(peer.domain()).call(StandardMethod.ACCOUNTS_GET_LOG, AbstractMethods.parameters("peer", peer, "after", after,
-                "pass", pass, "known", known, "session_key", sessionKey), AccountLogEntry[].class));
+        return this.getAccountLogPage(peer, after, pass, known, sessionKey).entries();
+    }
+
+    /**
+     * Returns a page of a peer's account log like {@link #getAccountLog(PeerAddress, long, ReachPass, AccountLogHead, TypedKey)}, with the
+     * override receipts that name one of its entries.
+     *
+     * @param peer The peer.
+     * @param after The seq after which to start, -1 for the whole log.
+     * @param pass A reach pass of the peer, may be null.
+     * @param known A head of the peer's log the caller holds, may be null.
+     * @param sessionKey A session key of the peer the caller saw sign something, may be null.
+     * @return The page.
+     */
+    public AccountLogPage getAccountLogPage(PeerAddress peer, long after, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
+    {
+        return this.originOf(peer.domain()).call(StandardMethod.ACCOUNTS_GET_LOG, AbstractMethods.parameters("peer", peer, "after", after,
+                "pass", pass, "known", known, "session_key", sessionKey), AccountLogPage.class);
+    }
+
+    /**
+     * Returns every override receipt of a peer's account log. They are needed only when a log replaced entries that were final here.
+     *
+     * @param peer The peer.
+     * @param pass A reach pass of the peer, may be null.
+     * @param known A head of the peer's log the caller holds, may be null.
+     * @param sessionKey A session key of the peer the caller saw sign something, may be null.
+     * @return The receipts, unverified.
+     */
+    public List<TransparencyProof> getReceipts(PeerAddress peer, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
+    {
+        List<TransparencyProof> receipts = new ArrayList<>();
+        long after = -1;
+        while(true)
+        {
+            AccountLogPage page = this.getAccountLogPage(peer, after, pass, known, sessionKey);
+            // A server that repeats itself does not keep the client busy
+            if(page.entries().isEmpty() || page.entries().getLast().seq() <= after || after >= ProtocolConstant.ACCOUNT_LOG_MAX_ENTRIES.getValue())
+            {
+                return receipts;
+            }
+
+            receipts.addAll(page.receipts());
+            after = page.entries().getLast().seq();
+        }
+    }
+
+    /**
+     * Returns every override receipt of a peer's account log, showing what this account knows of the peer.
+     *
+     * @param peer The peer.
+     * @return The receipts, unverified.
+     */
+    public List<TransparencyProof> getReceipts(PeerAddress peer)
+    {
+        Reach reach = this.reachFor(peer);
+        return this.getReceipts(peer, reach.pass(), reach.known(), null);
     }
 
     /**
@@ -1908,8 +2285,17 @@ public final class SocialboxClient implements AutoCloseable
     {
         Reach reach = this.reachFor(peer);
         AccountVerifier.LogSource source = (asked, after) -> this.getAccountLog(asked, after, reach.pass(), reach.known(), sessionKey);
-        AccountState state = AccountVerifier.replay(peer, source);
-        return this.transparency.check(peer, state, from -> AccountVerifier.requireHeld(AccountVerifier.replay(from, source, Long.MAX_VALUE, null), peer));
+        List<AccountLogEntry> entries = new ArrayList<>();
+        AccountState state = AccountVerifier.requireHeld(AccountVerifier.replay(AccountState.empty(peer), source, Long.MAX_VALUE, entries::addAll), peer);
+        state = this.transparency.check(peer, state, from -> AccountVerifier.requireHeld(AccountVerifier.replay(from, source, Long.MAX_VALUE, entries::addAll), peer));
+        LocalHistory history = this.history;
+        if(sessionKey != null && history != null)
+        {
+            // The account signed something this device checks, and its server may be gone when that is checked again
+            history.keepAuthor(new AuthorProof(peer, entries));
+        }
+
+        return state;
     }
 
     /**
@@ -1935,6 +2321,70 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the whole account log an author's server shows now, for an author a portable file names. The file's own log shows the
+     * server that this client knows the account.
+     *
+     * @param held The log the file carries, verified.
+     * @param peer The author.
+     * @return The current log, verified and committed to by the author's domain.
+     */
+    public AuthorProof currentProof(AccountState held, PeerAddress peer)
+    {
+        AccountLogHead known = new AccountLogHead(0, held.getMarks().getFirst().hash());
+        AccountVerifier.LogSource source = (asked, after) -> this.getAccountLog(asked, after, this.reachFor(peer).pass(), known, null);
+        List<AccountLogEntry> entries = new ArrayList<>();
+        AccountState state = AccountVerifier.replay(AccountState.empty(peer), source, Long.MAX_VALUE, entries::addAll);
+        this.transparency.check(peer, state, from -> AccountVerifier.requireHeld(AccountVerifier.replay(from, source, Long.MAX_VALUE, entries::addAll), peer));
+        return new AuthorProof(peer, entries);
+    }
+
+    /**
+     * Returns the proofs of several authors for one portable file. An author whose account is gone has none, so the file
+     * still holds everything but no longer checks out offline.
+     *
+     * @param authors The authors.
+     * @return The proofs that could be had.
+     * @throws TransportException If an author's server does not answer, since the file would lack a proof it can have later.
+     */
+    public List<AuthorProof> authorProofs(Collection<PeerAddress> authors)
+    {
+        List<AuthorProof> proofs = new ArrayList<>();
+        for(PeerAddress author : authors)
+        {
+            try
+            {
+                proofs.add(this.authorProof(author));
+            }
+            catch(TransportException e)
+            {
+                AuthorProof kept = this.history == null ? null : this.history.author(author);
+                if(kept == null)
+                {
+                    throw e;
+                }
+
+                proofs.add(kept);
+            }
+            catch(SocialboxException e)
+            {
+                if(!e.is(StandardError.PEER_NOT_FOUND))
+                {
+                    throw e;
+                }
+            }
+            catch(VerificationException e)
+            {
+                if(!e.is(VerificationException.Reason.ACCOUNT_REPLACED))
+                {
+                    throw e;
+                }
+            }
+        }
+
+        return proofs;
+    }
+
+    /**
      * Verifies a detached content signature made by one of a peer's sessions.
      *
      * @param peer The peer.
@@ -1948,6 +2398,45 @@ public final class SocialboxClient implements AutoCloseable
     {
         return this.call(StandardMethod.SIGNATURES_VERIFY, AbstractMethods.parameters("peer", peer, "session_key", sessionKey, "signature", signature,
                 "sha256", sha256, "time", time), SignatureVerification.class);
+    }
+
+    /**
+     * Returns this session's own standing, which goes with what it signs so others can check that once this account is gone
+     * One fetched in the last few minutes is used again.
+     *
+     * @return The standing, null if the server gives none right now, which only matters once this account is gone.
+     */
+    public Standing getOwnStanding()
+    {
+        OwnStanding held = this.ownStanding;
+        TypedKey key = this.identityKeyPair == null ? null : this.identityKeyPair.publicKey();
+        if(held != null && System.currentTimeMillis() - held.fetched() < OWN_STANDING_TTL && held.standing().sessionKey().equals(key))
+        {
+            return held.standing();
+        }
+
+        try
+        {
+            Standing standing = key == null ? null : this.getStanding(this.requireAddress(), key);
+            if(standing == null || !standing.isGood() || !key.equals(standing.sessionKey()))
+            {
+                return null;
+            }
+
+            this.ownStanding = new OwnStanding(standing, System.currentTimeMillis());
+            return standing;
+        }
+        catch(RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * This session's standing and when it was fetched by this device's clock (ms).
+     */
+    private record OwnStanding(Standing standing, long fetched)
+    {
     }
 
     /**
@@ -1972,7 +2461,7 @@ public final class SocialboxClient implements AutoCloseable
     public Standing getStanding(PeerAddress peer, TypedKey sessionKey)
     {
         Reach reach = this.reachFor(peer);
-        return this.getStanding(peer, sessionKey, reach.pass(), reach.known());
+        return this.getStanding(peer, sessionKey, reach.pass(), reach.known(), null);
     }
 
     /**
@@ -1982,12 +2471,13 @@ public final class SocialboxClient implements AutoCloseable
      * @param sessionKey The session's signing key, may be null.
      * @param pass A reach pass of the account, may be null.
      * @param known A head of the account's log the caller holds, may be null.
+     * @param visit The visit of the session key, which a server of another domain has to show, null otherwise.
      * @return The statement, unverified.
      */
-    public Standing getStanding(PeerAddress peer, TypedKey sessionKey, ReachPass pass, AccountLogHead known)
+    public Standing getStanding(PeerAddress peer, TypedKey sessionKey, ReachPass pass, AccountLogHead known, Visit visit)
     {
         return this.call(StandardMethod.ACCOUNTS_GET_STANDING, AbstractMethods.parameters("peer", peer, "session_key", sessionKey, "pass", pass,
-                "known", known), Standing.class);
+                "known", known, "visit", visit), Standing.class);
     }
 
     /**
@@ -1998,6 +2488,16 @@ public final class SocialboxClient implements AutoCloseable
     public DocumentsMethods documents()
     {
         return this.documents;
+    }
+
+    /**
+     * Returns the invitation methods.
+     *
+     * @return The methods.
+     */
+    public InvitationsMethods invitations()
+    {
+        return this.invitations;
     }
 
     /**
@@ -2212,7 +2712,7 @@ public final class SocialboxClient implements AutoCloseable
     public UUID getSessionUuid()
     {
         Session current = this.session;
-        return current == null ? null : current.getSessionUuid();
+        return current == null ? this.resumes : current.getSessionUuid();
     }
 
     /**
@@ -2377,8 +2877,10 @@ public final class SocialboxClient implements AutoCloseable
         int page = CoreMethods.AccountsAppendLog.MAX_ENTRIES;
         for(int from = 0; from < log.size(); from += page)
         {
-            this.logHead = this.call(StandardMethod.ACCOUNTS_IMPORT_LOG, AbstractMethods.parameters("entries",
-                    log.subList(from, Math.min(log.size(), from + page))), AccountLogHead.class);
+            List<AccountLogEntry> entries = log.subList(from, Math.min(log.size(), from + page));
+            List<TransparencyProof> receipts = this.importReceipts.stream().filter(receipt -> receipt.seq() >= entries.getFirst().seq() && receipt.seq() <= entries.getLast().seq()).toList();
+            this.pinOwn(this.call(StandardMethod.ACCOUNTS_IMPORT_LOG, AbstractMethods.parameters("entries", entries, "receipts", receipts.isEmpty() ? null : receipts),
+                    AccountLogHead.class));
         }
 
         this.importLog = null;
@@ -2422,27 +2924,37 @@ public final class SocialboxClient implements AutoCloseable
         {
             AccountState state = this.resolveOwnState();
             List<AccountLogEntry> entries = new ArrayList<>();
-            entries.add(this.identity.addSession(state, session));
+            if(state.getSeq() == 0)
+            {
+                if(this.recoveryKey == null)
+                {
+                    throw noRecoveryKey();
+                }
+
+                entries.add(AccountLogEntry.create(state, state.getAddress(), AccountLogEntryType.RECOVERY_KEY_SET, this.recoveryKey, null, null, this.identity.accountKeyPair()));
+            }
+
+            AccountState before = state.apply(entries);
+            entries.add(this.identity.addSession(before, session));
             List<KeyBox> boxes = List.of();
-            byte[] firstSecret = null;
+            SyncCryptography.Secrets firstSecrets = null;
             if(state.getGenerations().isEmpty())
             {
-                AccountState added = state.apply(entries.getFirst());
-                firstSecret = SyncCryptography.generateRootSecret();
-                entries.add(AccountLogEntry.create(added, this.address, AccountLogEntryType.GENERATION,
-                        SyncCryptography.encryptionKeyPair(this.origin, 1, firstSecret).publicKey(), null,
-                        List.of(session.signingKeyPair().publicKey()), this.identity.accountKeyPair()));
+                AccountState added = state.apply(entries);
+                firstSecrets = SyncCryptography.Secrets.generate();
+                entries.add(SyncCryptography.generationEntry(added, this.address, this.origin, firstSecrets, List.of(session.signingKeyPair().publicKey()), 0,
+                        this.identity.accountKeyPair()));
                 TypedKey accountKex = this.identity.accountKexKeyPair().publicKey();
                 boxes = List.of(SyncCryptography.sealKeyBox(this.origin, session.signingKeyPair().publicKey(), session.kexKeyPair().publicKey(), 1,
-                        firstSecret), SyncCryptography.sealKeyBox(this.origin, accountKex, accountKex, 1, firstSecret));
+                        firstSecrets), SyncCryptography.sealKeyBox(this.origin, accountKex, accountKex, 1, firstSecrets));
             }
 
             try
             {
-                this.logHead = this.settings.appendAccountLog(entries, boxes);
-                if(firstSecret != null)
+                this.pinOwn(this.settings.appendAccountLog(entries, boxes));
+                if(firstSecrets != null)
                 {
-                    this.keyRing.update(List.of(firstSecret));
+                    this.keyRing.update(List.of(firstSecrets.root()), firstSecrets.vault());
                 }
 
                 return;
@@ -2460,6 +2972,16 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the exception thrown when a client without a recovery key tries to register an account.
+     *
+     * @return The exception.
+     */
+    private static SocialboxException noRecoveryKey()
+    {
+        return new SocialboxException(StandardError.UNSUPPORTED_CHALLENGE, "Registering an account needs its recovery key; see Builder.recoveryKey");
+    }
+
+    /**
      * Fetches the account's own log, verifies it and checks that it extends the newest head this session saw, so a
      * server cannot roll the log back (to hide a revocation or a new generation) without being caught.
      *
@@ -2467,6 +2989,56 @@ public final class SocialboxClient implements AutoCloseable
      * @throws SocialboxException With ACCOUNT_LOG_FORKED if the log does not extend the head this session saw.
      */
     public AccountState resolveOwnState()
+    {
+        synchronized(this.ownLock)
+        {
+            AccountState current = this.ownState;
+            return current != null && System.currentTimeMillis() - this.ownFetched < OWN_STATE_FRESHNESS ? current : this.readOr(this::fetchOwnState, this::heldState);
+        }
+    }
+
+    /**
+     * Returns the account's state as this device verified it last, in this run or an earlier one, without asking the server.
+     *
+     * @return The state, null if this device has none.
+     */
+    private AccountState heldState()
+    {
+        if(this.ownState != null)
+        {
+            return this.ownState;
+        }
+
+        List<AccountLogEntry> kept = this.getOwnLog();
+        if(kept.isEmpty())
+        {
+            return null;
+        }
+
+        AccountState state = AccountState.replay(kept.getFirst().address(), kept);
+        AccountPins seen = this.logPins;
+        // The file lies open on the device, so it counts only if it is this account's and reaches what the session saw
+        if(!state.getOrigin().equals(this.origin) || !state.getAddress().equals(this.address) || (seen != null && !state.extendsHead(seen.head().seq(), seen.head().hash())))
+        {
+            return null;
+        }
+
+        List<TransparencyProof> receipts = this.getOwnReceipts();
+        this.ownReceipts.clear();
+        this.ownReceipts.addAll(receipts);
+        this.ownEntries.clear();
+        this.ownEntries.addAll(kept);
+        this.logPins = advance(seen, state);
+        this.ownState = state;
+        return state;
+    }
+
+    /**
+     * Fetches the account's own log from its server like {@link #resolveOwnState()}, and fails if the server cannot be reached.
+     *
+     * @return The replayed state.
+     */
+    public AccountState fetchOwnState()
     {
         synchronized(this.ownLock)
         {
@@ -2478,16 +3050,20 @@ public final class SocialboxClient implements AutoCloseable
             }
 
             PeerAddress address = this.requireAddress();
-            if(cached == null)
+            // Taken over only once all of it checked, so an interrupted fetch leaves what this device verified before
+            List<AccountLogEntry> fetched = new ArrayList<>();
+            List<TransparencyProof> receipts = new ArrayList<>();
+            AccountVerifier.LogSource source = (asked, after) ->
             {
-                this.ownEntries.clear();
-            }
-
+                Reach reach = this.reachFor(asked);
+                AccountLogPage page = this.getAccountLogPage(asked, after, reach.pass(), reach.known(), null);
+                receipts.addAll(page.receipts());
+                return page.entries();
+            };
             AccountState state;
             try
             {
-                state = AccountVerifier.replay(cached == null ? AccountState.empty(address) : cached, this::getAccountLog, Long.MAX_VALUE,
-                        this.ownEntries::addAll);
+                state = AccountVerifier.replay(cached == null ? AccountState.empty(address) : cached, source, Long.MAX_VALUE, fetched::addAll);
             }
             catch(VerificationException e)
             {
@@ -2497,31 +3073,37 @@ public final class SocialboxClient implements AutoCloseable
                 }
 
                 cached = null;
-                this.ownEntries.clear();
-                state = AccountVerifier.replay(AccountState.empty(address), this::getAccountLog, Long.MAX_VALUE, this.ownEntries::addAll);
+                fetched.clear();
+                receipts.clear();
+                state = AccountVerifier.replay(AccountState.empty(address), source, Long.MAX_VALUE, fetched::addAll);
             }
 
             if(cached == null || state.getSeq() != cached.getSeq() || now - this.ownProved > OWN_PROOF_INTERVAL)
             {
-                state = this.transparency.check(address, state, from -> AccountVerifier.replay(from, this::getAccountLog, Long.MAX_VALUE, this.ownEntries::addAll));
+                state = this.transparency.check(address, state, from -> AccountVerifier.replay(from, source, Long.MAX_VALUE, fetched::addAll));
                 this.ownProved = now;
             }
 
             AccountVerifier.requireHeld(state, address);
-            if(cached == null || state.getSeq() != cached.getSeq())
-            {
-                this.keepOwnLog();
-            }
-
-            AccountLogHead seen = this.logHead;
+            AccountPins seen = this.logPins;
             if(seen != null)
             {
-                AccountVerifier.requireExtends(state, seen.seq(), seen.hash());
+                AccountVerifier.requireExtends(state, seen, now, () -> receipts, this.transparency::agrees);
             }
 
-            this.logHead = state.getHead();
+            this.logPins = advance(seen, state);
+            if(cached == null)
+            {
+                this.ownEntries.clear();
+                this.ownReceipts.clear();
+            }
+
+            this.ownEntries.addAll(fetched);
+            this.ownReceipts.addAll(receipts);
             this.ownState = state;
             this.ownFetched = now;
+            this.offlineUntil = 0;
+            this.keepAccount();
             return state;
         }
     }
@@ -2545,8 +3127,8 @@ public final class SocialboxClient implements AutoCloseable
         LocalHistory history = this.history;
         try
         {
-            AccountLogEntry[] kept = history == null || !history.isUnlocked() ? null : history.loadState(OWN_LOG, AccountLogEntry[].class);
-            return kept == null ? List.of() : List.of(kept);
+            KeptAccount kept = history == null ? null : LocalHistory.loadAccount(history.getDirectory());
+            return kept == null || kept.entries() == null ? List.of() : kept.entries();
         }
         catch(IOException e)
         {
@@ -2555,24 +3137,91 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Saves the account's log beside the local history, when one is open.
+     * Returns the override receipts of the account's log as this device holds them, for the server the account moves to.
+     *
+     * @return The receipts, oldest first.
      */
-    private void keepOwnLog()
+    public List<TransparencyProof> getOwnReceipts()
     {
-        // Only once an archive key is known, since finding one resolves the own state, which would keep the log again endlessly
-        LocalHistory history = this.history;
-        if(history == null || !history.isUnlocked() || this.ownEntries.isEmpty() || this.keyRing.newestArchiveKey() == null)
+        synchronized(this.ownLock)
         {
-            return;
+            if(!this.ownEntries.isEmpty())
+            {
+                return List.copyOf(this.ownReceipts);
+            }
         }
 
+        LocalHistory history = this.history;
         try
         {
-            history.saveState(OWN_LOG, this.ownEntries.toArray(AccountLogEntry[]::new));
+            KeptAccount kept = history == null ? null : LocalHistory.loadAccount(history.getDirectory());
+            return kept == null ? List.of() : kept.receipts();
         }
         catch(IOException e)
         {
-            // The server still holds the log; the next change tries again
+            return List.of();
+        }
+    }
+
+    /**
+     * Returns the account's log head this session saw, which it uses to check that the server does not roll the log back.
+     *
+     * @return The head, null if this session has not seen any yet.
+     */
+    private static AccountPins advance(AccountPins seen, AccountState state)
+    {
+        long now = System.currentTimeMillis();
+        return seen == null ? AccountPins.of(state, now) : seen.advance(state, now);
+    }
+
+    /**
+     * Updates the account's log head this session saw, which it uses to check that the server does not roll the log back.
+     *
+     * @param head The new head.
+     */
+    private void pinOwn(AccountLogHead head)
+    {
+        long now = System.currentTimeMillis();
+        AccountPins seen = this.logPins;
+        this.logPins = seen == null ? AccountPins.of(head, now) : seen.advance(head, now);
+    }
+
+    /**
+     * Saves the account's log beside the local history, when one is open, with this device's secrets sealed to the account key. The
+     * device seals them itself, so opening its copy never depends on a box a server made up.
+     */
+    private void keepAccount()
+    {
+        synchronized(this.ownLock)
+        {
+            // Only once an archive key is known, since finding one resolves the own state, which would keep the log again endlessly
+            LocalHistory history = this.history;
+            AccountState state = this.ownState;
+            if(history == null || !history.isUnlocked() || state == null || this.ownEntries.isEmpty() || this.keyRing.newestArchiveKey() == null)
+            {
+                return;
+            }
+
+            Generation current = state.getCurrentGeneration();
+            boolean held = current != null && this.keyRing.getGeneration() >= current.number() && this.keyRing.hasVault(current.number());
+            String kept = history.getDirectory() + "|" + state.getSeq() + "|" + held;
+            if(kept.equals(this.keptAccount))
+            {
+                return;
+            }
+
+            try
+            {
+                KeptAccount older = held ? null : LocalHistory.loadAccount(history.getDirectory());
+                KeyBox box = held ? SyncCryptography.sealKeptBox(state, this.keyRing.getSecrets(), this.keyRing.getVaults().get((long) current.number()), Map.copyOf(this.syncHeads)) :
+                        older == null ? null : older.box();
+                history.saveAccount(new KeptAccount(List.copyOf(this.ownEntries), List.copyOf(this.ownReceipts), box));
+                this.keptAccount = kept;
+            }
+            catch(IOException e)
+            {
+                // The server still holds the account; the next change tries again
+            }
         }
     }
 
@@ -2614,53 +3263,135 @@ public final class SocialboxClient implements AutoCloseable
             throw new CryptographyException("The account has no root secret yet; its first session starts one when it is added");
         }
 
-        if(this.keyRing.getGeneration() >= current.number())
+        boolean held = this.keyRing.getGeneration() >= current.number();
+        if(held && (this.keyRing.hasVault(current.number()) || !this.isConnected()))
+        {
+            SyncCryptography.verifySecrets(state, this.keyRing.getSecrets());
+            this.keepAccount();
+            return this.keyRing;
+        }
+
+        SyncCryptography.OpenedBox opened = null;
+        CryptographyException broken = null;
+        if(!this.boxKeys.isEmpty() && current.includes(this.identityKeyPair.publicKey()))
+        {
+            KeyBox box = this.getKeyBox(false);
+            List<KeyExchangeKeyPair> keys = this.boxKeys;
+            for(int i = keys.size() - 1; box != null && opened == null && i >= 0; i--)
+            {
+                try
+                {
+                    opened = SyncCryptography.openKeyBox(state, box, keys.get(i));
+                    // The older ones open only boxes this session is done with
+                    this.boxKeys = List.copyOf(keys.subList(i, keys.size()));
+                }
+                catch(CryptographyException e)
+                {
+                    // Sealed to an older key of this session, or made up by another one; the account's own box may still open
+                    broken = e;
+                }
+            }
+        }
+
+        if(opened == null && this.identity != null)
+        {
+            KeyBox box = this.getKeyBox(true);
+            if(box != null)
+            {
+                opened = SyncCryptography.openKeyBox(state, box, this.identity.accountKexKeyPair());
+            }
+        }
+
+        if(opened == null && held)
         {
             SyncCryptography.verifySecrets(state, this.keyRing.getSecrets());
             return this.keyRing;
         }
 
-        List<byte[]> secrets = null;
-        CryptographyException broken = null;
-        if(this.encryptionKeyPair != null && current.includes(this.identityKeyPair.publicKey()))
+        if(opened == null && broken != null)
         {
-            KeyBox box = this.getKeyBox(false);
-            try
-            {
-                secrets = box == null ? null : SyncCryptography.openKeyBox(state, box, this.encryptionKeyPair);
-            }
-            catch(CryptographyException e)
-            {
-                // A box another session made up; the account's own box may still open
-                broken = e;
-            }
-        }
-
-        if(secrets == null && this.identity != null)
-        {
-            KeyBox box = this.getKeyBox(true);
-            if(box != null)
-            {
-                secrets = SyncCryptography.openKeyBox(state, box, this.identity.accountKexKeyPair());
-            }
-        }
-
-        if(secrets == null && broken != null)
-        {
-            // Name who started it, so the account holder knows which session to revoke (revoking steps over it)
             throw new CryptographyException(String.format("Generation %d (started by %s) does not open: %s", current.number(), current.signer(),
                     broken.getMessage()), broken);
         }
 
-        if(secrets == null || secrets.size() < current.number())
+        if(opened == null || opened.roots().size() < current.number())
         {
             throw new VerificationException(VerificationException.Reason.SESSION_EXCLUDED, String.format("This session was left out of generation %d (started by %s); re-include it from " +
                     "another session or with the identity file", current.number(), current.signer()));
         }
 
-        this.keyRing.update(secrets);
-        this.keepOwnLog();
+        this.keyRing.update(opened.roots(), opened.vault());
+        this.sync.expect(opened.heads());
+        this.keepAccount();
         return this.keyRing;
+    }
+
+    /**
+     * Returns the key ring for reading what this device holds. While the server cannot be reached that is the one it has, even if
+     * the account's log already names a newer generation. Nothing is ever sealed with it.
+     *
+     * @return The key ring.
+     */
+    public KeyRing readingKeyRing()
+    {
+        try
+        {
+            return this.requireKeyRing();
+        }
+        catch(TransportException e)
+        {
+            if(this.keyRing.getGeneration() == 0)
+            {
+                throw e;
+            }
+
+            return this.keyRing;
+        }
+    }
+
+    /**
+     * Returns the account's encryption key pair of a generation, which is the key others seal mail to. That of an older
+     * generation is kept in the sync store for as long as something sealed to it may still have to be opened.
+     *
+     * @param generation The generation.
+     * @return The key pair.
+     * @throws CryptographyException If the account deleted it, or this session never held it.
+     */
+    public KeyExchangeKeyPair encryptionKeyPair(long generation)
+    {
+        KeyRing ring = this.keyRing;
+        byte[] secret = ring.hasVault(generation) ? null : this.sync.get(SyncMethods.KEYS, String.valueOf(generation));
+        secret = secret == null ? ring.deliverySecret(generation) : secret;
+        if(secret == null)
+        {
+            throw new CryptographyException(String.format("This session does not hold the delivery key of generation %d", generation));
+        }
+
+        return Cryptography.keyExchangeKeyPairFromSeed(secret);
+    }
+
+    /**
+     * Returns the account's encryption key pairs this session holds, by generation, newest first. Older ones open what was sealed
+     * before the account made a new one.
+     *
+     * @return The key pairs, at most 64.
+     */
+    public Map<Long, KeyExchangeKeyPair> encryptionKeyPairs()
+    {
+        Map<Long, KeyExchangeKeyPair> pairs = new LinkedHashMap<>();
+        for(long generation = this.requireKeyRing().getGeneration(); generation > 0 && pairs.size() < CoreMethods.SpacesGetKeys.MAX_TAGS; generation--)
+        {
+            try
+            {
+                pairs.put(generation, this.encryptionKeyPair(generation));
+            }
+            catch(CryptographyException ignored)
+            {
+                // Deleted once nothing sealed to it was left
+            }
+        }
+
+        return pairs;
     }
 
     /**
@@ -2681,7 +3412,13 @@ public final class SocialboxClient implements AutoCloseable
             return known;
         }
 
-        return this.requireKeyRing().archiveKeyFor(ids);
+        FileKey found = this.requireKeyRing().archiveKeyFor(ids);
+        if(found == null && this.isOffline())
+        {
+            throw new TransportException(StandardError.SERVER_UNAVAILABLE, "The key has to be fetched and the server cannot be reached");
+        }
+
+        return found;
     }
 
     /**
@@ -2754,7 +3491,9 @@ public final class SocialboxClient implements AutoCloseable
 
     /**
      * Revokes one of the account's sessions as retired or compromised and starts a new generation without
-     * it, in one append. Needs the identity file.
+     * it, in one append. Needs the identity file. Revoking a compromised one vouches for the logs of the boards and chats it
+     * signed in, as they are now, so they keep working. {@link BoardsMethods#entriesSignedBy} and
+     * {@link ChatsMethods#entriesSignedBy} show what it signed there, for the user to check.
      *
      * @param identity The account's identity.
      * @param sessionKey The signing key of the session to revoke.
@@ -2763,8 +3502,39 @@ public final class SocialboxClient implements AutoCloseable
      */
     public AccountLogHead revokeSession(IdentityFile identity, TypedKey sessionKey, boolean compromised)
     {
-        return this.startGeneration(identity, state -> List.of(identity.revokeSession(state, sessionKey, this.contacts.verifiedHead(true),
-                this.contacts.verifiedHead(false), compromised)), Set.of());
+        List<byte[]> spaceHeads = compromised ? this.spaceHeads(sessionKey) : List.of();
+        AccountLogHead head = this.startGeneration(identity, state -> List.of(identity.revokeSession(state, sessionKey, this.contacts.verifiedHead(true),
+                this.contacts.verifiedHead(false), compromised, spaceHeads)), Set.of(), null);
+        this.contacts.reissueGrantsOf(sessionKey);
+        return head;
+    }
+
+    /**
+     * Adds the session of another install to the account log, with a new generation that includes it. Needs the identity file.
+     *
+     * @param identity The account's identity.
+     * @param sessionKey The new session's signing key.
+     * @param kexKey The new session's key exchange key.
+     * @return The new head.
+     */
+    public AccountLogHead addSession(IdentityFile identity, TypedKey sessionKey, TypedKey kexKey)
+    {
+        return this.startGeneration(identity, state -> List.of(identity.addSession(state, sessionKey, kexKey)), Set.of(),
+                state -> state.getSession(sessionKey) == null);
+    }
+
+    /**
+     * Names the log heads of the spaces a session signed in, the account's own first, as many as a revocation holds.
+     *
+     * @param sessionKey The signing key of the session to revoke.
+     * @return The heads, newest first.
+     */
+    private List<byte[]> spaceHeads(TypedKey sessionKey)
+    {
+        long deadline = System.currentTimeMillis() + SPACE_HEADS_TIMEOUT;
+        return Stream.concat(this.boards().headsSignedBy(sessionKey, deadline).stream(), this.chats().headsSignedBy(sessionKey, deadline).stream())
+                .sorted(Comparator.comparing(AbstractSpaceMethods.NamedHead::owned).reversed()).limit(AccountLogEntry.MAX_SPACE_HEADS)
+                .map(AbstractSpaceMethods.NamedHead::name).toList();
     }
 
     /**
@@ -2773,6 +3543,9 @@ public final class SocialboxClient implements AutoCloseable
      * copy of the old account key file stops working; the returned file is the account's key from now on and should be
      * exported again to the devices and backups that need one. Sessions and peers follow the change through the account
      * log.
+     * <p>
+     * A password goes with the account key it was set with, so an account that has one sets it again right after with
+     * {@link net.nosial.socialbox.client.methods.SettingsMethods#renewPassword(String, IdentityFile)}.
      *
      * @param current The current account key file.
      * @return The new account key file.
@@ -2780,7 +3553,7 @@ public final class SocialboxClient implements AutoCloseable
     public IdentityFile rotateAccountKey(IdentityFile current)
     {
         IdentityFile next = current.next();
-        this.startGeneration(next, state -> List.of(current.rotateAccountKey(state, next)), Set.of());
+        this.startGeneration(next, state -> List.of(current.rotateAccountKey(state, next)), Set.of(), null);
         this.identity = next;
         return next;
     }
@@ -2807,7 +3580,7 @@ public final class SocialboxClient implements AutoCloseable
      */
     public AccountLogHead rotateRootSecret(Collection<TypedKey> exclude)
     {
-        return this.startGeneration(this.identity, state -> List.of(), Set.copyOf(exclude));
+        return this.startGeneration(this.identity, state -> List.of(), Set.copyOf(exclude), null);
     }
 
     /**
@@ -2818,11 +3591,13 @@ public final class SocialboxClient implements AutoCloseable
      *                 the default identity key pair is used.
      * @param preceding A function that generates preceding AccountLogEntry objects based on the current AccountState.
      * @param exclude A set of TypedKey instances that should be excluded from this generation.
+     * @param due Whether a generation is still wanted once another device changed the log, null if it always is.
      * @return The newly generated AccountLogHead after successfully appending the drafted log entries to the account log.
      * @throws SocialboxException If the account log operation fails due to errors other than ACCOUNT_LOG_INVALID or
      *                            CONFLICT on the first attempt, or if the maximum allowable retry attempts are exceeded.
      */
-    private AccountLogHead startGeneration(IdentityFile identity, Function<AccountState, List<AccountLogEntry>> preceding, Set<TypedKey> exclude)
+    private AccountLogHead startGeneration(IdentityFile identity, Function<AccountState, List<AccountLogEntry>> preceding, Set<TypedKey> exclude,
+                                           Predicate<AccountState> due)
     {
         List<byte[]> secrets;
         long chainFrom = 0;
@@ -2840,25 +3615,52 @@ public final class SocialboxClient implements AutoCloseable
             }
         }
 
+        boolean readable = chainFrom == 0;
+        Map<TypedKey, TypedKey> published;
+        try
+        {
+            published = this.publishedBoxKeys(readable);
+        }
+        catch(VerificationException e)
+        {
+            readable = false;
+            published = this.publishedBoxKeys(false);
+        }
+
         for(int attempt = 1; ; attempt++)
         {
             AccountState state = this.resolveOwnState();
+            if(due != null && !due.test(state))
+            {
+                return state.getHead();
+            }
+
             SigningKeyPair signer = identity != null ? identity.accountKeyPair() : this.identityKeyPair;
             SyncCryptography.GenerationDraft draft = SyncCryptography.draftGeneration(this.origin, state, preceding.apply(state), exclude,
-                    secrets.isEmpty() ? null : secrets.getLast(), chainFrom, signer);
+                    secrets.isEmpty() ? null : secrets.getLast(), chainFrom, signer, published, this.address.isBot(), Map.copyOf(this.syncHeads));
             List<byte[]> all = new ArrayList<>(secrets);
             while(all.size() < state.getGenerations().size())
             {
-                // The generations stepped over are void and hold no secret
                 all.add(null);
             }
 
-            all.add(draft.secret());
+            all.add(draft.secrets().root());
             try
             {
+                if(readable)
+                {
+                    this.sync.stage(draft);
+                }
+
                 AccountLogHead head = this.settings.appendAccountLog(draft.entries(), draft.boxes(), draft.link());
-                this.logHead = head;
-                this.keyRing.update(all);
+                this.pinOwn(head);
+                this.keyRing.update(all, draft.secrets().vault());
+                this.sync.reseal();
+                if(due == null)
+                {
+                    this.chats.rekeyDirectChats();
+                }
+
                 return head;
             }
             catch(SocialboxException e)
@@ -2874,6 +3676,144 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the newest box key every session of the account published, by signing key. A new generation is sealed to them, so
+     * a copied session file opens nothing sealed after its session replaced its key.
+     *
+     * @param fresh Whether to read the heartbeats again, which needs readable keys.
+     * @return The keys. A session without one is sealed to by the key its log entry names.
+     */
+    public Map<TypedKey, TypedKey> publishedBoxKeys(boolean fresh)
+    {
+        Map<TypedKey, TypedKey> keys = new HashMap<>(this.publishedBoxKeys);
+        if(fresh)
+        {
+            // A session may have replaced its key a moment ago
+            this.sync.invalidate();
+            this.heartbeats(this.resolveOwnState(), true).forEach((session, heartbeat) ->
+            {
+                if(heartbeat.kexKey() != null)
+                {
+                    keys.put(session, heartbeat.kexKey());
+                }
+            });
+            this.publishedBoxKeys = Map.copyOf(keys);
+        }
+
+        // This session is sealed to by a key it still holds, whatever its heartbeat says
+        List<KeyExchangeKeyPair> own = this.boxKeys;
+        if(!own.isEmpty() && own.stream().noneMatch(key -> key.publicKey().equals(keys.get(this.identityKeyPair.publicKey()))))
+        {
+            keys.put(this.identityKeyPair.publicKey(), own.getLast().publicKey());
+        }
+
+        return keys;
+    }
+
+    /**
+     * Returns the key pairs this session's key boxes may be sealed to, oldest first.
+     *
+     * @return The key pairs, empty for anonymous and host clients.
+     */
+    public List<KeyExchangeKeyPair> getBoxKeys()
+    {
+        return this.boxKeys;
+    }
+
+    /**
+     * Reads the newest genuine heartbeat of each session of the account.
+     *
+     * @param state The account's state.
+     * @param moved Whether those written at an address the account moved away from count too.
+     * @return The heartbeats by signing key.
+     */
+    private Map<TypedKey, Heartbeat> heartbeats(AccountState state, boolean moved)
+    {
+        return this.heartbeats(this.sync.getAll(SyncMethods.SESSIONS).values(), state, moved);
+    }
+
+    /**
+     * Reads the newest genuine heartbeat of each session of the account.
+     *
+     * @param values The heartbeats as stored.
+     * @param state The account's state.
+     * @param moved Whether those written at an address the account moved away from count too.
+     * @return The heartbeats by signing key.
+     */
+    private Map<TypedKey, Heartbeat> heartbeats(Collection<byte[]> values, AccountState state, boolean moved)
+    {
+        Map<TypedKey, Heartbeat> heartbeats = new HashMap<>();
+        for(byte[] value : values)
+        {
+            Heartbeat heartbeat;
+            try
+            {
+                heartbeat = Codec.decode(Encoding.MSGPACK, value, Heartbeat.class);
+            }
+            catch(RuntimeException e)
+            {
+                continue;
+            }
+
+            // Only a session itself can sign its heartbeat, and a revoked one has no say; anything else in the collection is ignored
+            if(heartbeat != null && (moved || this.address.equals(heartbeat.address())) && state.getSession(heartbeat.signingKey()) != null &&
+                    state.getSession(heartbeat.signingKey()).isActive() && heartbeat.verifySignature())
+            {
+                heartbeats.merge(heartbeat.signingKey(), heartbeat, (a, b) -> a.lastActive() >= b.lastActive() ? a : b);
+            }
+        }
+
+        return heartbeats;
+    }
+
+    /**
+     * Returns whether one of the account's devices in use says it holds a copy of every file the account owns. Without one, those
+     * files are lost with the server, which an application tells the user.
+     *
+     * @return True if there is one.
+     */
+    public boolean hasKeeper()
+    {
+        long since = System.currentTimeMillis() - this.getSessionLifetime();
+        return this.heartbeats(this.resolveOwnState(), false).values().stream().anyMatch(heartbeat -> heartbeat.keeper() && heartbeat.lastActive() > since);
+    }
+
+    /**
+     * Checks the store a session pulled for the first time against what the account's other sessions say they saw of it.
+     *
+     * @param values The heartbeats as stored.
+     * @throws VerificationException With LOG_FORKED if another session saw a collection further than this one is shown.
+     */
+    public void checkFirstPull(Collection<byte[]> values)
+    {
+        this.checkSeenHeads(this.heartbeats(values, this.resolveOwnState(), false).values());
+    }
+
+    /**
+     * Compares the heads other sessions saw with those this one verified. One that saw a collection further means the server
+     * keeps the two on different branches, or rolled the store back.
+     *
+     * @param heartbeats The heartbeats of the other sessions.
+     * @throws VerificationException With LOG_FORKED if another session saw a collection further than
+     */
+    private void checkSeenHeads(Collection<Heartbeat> heartbeats)
+    {
+        Map<String, Heartbeat.CollectionHead> mine = new HashMap<>();
+        this.sync.verifiedHeads().forEach(head -> mine.put(head.collection(), head));
+        for(Heartbeat heartbeat : heartbeats)
+        {
+            for(Heartbeat.CollectionHead theirs : heartbeat.sync())
+            {
+                Heartbeat.CollectionHead seen = mine.get(theirs.collection());
+                long head = seen == null ? 0 : seen.head();
+                if(theirs.head() > head || (seen != null && theirs.head() == head && !Arrays.equals(theirs.digest(), seen.digest())))
+                {
+                    throw new VerificationException(VerificationException.Reason.LOG_FORKED, String.format("Session %s saw the sync collection %s further than this session is shown", heartbeat.signingKey(), theirs.collection()));
+                }
+            }
+        }
+    }
+
+    /**
      * Waits a short random time before retrying an append the log moved under, so racing devices spread out.
      *
      * @param attempt The attempt that failed.
@@ -2882,7 +3822,7 @@ public final class SocialboxClient implements AutoCloseable
     {
         try
         {
-            Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextLong(10, 101) * attempt);
+            Thread.sleep(ThreadLocalRandom.current().nextLong(10, 101) * attempt);
         }
         catch(InterruptedException e)
         {
@@ -2921,14 +3861,6 @@ public final class SocialboxClient implements AutoCloseable
     /**
      * Keeps the account's sessions honest with each other, whatever the server does. Call it when the client starts and
      * then periodically (for example daily). Each call does the following.
-     * <ol>
-     *     <li>Writes this session's sealed, signed heartbeat if the last one is older than a day.</li>
-     *     <li>Checks every other session's heartbeat for a log head this session is not shown, which means the server
-     *     shows the sessions different logs ({@link SocialboxException}).</li>
-     *     <li>Starts a new generation without the sessions whose newest heartbeat (or, without one, whose addition) is
-     *     older than the account's session lifetime ({@code session_lifetime} in {@link SyncMethods#SETTINGS},
-     *     default 14 days), so they can read nothing sealed afterwards.</li>
-     * </ol>
      *
      * @return The signing keys of the sessions that were left out of the new generation; empty if none was started.
      * @throws SocialboxException If this session itself was left out of the newest generation.
@@ -2937,27 +3869,16 @@ public final class SocialboxClient implements AutoCloseable
     public List<TypedKey> maintainSessions()
     {
         KeyRing ring = this.requireKeyRing();
-        AccountState state = this.resolveOwnState();
+        // Never from this device's own copy, whose old heartbeats would make sessions look unused that are not
+        AccountState state = this.fetchOwnState();
+        this.sync.pull();
         long now = System.currentTimeMillis();
-        Map<TypedKey, Heartbeat> heartbeats = new HashMap<>();
-        for(byte[] value : this.sync.getAll(SyncMethods.SESSIONS).values())
+        Map<TypedKey, Heartbeat> heartbeats = this.heartbeats(state, false);
+        Heartbeat own = heartbeats.get(this.identityKeyPair.publicKey());
+        if(own != null && own.kexKey() != null && this.boxKeys.stream().noneMatch(key -> key.publicKey().equals(own.kexKey())))
         {
-            Heartbeat heartbeat;
-            try
-            {
-                heartbeat = Codec.decode(Encoding.MSGPACK, value, Heartbeat.class);
-            }
-            catch(RuntimeException e)
-            {
-                continue;
-            }
-
-            // Only a session itself can sign its heartbeat; anything else in the collection is ignored
-            if(heartbeat != null && heartbeat.verifySignature() && this.address.equals(heartbeat.address()) &&
-                    state.getSession(heartbeat.signingKey()) != null)
-            {
-                heartbeats.merge(heartbeat.signingKey(), heartbeat, (a, b) -> a.lastActive() >= b.lastActive() ? a : b);
-            }
+            throw new VerificationException(VerificationException.Reason.SESSION_COPIED, "This session published a key this device never made, so a copy of its " +
+                    "session file is in use elsewhere");
         }
 
         for(Heartbeat heartbeat : heartbeats.values())
@@ -2968,28 +3889,11 @@ public final class SocialboxClient implements AutoCloseable
             }
         }
 
-        // A session that saw a collection further than this one sees it means the server keeps the two on different branches
-        Map<String, Heartbeat.CollectionHead> mine = new HashMap<>();
-        this.sync.verifiedHeads().forEach(head -> mine.put(head.collection(), head));
-        for(Heartbeat heartbeat : heartbeats.values())
-        {
-            for(Heartbeat.CollectionHead theirs : heartbeat.sync())
-            {
-                Heartbeat.CollectionHead seen = mine.get(theirs.collection());
-                long head = seen == null ? 0 : seen.head();
-                if(theirs.head() > head || (seen != null && theirs.head() == head && !Arrays.equals(theirs.digest(), seen.digest())))
-                {
-                    throw new VerificationException(VerificationException.Reason.LOG_FORKED, String.format("Session %s saw the sync collection %s further than " + "this session is shown", heartbeat.signingKey(), theirs.collection()));
-                }
-            }
-        }
-
-        Heartbeat own = heartbeats.get(this.identityKeyPair.publicKey());
+        this.checkSeenHeads(heartbeats.values());
         List<Heartbeat.CollectionHead> heads = this.sync.verifiedHeads();
-        if(own == null || now - own.lastActive() > 86_400_000L || own.logSeq() < state.getSeq() || (now - own.lastActive() > 3_600_000L && !sameHeads(own.sync(), heads)))
+        if(own == null || now - own.lastActive() > 86_400_000L || own.logSeq() < state.getSeq() || own.keeper() != this.files.isKeeper() || (now - own.lastActive() > 3_600_000L && !sameHeads(own.sync(), heads)))
         {
-            this.sync.put(SyncMethods.SESSIONS, this.identityKeyPair.publicKey().toString(), Codec.encode(Encoding.MSGPACK,
-                    Heartbeat.create(this.address, this.identityKeyPair, this.clientName, state.getHead(), heads)));
+            this.writeHeartbeat(state, heads, own == null ? null : own.kexKey());
         }
 
         long lifetime = this.getSessionLifetime();
@@ -3022,13 +3926,64 @@ public final class SocialboxClient implements AutoCloseable
             }
         }
 
-        if((stale.isEmpty() && !wronged) || ring.getGeneration() < current.number())
+        this.sync.reseal();
+        this.inbox.expireDeliveryKeys();
+        this.chats.expireDirectKeys();
+        this.boards.rekeyOldSpaces();
+        this.chats.rekeyOldSpaces();
+        if(ring.getGeneration() < current.number())
         {
+            return List.of();
+        }
+
+        if(stale.isEmpty() && !wronged)
+        {
+            Predicate<AccountState> old = latest -> now - latest.getCurrentGeneration().time() > GENERATION_LIFETIME;
+            // A bot's server makes its generations
+            if(!this.address.isBot() && old.test(state))
+            {
+                this.startGeneration(this.identity, latest -> List.of(), Set.of(), old);
+            }
+
             return List.of();
         }
 
         this.rotateRootSecret(stale);
         return List.copyOf(stale);
+    }
+
+    /**
+     * Writes this session's heartbeat, with a new box key once an exported session file holds one, so a crash never leaves the
+     * session without the key its next box is sealed to.
+     *
+     * @param state The account's state.
+     * @param heads The verified heads of the sync collections.
+     * @param published The key this session's last heartbeat published, or null if none.
+     */
+    private void writeHeartbeat(AccountState state, List<Heartbeat.CollectionHead> heads, TypedKey published)
+    {
+        KeyExchangeKeyPair pending;
+        synchronized(this)
+        {
+            pending = this.pendingExported ? this.pendingBoxKey : null;
+            if(pending != null)
+            {
+                List<KeyExchangeKeyPair> keys = new ArrayList<>(this.boxKeys);
+                keys.add(pending);
+                while(keys.size() > MAX_BOX_KEYS)
+                {
+                    // The oldest one opens the current box and the newest ones the next
+                    keys.remove(1);
+                }
+
+                this.boxKeys = List.copyOf(keys);
+                this.pendingBoxKey = null;
+                this.pendingExported = false;
+            }
+        }
+
+        this.sync.put(SyncMethods.SESSIONS, this.identityKeyPair.publicKey().toString(), Codec.encode(Encoding.MSGPACK, Heartbeat.create(this.address,
+                this.identityKeyPair, this.clientName, state.getHead(), heads, pending == null ? published : pending.publicKey(), this.files.isKeeper())));
     }
 
     /**
@@ -3048,12 +4003,33 @@ public final class SocialboxClient implements AutoCloseable
 
         try
         {
-            return ServerProperty.SESSION_LIFETIME.clamp(Long.parseLong(new String(value, StandardCharsets.UTF_8).trim()));
+            return clampLifetime(Long.parseLong(new String(value, StandardCharsets.UTF_8).trim()));
         }
         catch(NumberFormatException e)
         {
             return ServerProperty.SESSION_LIFETIME.getDefault();
         }
+    }
+
+    /**
+     * Sets the account's session lifetime for all of its devices, held to the protocol's bounds.
+     *
+     * @param lifetime The lifetime in milliseconds.
+     */
+    public void setSessionLifetime(long lifetime)
+    {
+        this.sync.put(SyncMethods.SETTINGS, "session_lifetime", Long.toString(clampLifetime(lifetime)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Holds a lifetime the user chose to the protocol's bounds. It may be shorter than what a server may choose for everyone.
+     *
+     * @param lifetime The lifetime in milliseconds.
+     * @return The lifetime within the bounds.
+     */
+    private static long clampLifetime(long lifetime)
+    {
+        return Math.clamp(lifetime, MIN_SESSION_LIFETIME, ServerProperty.SESSION_LIFETIME.getMaximum());
     }
 
     /**
@@ -3161,6 +4137,16 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns the clients of other servers this session is signed in to right now.
+     *
+     * @return The clients.
+     */
+    public List<SocialboxClient> connectedRemotes()
+    {
+        return this.remoteClients.values().stream().filter(client -> client.isConnected() && client.getSessionIdentity() != null).toList();
+    }
+
+    /**
      * Returns an anonymous client of another server, through the proxy when the home server runs it. Public things
      * that content names, such as hotlink cards, are resolved with it, so a sender cannot use them to learn who read
      * its content and when. This client's own domain returns this client, since the home server
@@ -3198,6 +4184,81 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Accepts the new host keys of a domain whose server started over, on every device of the account (core section 4.4).
+     * Boards and chats the account followed there are gone, see {@link AbstractSpaceMethods#listGoneSubscriptions()}. Before
+     * a client is connected, for example when its own domain started over, use {@link ServerResolver#acceptHostKeys}.
+     *
+     * @param otherDomain The domain.
+     * @param keys The fingerprints the user was shown ({@link VerificationException#getPresentedKeys()}).
+     * @throws VerificationException With DNS_MISMATCH if the domain publishes other keys by now.
+     */
+    public void acceptHostKeys(String otherDomain, List<HostKeyFingerprint> keys)
+    {
+        this.resolver.acceptHostKeys(otherDomain, keys);
+        if(otherDomain.equals(this.domain) || this.address == null)
+        {
+            return;
+        }
+
+        AcceptedHostKeys decision = new AcceptedHostKeys(keys, System.currentTimeMillis());
+        this.sync().put(SyncMethods.HOST_KEYS, otherDomain, Codec.encode(Encoding.MSGPACK, decision));
+        this.startOver(otherDomain, decision);
+        for(String key : List.of(otherDomain, "anonymous:" + otherDomain))
+        {
+            SocialboxClient remote = this.remoteClients.remove(key);
+            if(remote != null)
+            {
+                remote.close();
+            }
+        }
+    }
+
+    /**
+     * Takes in what the user accepted on any of the account's devices. Called by the sync store with the
+     * {@link SyncMethods#HOST_KEYS} records it holds.
+     *
+     * @param values The records by domain.
+     */
+    public void onAcceptedHostKeys(Map<String, byte[]> values)
+    {
+        values.forEach((otherDomain, value) ->
+        {
+            AcceptedHostKeys decision = Codec.decode(Encoding.MSGPACK, value, AcceptedHostKeys.class);
+            if(!otherDomain.equals(this.domain) && this.startedOver(otherDomain) < decision.accepted())
+            {
+                this.startOver(otherDomain, decision);
+            }
+        });
+    }
+
+    /**
+     * Starts over with a domain whose server started over, on this device. Boards and chats the account followed there are gone,
+     * see {@link AbstractSpaceMethods#listGoneSubscriptions()}.
+     *
+     * @param otherDomain The domain.
+     * @param decision The accepted host keys and when the user accepted them.
+     */
+    private void startOver(String otherDomain, AcceptedHostKeys decision)
+    {
+        this.startedOver.put(otherDomain, decision.accepted());
+        this.resolver.addAccepted(otherDomain, decision.keys());
+        this.transparency().startOver(otherDomain);
+        this.boards().startOver(otherDomain);
+        this.chats().startOver(otherDomain);
+    }
+
+    /**
+     * Returns when the user accepted that a domain's server started over. What the account followed there before is gone.
+     *
+     * @param otherDomain The domain.
+     * @return The time in milliseconds, 0 if it never did.
+     */
+    public long startedOver(String otherDomain)
+    {
+        return this.startedOver.getOrDefault(otherDomain, 0L);
+    }
+
+    /**
      * Exports the session so it can be continued later with {@link #restore(SessionFile, ServerResolver)}. The client
      * must not be used after the export unless the file is discarded.
      *
@@ -3206,20 +4267,33 @@ public final class SocialboxClient implements AutoCloseable
      * @return The session file.
      * @throws TransportException If the client is not connected.
      */
-    public SessionFile exportSession(boolean includeRootSecrets)
+    public synchronized SessionFile exportSession(boolean includeRootSecrets)
     {
-        Session current = this.session;
-        if(current == null)
+        UUID sessionUuid = this.getSessionUuid();
+        if(sessionUuid == null)
         {
             throw new TransportException("The client is not connected");
         }
 
-        return new SessionFile(this.address, this.domain, this.transportType, current.getSessionUuid(),
-                current.getKeys().clientToServer(), current.getKeys().serverToClient(), current.getSeq(),
+        List<KeyExchangeKeyPair> keys = new ArrayList<>(this.boxKeys);
+        if(!keys.isEmpty() && this.address != null && !this.address.isBot())
+        {
+            if(this.pendingBoxKey == null)
+            {
+                this.pendingBoxKey = KeyExchangeKeyPair.generate();
+            }
+
+            keys.add(this.pendingBoxKey);
+            this.pendingExported = true;
+        }
+
+        return new SessionFile(this.address, this.domain, this.transportType, sessionUuid,
                 this.identityKeyPair == null ? null : this.identityKeyPair.toPrivateString(),
-                this.encryptionKeyPair == null ? null : this.encryptionKeyPair.toPrivateString(),
-                includeRootSecrets ? this.keyRing.getSecrets() : null, Map.copyOf(this.syncHeads), this.logHead, this.clientName,
-                this.clientVersion, this.address == null ? null : this.keyRing.getArchiveKeys(), this.origin);
+                keys.isEmpty() ? null : keys.getFirst().toPrivateString(),
+                includeRootSecrets ? this.keyRing.getSecrets() : null, Map.copyOf(this.syncHeads), this.logPins, this.clientName,
+                this.clientVersion, this.address == null ? null : this.keyRing.getArchiveKeys(), this.origin,
+                keys.size() < 2 ? null : keys.subList(1, keys.size()).stream().map(KeyExchangeKeyPair::toPrivateString).toList(),
+                includeRootSecrets ? this.keyRing.getVaults() : null);
     }
 
     /**
@@ -3272,13 +4346,29 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Returns the resolved and verified server.
+     * Returns the resolved and verified server, connecting first if this client was opened without it.
      *
      * @return The server.
+     * @throws TransportException If it was never reached and cannot be reached now.
      */
     public ResolvedServer getServer()
     {
+        if(this.server == null && this.address != null)
+        {
+            this.requireConnected();
+        }
+
         return this.server;
+    }
+
+    /**
+     * Returns whether the server was reached and verified since this client was made, so what it runs is known.
+     *
+     * @return True if {@link #getServer()} answers without connecting.
+     */
+    public boolean isServerKnown()
+    {
+        return this.server != null;
     }
 
     /**
@@ -3318,11 +4408,12 @@ public final class SocialboxClient implements AutoCloseable
      */
     public SessionIdentity getSessionIdentity()
     {
-        return this.encryptionKeyPair == null || this.address == null ? null : new SessionIdentity(this.address, this.identityKeyPair, this.encryptionKeyPair);
+        List<KeyExchangeKeyPair> keys = this.boxKeys;
+        return keys.isEmpty() || this.address == null ? null : new SessionIdentity(this.address, this.identityKeyPair, keys.getFirst());
     }
 
     /**
-     * Returns the identity key pair that signs this session's requests.
+     * Returns the identity key pair that proves this session's handshakes.
      *
      * @return The identity key pair, null when anonymous.
      */
@@ -3341,21 +4432,77 @@ public final class SocialboxClient implements AutoCloseable
      */
     public FactorAuthorization authorizeFactorChange(StandardMethod method)
     {
-        Session current = this.session;
-        return this.identity == null || current == null ? null : FactorAuthorization.create(this.requireAddress(), method, current.getSessionUuid(),
-                this.identity.accountKeyPair());
+        return this.authorizeFactorChange(method, null);
     }
 
     /**
-     * Derives the password authenticator this session's address sends instead of a password.
+     * Returns the account key's approval of a change to a second factor that sets a new value. The approval binds the
+     * value, so nobody can replay it with another.
+     *
+     * @param method The settings method.
+     * @param password The public key of the new password, null for none.
+     * @return The approval, or null without an identity file or session.
+     */
+    public FactorAuthorization authorizeFactorChange(StandardMethod method, TypedKey password)
+    {
+        UUID session = this.provingSession();
+        return this.identity == null || session == null ? null : FactorAuthorization.create(this.requireAddress(), method, session,
+                password == null ? null : PasswordAuthenticator.value(password), this.identity.accountKeyPair());
+    }
+
+    /**
+     * Derives the signing key a password stands for at this server. It takes the identity file, so a session alone cannot
+     * test guesses of the password.
      *
      * @param password The password.
-     * @return The base64url authenticator.
-     * @throws SocialboxException With UNAUTHORIZED when anonymous.
+     * @return The key pair, whose public key the server keeps.
+     * @throws SocialboxException With UNAUTHORIZED without the identity file.
      */
-    public String authenticator(String password)
+    public SigningKeyPair passwordKeyPair(String password)
     {
-        return PasswordAuthenticator.deriveEncoded(this.requireAddress(), password);
+        byte[] linked = this.linkedPasswordKey;
+        return this.identity == null && linked != null ? PasswordAuthenticator.derive(this.origin, linked, this.domain, password) :
+                this.passwordKeyPair(this.identity, password);
+    }
+
+    private SigningKeyPair passwordKeyPair(IdentityFile identity, String password)
+    {
+        if(identity == null)
+        {
+            throw new SocialboxException(StandardError.UNAUTHORIZED, "A password is used together with the identity file");
+        }
+
+        return PasswordAuthenticator.derive(identity.origin(), PasswordAuthenticator.passwordKey(identity.origin(), identity.accountKeyPair()), this.domain, password);
+    }
+
+    /**
+     * Answers for the account's password in a call of this session.
+     *
+     * @param method The method called.
+     * @param password The password.
+     * @return The password's signature over the session.
+     */
+    public byte[] provePassword(String method, String password)
+    {
+        return this.provePassword(this.passwordKeyPair(password), method);
+    }
+
+    /**
+     * Answers for a password that was set with an earlier account key.
+     *
+     * @param identity The identity file it was set with.
+     * @param method The method called.
+     * @param password The password.
+     * @return The password's signature over the session.
+     */
+    public byte[] provePassword(IdentityFile identity, String method, String password)
+    {
+        return this.provePassword(this.passwordKeyPair(identity, password), method);
+    }
+
+    private byte[] provePassword(SigningKeyPair passwordKeyPair, String method)
+    {
+        return passwordKeyPair.sign(PasswordAuthenticator.tbs(this.domain, method, this.provingSession(), this.identityKeyPair.publicKey()));
     }
 
     /**
@@ -3367,6 +4514,81 @@ public final class SocialboxClient implements AutoCloseable
     {
         TransportInterface carrier = this.transport;
         return carrier != null && carrier.isConnected();
+    }
+
+    /**
+     * Returns whether the server could not be reached when it was last tried, so reads are answered from this device
+     * and changes fail.
+     *
+     * @return True while it is out of reach.
+     */
+    public boolean isOffline()
+    {
+        return System.currentTimeMillis() < this.offlineUntil || (!this.isConnected() && (this.session == null || this.server == null || this.reconnectFailures > 0));
+    }
+
+    /**
+     * Reads something of the account from its server, or from what this device holds while the server cannot be reached. Only
+     * silence counts as out of reach. Whatever the server refuses or gets wrong fails, so it cannot make a device settle for
+     * an older copy unnoticed.
+     *
+     * @param fetch Reads it from the server.
+     * @param held Returns what this device holds, null for nothing.
+     * @param <T> What is read.
+     * @return The value.
+     * @throws TransportException If the server cannot be reached and this device holds nothing.
+     */
+    public <T> T readOr(Supplier<T> fetch, Supplier<T> held)
+    {
+        if(this.isOffline())
+        {
+            T kept = held.get();
+            if(kept != null)
+            {
+                this.reconnectSoon();
+                return kept;
+            }
+        }
+
+        try
+        {
+            T fetched = fetch.get();
+            this.offlineUntil = 0;
+            return fetched;
+        }
+        catch(TransportException e)
+        {
+            this.offlineUntil = System.currentTimeMillis() + OFFLINE_RETRY;
+            T kept = held.get();
+            if(kept == null)
+            {
+                throw e;
+            }
+
+            return kept;
+        }
+    }
+
+    /**
+     * Opens the connection again in the background, unless that failed a moment ago.
+     */
+    private void reconnectSoon()
+    {
+        if(this.getSessionUuid() != null && !this.closed && !this.isConnected() && System.currentTimeMillis() >= this.reconnectNotBefore &&
+                this.reconnecting.compareAndSet(false, true))
+        {
+            Thread.ofVirtual().name("socialbox-reconnect").start(() ->
+            {
+                try
+                {
+                    this.reconnect();
+                }
+                finally
+                {
+                    this.reconnecting.set(false);
+                }
+            });
+        }
     }
 
     /**
@@ -3404,14 +4626,14 @@ public final class SocialboxClient implements AutoCloseable
      */
     public boolean reconnect()
     {
-        if(this.closed || this.session == null)
+        if(this.closed || this.getSessionUuid() == null)
         {
             return false;
         }
 
         synchronized(this.reconnectLock)
         {
-            if(this.isConnected())
+            if(this.session != null && this.isConnected())
             {
                 return true;
             }
@@ -3430,8 +4652,18 @@ public final class SocialboxClient implements AutoCloseable
                 }
 
                 this.openTransport();
+                Session kept = this.session;
+                if(kept == null || kept.getAge() >= ProtocolConstant.TRANSPORT_KEY_LIFETIME.getValue())
+                {
+                    this.resumes = this.getSessionUuid();
+                    this.session = null;
+                    this.renew();
+                }
+
+                this.refusal = null;
                 this.reconnectFailures = 0;
                 this.reconnectNotBefore = 0;
+                this.offlineUntil = 0;
                 this.connectionGeneration.incrementAndGet();
                 if(this.history != null && !this.outbox.entries().isEmpty())
                 {
@@ -3442,6 +4674,18 @@ public final class SocialboxClient implements AutoCloseable
             }
             catch(RuntimeException e)
             {
+                if(this.session == null)
+                {
+                    this.refusal = e instanceof SocialboxException error && (error.getError() == StandardError.SESSION_EXPIRED ||
+                            error.getError().retry() == StandardError.Retry.NEVER) ? error : null;
+                    TransportInterface opened = this.transport;
+                    this.transport = null;
+                    if(opened != null)
+                    {
+                        opened.close();
+                    }
+                }
+
                 int failures = ++this.reconnectFailures;
                 long wait = Math.min(60_000L, 1_000L << Math.min(6, failures - 1));
                 this.reconnectNotBefore = System.currentTimeMillis() + (long) (wait * (0.8 + 0.4 * Math.random()));
@@ -3462,8 +4706,9 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
-     * Pings streaming connections every so often, so a connection that silently died (a NAT dropped it, the network
-     * changed) is noticed within a minute and opened again, instead of waiting for pushes that never come.
+     * Pings streaming connections that were silent for a while, so a connection that silently died (a NAT dropped it,
+     * the network changed) is noticed within a minute and opened again, instead of waiting for pushes that never come.
+     * A call that waits on a silent connection asks for a ping at once.
      */
     private void startKeepalive()
     {
@@ -3476,16 +4721,24 @@ public final class SocialboxClient implements AutoCloseable
         {
             while(!this.closed)
             {
+                boolean asked;
                 try
                 {
-                    Thread.sleep(KEEPALIVE_INTERVAL);
+                    asked = this.pingNow.tryAcquire(Math.max(1_000L, KEEPALIVE_INTERVAL - this.silence()), TimeUnit.MILLISECONDS);
+                    this.pingNow.drainPermits();
                 }
                 catch(InterruptedException e)
                 {
                     return;
                 }
 
+                this.renewSoon();
                 TransportInterface carrier = this.transport;
+                if(!asked && carrier instanceof AbstractStreamingTransport && carrier.isConnected() && this.silence() < KEEPALIVE_INTERVAL)
+                {
+                    continue;
+                }
+
                 boolean alive;
                 try
                 {
@@ -3507,6 +4760,14 @@ public final class SocialboxClient implements AutoCloseable
                 }
             }
         });
+    }
+
+    /**
+     * Returns how long nothing arrived on an open streaming connection, in milliseconds, 0 without one.
+     */
+    private long silence()
+    {
+        return this.transport instanceof AbstractStreamingTransport carrier && carrier.isConnected() ? carrier.getSilence() : 0;
     }
 
     @Override
@@ -3532,9 +4793,6 @@ public final class SocialboxClient implements AutoCloseable
         }
     }
 
-    /**
-     * Builds and connects clients.
-     */
     public static final class Builder
     {
         private ServerResolver resolver;
@@ -3553,8 +4811,13 @@ public final class SocialboxClient implements AutoCloseable
         private SocialboxClient proxy;
         private BotKey botKey;
         private List<AccountLogEntry> importLog;
+        private List<TransparencyProof> importReceipts = List.of();
+        private TypedKey recoveryKey;
         private List<byte[]> rootSecrets;
         private Map<String, Long> syncHeads;
+        private KeyRing keyRing;
+        private List<KeyExchangeKeyPair> boxKeys;
+        private LinkedAccount linked;
 
         /**
          * Reaches the server through the account's home server's proxy (proxy function set). The server sees the home
@@ -3586,20 +4849,49 @@ public final class SocialboxClient implements AutoCloseable
         }
 
         /**
+         * Sets the recovery key a new account is registered with. Every account has one from its first moment. The client shows the
+         * {@link net.nosial.socialbox.client.objects.RecoveryCode} and has the user type one of its groups back before it connects.
+         *
+         * @param key The public key of the code.
+         * @return This builder.
+         */
+        public Builder recoveryKey(TypedKey key)
+        {
+            this.recoveryKey = key;
+            return this;
+        }
+
+        /**
          * Takes the account in at a server it moves to; the log is sent with {@code accountsImportLog}
          * when the server asks for it ({@link SessionFlag#LOG_IMPORT}), and the session keeps the root secrets and sync
          * pins it already held, since the new server holds no key boxes yet.
          *
          * @param log The account's whole log, ending in the move to the address signed in as.
+         * @param receipts The override receipts of the log.
          * @param rootSecrets The root secrets of every generation, oldest first.
          * @param syncHeads The sync heads the session pinned.
          * @return This builder.
          */
-        public Builder importing(List<AccountLogEntry> log, List<byte[]> rootSecrets, Map<String, Long> syncHeads)
+        public Builder importing(List<AccountLogEntry> log, List<TransparencyProof> receipts, List<byte[]> rootSecrets, Map<String, Long> syncHeads)
         {
             this.importLog = List.copyOf(log);
+            this.importReceipts = List.copyOf(receipts);
             this.rootSecrets = rootSecrets;
             this.syncHeads = syncHeads;
+            return this;
+        }
+
+        /**
+         * Continues a session elsewhere with the keys it held, for an account that moves or is recovered.
+         *
+         * @param ring The root and vault secrets, which must be of the generations the account's log lists.
+         * @param boxKeys The key pairs its key boxes may be sealed to.
+         * @return This builder.
+         */
+        public Builder keeping(KeyRing ring, List<KeyExchangeKeyPair> boxKeys)
+        {
+            this.keyRing = ring;
+            this.boxKeys = boxKeys;
             return this;
         }
 
@@ -3614,6 +4906,18 @@ public final class SocialboxClient implements AutoCloseable
             this.session = session;
             this.address = session.address();
             return this;
+        }
+
+        /**
+         * Signs in as an account this install was linked to by another device ({@link DeviceLink}). Second factors still apply.
+         *
+         * @param account The account, confirmed by the user.
+         * @return This builder.
+         */
+        public Builder linked(LinkedAccount account)
+        {
+            this.linked = account;
+            return this.session(account.session());
         }
 
         /**
@@ -3776,7 +5080,7 @@ public final class SocialboxClient implements AutoCloseable
             }
 
             SigningKeyPair identityKeyPair = null;
-            KeyExchangeKeyPair encryptionKeyPair = null;
+            List<KeyExchangeKeyPair> boxKeys = List.of();
             if(this.hostKeyPair != null)
             {
                 identityKeyPair = this.hostKeyPair;
@@ -3785,7 +5089,7 @@ public final class SocialboxClient implements AutoCloseable
             {
                 SessionIdentity keys = this.session != null ? this.session : SessionIdentity.generate(this.address);
                 identityKeyPair = keys.signingKeyPair();
-                encryptionKeyPair = keys.kexKeyPair();
+                boxKeys = this.boxKeys == null ? List.of(keys.kexKeyPair()) : this.boxKeys;
             }
 
             ServerResolver resolver = this.resolver == null ? ServerResolver.getDefault() : this.resolver;
@@ -3816,10 +5120,20 @@ public final class SocialboxClient implements AutoCloseable
                 head = this.identity.logHead();
             }
 
-            SocialboxClient client = new SocialboxClient(resolver, serverDomain, this.address, this.transports, identityKeyPair, encryptionKeyPair,
-                    this.identity, this.rootSecrets, null, this.syncHeads, head, this.clientName, this.clientVersion,
-                    this.identity == null ? null : this.identity.origin());
+            if(this.linked != null)
+            {
+                head = this.linked.head();
+            }
+
+            SocialboxClient client = new SocialboxClient(resolver, serverDomain, this.address, this.transports, identityKeyPair, boxKeys,
+                    this.identity, this.keyRing == null ? this.rootSecrets : this.keyRing.getSecrets(), null, this.keyRing == null ? null : this.keyRing.getVaults(),
+                    this.syncHeads, AccountPins.of(head, System.currentTimeMillis()), this.clientName, this.clientVersion,
+                    this.identity != null ? this.identity.origin() : this.linked != null ? this.linked.origin() : null);
+            client.linkedPasswordKey = this.linked == null ? null : this.linked.passwordKey();
             client.importLog = this.importLog;
+            client.importing = this.importLog != null;
+            client.importReceipts = this.importReceipts;
+            client.recoveryKey = this.recoveryKey;
             client.timeout = this.timeout;
             client.inboxWindow = this.inboxWindow;
             client.proxy = this.proxy;
@@ -3833,6 +5147,11 @@ public final class SocialboxClient implements AutoCloseable
                 else
                 {
                     client.logSessionIfOnlyChallenge();
+                }
+
+                if(client.getSessionInfo().authenticated())
+                {
+                    client.linkedPasswordKey = null;
                 }
             }
             catch(RuntimeException e)
