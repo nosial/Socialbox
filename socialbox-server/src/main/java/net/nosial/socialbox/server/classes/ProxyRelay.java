@@ -3,16 +3,19 @@ package net.nosial.socialbox.server.classes;
 import net.nosial.socialbox.enums.HttpRoute;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.exceptions.CryptographyException;
-import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.TicketProof;
+import net.nosial.socialbox.classes.protocol.ReplayWindow;
 import net.nosial.socialbox.enums.HttpHeader;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.proxy.ProxyTicket;
 import net.nosial.socialbox.objects.server.DnsRecord;
+import net.nosial.socialbox.objects.server.HostKeyFingerprint;
 import net.nosial.socialbox.server.classes.managers.SessionManager;
+import net.nosial.socialbox.server.classes.transport.TicketedRequest;
 import net.nosial.socialbox.server.objects.SessionRow;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -34,6 +37,7 @@ import java.time.Duration;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -48,18 +52,19 @@ public final class ProxyRelay
             .filter(route -> !"proxy".equals(route.getMode()))
             .collect(Collectors.toUnmodifiableSet());
     private static final Set<String> FORWARDED = Set.of("content-type", "accept", "range", "content-range", "retry-after", "etag");
-    private static final Set<String> RELAY_HEADERS = Stream.of(HttpHeader.PROXY_TICKET, HttpHeader.PROXY_PATH, HttpHeader.PROXY_MODE,
-            HttpHeader.MODE, HttpHeader.PEER).map(header -> header.getName().toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
+    private static final Set<String> RELAY_HEADERS = Stream.of(HttpHeader.PROXY_TICKET, HttpHeader.PROXY_REQUEST, HttpHeader.PROXY_BODY_HASH, HttpHeader.PROXY_PROOF,
+            HttpHeader.PROXY_PATH, HttpHeader.PROXY_MODE, HttpHeader.MODE, HttpHeader.PEER).map(header -> header.getName().toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER)
             .build();
     private static final int TICKET_LENGTH = 32;
     private static final Cache<String, Tunnel> TICKETS = Caffeine.newBuilder().maximumSize(1_000_000)
-            .expireAfterWrite(ServerLimit.PROXY_TICKET_LIFETIME.getMaximum(), TimeUnit.MILLISECONDS).build();
+            .expireAfterWrite(ProtocolConstant.PROXY_TICKET_LIFETIME.getValue(), TimeUnit.MILLISECONDS).build();
 
     /**
-     * What a ticket opens, which is the session it belongs to, the target and where it is.
+     * What a ticket opens, which is the session it belongs to, the target, where it is and which
+     * requests it already carried.
      */
-    private record Tunnel(UUID session, UUID account, String domain, String endpoint, long expires, boolean anonymous)
+    private record Tunnel(UUID session, UUID account, String domain, String endpoint, long expires, boolean anonymous, byte[] ticket, ReplayWindow requests)
     {
     }
 
@@ -91,14 +96,30 @@ public final class ProxyRelay
         }
 
         byte[] ticket = Cryptography.randomBytes(TICKET_LENGTH);
-        long expires = System.currentTimeMillis() + Configuration.getLimitsConfiguration().get(ServerLimit.PROXY_TICKET_LIFETIME);
-        TICKETS.put(key(ticket), new Tunnel(session.getUuid(), session.getAccountUuid(), domain,
-                record.getEndpoint(TransportType.HTTP), expires, anonymous));
-        return new ProxyTicket(ticket, domain, expires);
+        long expires = System.currentTimeMillis() + ProtocolConstant.PROXY_TICKET_LIFETIME.getValue();
+        TICKETS.put(HexFormat.of().formatHex(TicketProof.id(ticket)), new Tunnel(session.getUuid(), session.getAccountUuid(), domain,
+                record.getEndpoint(TransportType.HTTP), expires, anonymous, ticket, new ReplayWindow(0, ProtocolConstant.REPLAY_WINDOW.getInt())));
+        return new ProxyTicket(ticket, domain, expires, record.keys().stream().map(HostKeyFingerprint::fingerprint).toList());
     }
 
     /**
-     * Forwards one tunneled request.
+     * Lets a tunneled request through that proves its ticket and has a new number, which it takes. Runs before any of the
+     * body is read and never waits.
+     *
+     * @param request What the request says.
+     * @throws SocialboxException With PROXY_TICKET_INVALID if it does not hold.
+     */
+    public static void admit(TicketedRequest request)
+    {
+        Tunnel tunnel = TICKETS.getIfPresent(HexFormat.of().formatHex(request.id()));
+        if(tunnel == null || !request.isProvenBy(tunnel.ticket()) || !tunnel.requests().accept(request.number()))
+        {
+            throw new SocialboxException(StandardError.PROXY_TICKET_INVALID, "The proxy ticket is unknown, or the request does not prove it");
+        }
+    }
+
+    /**
+     * Forwards one tunneled request that was let through ({@link #admit}).
      *
      * @param method The request's method.
      * @param headers Its headers, with the ticket and the target path.
@@ -108,6 +129,12 @@ public final class ProxyRelay
     public static FullHttpResponse forward(HttpMethod method, HttpHeaders headers, byte[] body)
     {
         Tunnel tunnel = tunnel(headers.get(HttpHeader.PROXY_TICKET.getName()));
+        String bodyHash = headers.get(HttpHeader.PROXY_BODY_HASH.getName());
+        if(!Arrays.equals(bodyHash == null ? TicketProof.emptyHash() : Base64Url.decode(bodyHash), Cryptography.hash(body == null ? new byte[0] : body)))
+        {
+            throw new SocialboxException(StandardError.RPC_BAD_REQUEST, "The body is not the one the proof covers");
+        }
+
         String path = headers.get(HttpHeader.PROXY_PATH.getName());
         String mode = headers.get(HttpHeader.PROXY_MODE.getName());
         HttpRoute route = path == null ? null : HttpRoute.match(method.name(), path, mode);
@@ -149,7 +176,7 @@ public final class ProxyRelay
                     route == HttpRoute.DATA_GET ? null : body));
         }
 
-        long timeout = Math.max(15_000L, Configuration.getEventsConfiguration().maxWait() * 1000L + 5_000L);
+        long timeout = Math.max(15_000L, Configuration.getUpdatesConfiguration().maxWait() + 5_000L);
         request.timeout(Duration.ofMillis(timeout)).method(method.name(), body == null || body.length == 0 ? HttpRequest.BodyPublishers.noBody() :
                 HttpRequest.BodyPublishers.ofByteArray(body));
         HttpResponse<InputStream> answer;
@@ -157,7 +184,7 @@ public final class ProxyRelay
         try
         {
             answer = CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-            long max = ServerProperty.MAX_FRAME_SIZE.getMaximum();
+            long max = ProtocolConstant.MAX_FRAME_SIZE.getValue();
             try(InputStream stream = answer.body())
             {
                 answerBody = stream.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, max + 1));
@@ -192,25 +219,16 @@ public final class ProxyRelay
     }
 
     /**
-     * Resolves an encoded proxy ticket to its active tunnel.
+     * Resolves a proxy ticket's identifier to its active tunnel.
      *
-     * @param encoded The base64url-encoded ticket to resolve.
+     * @param encoded The base64url-encoded identifier.
      * @return The tunnel opened by the ticket.
      * @throws SocialboxException If the ticket is missing, malformed, unknown, expired, or belongs to a closed, expired, or missing session.
      */
     private static Tunnel tunnel(String encoded)
     {
-        byte[] ticket;
-        try
-        {
-            ticket = encoded == null ? null : Base64Url.decode(encoded.strip());
-        }
-        catch(IllegalArgumentException e)
-        {
-            ticket = null;
-        }
-
-        Tunnel tunnel = ticket == null || ticket.length != TICKET_LENGTH ? null : TICKETS.getIfPresent(key(ticket));
+        String id = encoded == null ? "" : HexFormat.of().formatHex(Base64Url.decode(encoded));
+        Tunnel tunnel = TICKETS.getIfPresent(id);
         if(tunnel == null || tunnel.expires() < System.currentTimeMillis())
         {
             throw new SocialboxException(StandardError.PROXY_TICKET_INVALID, "Unknown or expired proxy ticket");
@@ -219,21 +237,10 @@ public final class ProxyRelay
         SessionRow session = SessionManager.getSession(tunnel.session());
         if(session == null || session.isClosed() || SessionManager.isExpired(session))
         {
-            TICKETS.invalidate(key(ticket));
+            TICKETS.invalidate(id);
             throw new SocialboxException(StandardError.PROXY_TICKET_INVALID, "The ticket's session is gone");
         }
 
         return tunnel;
-    }
-
-    /**
-     * Computes the hexadecimal hash key used to identify a ticket.
-     *
-     * @param ticket The raw ticket bytes to hash.
-     * @return The hexadecimal hash of the ticket.
-     */
-    private static String key(byte[] ticket)
-    {
-        return Cryptography.hashHex(ticket);
     }
 }
