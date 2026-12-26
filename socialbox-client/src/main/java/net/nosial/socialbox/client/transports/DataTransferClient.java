@@ -1,6 +1,8 @@
 package net.nosial.socialbox.client.transports;
 
 import net.nosial.socialbox.client.classes.ProxyTunnel;
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.TicketProof;
 import net.nosial.socialbox.classes.encoding.Base64Url;
 import net.nosial.socialbox.enums.HttpHeader;
 import net.nosial.socialbox.enums.HttpRoute;
@@ -16,8 +18,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
 
 public final class DataTransferClient implements AutoCloseable
@@ -25,6 +31,7 @@ public final class DataTransferClient implements AutoCloseable
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration CHUNK_TIMEOUT = Duration.ofMinutes(10);
     private static final int MAX_ERROR_BODY = 64 * 1024;
+    private static final Map<Transfer, AtomicLong> NUMBERS = Collections.synchronizedMap(new WeakHashMap<>());
 
     private final HttpClient client;
     private final URI endpoint;
@@ -105,7 +112,7 @@ public final class DataTransferClient implements AutoCloseable
      */
     public boolean put(Transfer transfer, long index, byte[] sealed, LongConsumer sent)
     {
-        HttpRequest request = this.request(transfer, index).PUT(counted(sealed, sent)).build();
+        HttpRequest request = this.request(transfer, index, HttpRoute.DATA_PUT, sealed).PUT(counted(sealed, sent)).build();
         HttpResponse<byte[]> response = this.send(request, CappedBody.handler(MAX_ERROR_BODY));
         if(response.statusCode() == 201 || response.statusCode() == 200)
         {
@@ -128,7 +135,7 @@ public final class DataTransferClient implements AutoCloseable
      */
     public byte[] get(Transfer transfer, long index, int maxSize, LongConsumer received)
     {
-        HttpRequest request = this.request(transfer, index).GET().build();
+        HttpRequest request = this.request(transfer, index, HttpRoute.DATA_GET, null).GET().build();
         HttpResponse<byte[]> response = this.send(request, info -> new CappedBody(info.statusCode() == 200 ? maxSize : MAX_ERROR_BODY, info.statusCode() == 200 ? received : ignored -> {}));
         if(response.statusCode() == 200)
         {
@@ -140,24 +147,37 @@ public final class DataTransferClient implements AutoCloseable
     }
 
     /**
-     * Creates an HTTP request builder for a transfer chunk request.
+     * Creates an HTTP request builder for a transfer chunk request. Each one proves the ticket under a number of its own,
+     * so a request is never sent twice as it is.
      *
      * @param transfer The transfer whose ticket identifies the data plane operation.
      * @param index The chunk index to send in the request headers.
-     * @return The request builder configured with the chunk timeout, transfer ticket, and chunk index headers.
+     * @param route Download or upload.
+     * @param body The chunk of an upload, null for a download.
+     * @return The request builder.
      */
-    private HttpRequest.Builder request(Transfer transfer, long index)
+    private HttpRequest.Builder request(Transfer transfer, long index, HttpRoute route, byte[] body)
     {
-        HttpRequest.Builder builder = this.tunnel != null ? this.tunnel.request(HttpRoute.DATA_PUT) :
-                HttpRequest.newBuilder(this.endpoint).header(HttpHeader.MODE.getName(), HttpRoute.DATA_PUT.getMode());
+        long number = NUMBERS.computeIfAbsent(transfer, ignored -> new AtomicLong()).incrementAndGet();
+        byte[] bodyHash = body == null ? TicketProof.emptyHash() : Cryptography.hash(body);
+        HttpRequest.Builder builder = this.tunnel != null ? this.tunnel.request(route, body) :
+                HttpRequest.newBuilder(this.endpoint).header(HttpHeader.MODE.getName(), route.getMode());
         if(this.http3)
         {
             builder.setOption(HttpOption.H3_DISCOVERY, HttpOption.Http3DiscoveryMode.HTTP_3_URI_ONLY);
         }
 
+        if(body != null)
+        {
+            builder.header(HttpHeader.BODY_HASH.getName(), Base64Url.encode(bodyHash));
+        }
+
         return builder
                 .timeout(CHUNK_TIMEOUT)
-                .header(HttpHeader.TICKET.getName(), Base64Url.encode(transfer.ticket()))
+                .header(HttpHeader.TICKET.getName(), Base64Url.encode(TicketProof.id(transfer.ticket())))
+                .header(HttpHeader.REQUEST.getName(), Long.toString(number))
+                .header(HttpHeader.PROOF.getName(), Base64Url.encode(TicketProof.compute(transfer.ticket(), route.getMethod(), route.getMode(), route.getPath(), number,
+                        index, null, body == null ? 0 : body.length, bodyHash)))
                 .header(HttpHeader.CHUNK.getName(), Long.toString(index));
     }
 
@@ -243,6 +263,6 @@ public final class DataTransferClient implements AutoCloseable
     @Override
     public void close()
     {
-        this.client.close();
+        this.client.shutdownNow();
     }
 }
