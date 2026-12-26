@@ -10,6 +10,7 @@ import io.netty.channel.ChannelInitializer;
 import io.netty.channel.DefaultEventLoopGroup;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.local.LocalAddress;
 import io.netty.channel.local.LocalChannel;
 import io.netty.channel.local.LocalServerChannel;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
@@ -41,7 +43,9 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class HttpRequestHandlerTest
 {
@@ -83,6 +87,28 @@ public class HttpRequestHandlerTest
         FullHttpResponse missing = exchange(channel, request(HttpMethod.GET, "/nothing", null, new byte[0]));
         assertEquals(404, missing.status().code());
         assertEquals(Integer.toString(StandardError.TRANSPORT_DISABLED.getCode()), missing.headers().get(HttpHeader.ERROR.getName()));
+    }
+
+    @Test
+    public void testConnectionErrorCloses()
+    {
+        EmbeddedChannel channel = new EmbeddedChannel(new HttpRequestHandler(TransportType.HTTP, true, true));
+        channel.pipeline().fireExceptionCaught(new IOException("Connection reset"));
+        assertFalse(channel.isOpen());
+        // Throws what reached the end of the pipeline, which Netty would warn about
+        channel.checkException();
+    }
+
+    @Test
+    public void testDataErrorHidesInternalFailures()
+    {
+        FullHttpResponse response = HttpRequestHandler.dataError(SocialboxException.internal("Database query failed: secret_table", null));
+        assertEquals(StandardError.INTERNAL_SERVER_ERROR.getDataPlaneStatus(), response.status().code());
+        assertEquals(Integer.toString(StandardError.INTERNAL_SERVER_ERROR.getCode()), response.headers().get(HttpHeader.ERROR.getName()));
+        assertFalse(response.content().toString(StandardCharsets.UTF_8).contains("secret_table"));
+
+        FullHttpResponse refused = HttpRequestHandler.dataError(new SocialboxException(StandardError.CHUNK_INVALID, "Too short"));
+        assertTrue(refused.content().toString(StandardCharsets.UTF_8).contains("Too short"));
     }
 
     @Test

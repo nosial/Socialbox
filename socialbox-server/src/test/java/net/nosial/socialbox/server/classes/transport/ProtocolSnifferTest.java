@@ -19,6 +19,7 @@ import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.objects.protocol.TransportError;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -60,6 +61,16 @@ public class ProtocolSnifferTest
         TransportError error = this.request(EnumSet.of(TransportType.TCP, TransportType.HTTP), "GET /ws HTTP/1.1\r\nHost: test\r\n" +
                 "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
         assertEquals(StandardError.TRANSPORT_DISABLED.getCode(), error.code());
+    }
+
+    @Test
+    public void testConnectionErrorCloses()
+    {
+        EmbeddedChannel channel = new EmbeddedChannel(new ProtocolSniffer(EnumSet.of(TransportType.HTTP), null));
+        channel.pipeline().fireExceptionCaught(new IOException("Connection reset"));
+        assertFalse(channel.isOpen());
+        // Throws what reached the end of the pipeline, which Netty would warn about
+        channel.checkException();
     }
 
     private TransportError request(Set<TransportType> transports, String request) throws InterruptedException
