@@ -1823,8 +1823,12 @@ public final class FilesMethods extends AbstractMethods
     }
 
     /**
-     * Runs a chunk transfer, renewing the ticket when it expired and retrying passing failures (busy server, lost
-     * connection) with growing waits. A ticket that cannot be renewed means access ended; that error is final.
+     * Runs an action with a transfer, retrying when the transfer is invalid or the server is busy.
+     *
+     * @param transfer The current transfer reference, updated or reused during retry handling
+     * @param renew How to open a new transfer when the current one is invalid
+     * @param action The action to run with the current transfer
+     * @return The action's result
      */
     private <T> T withRetries(AtomicReference<Transfer> transfer, Supplier<Transfer> renew, Function<Transfer, T> action)
     {
@@ -1850,7 +1854,6 @@ public final class FilesMethods extends AbstractMethods
 
                 if(e.getError() == StandardError.TRANSFER_INVALID)
                 {
-                    // Renewing fails with NOT_FOUND if the file is gone or access ended
                     transfer.set(renew.get());
                     continue;
                 }
@@ -1882,13 +1885,6 @@ public final class FilesMethods extends AbstractMethods
 
     /**
      * Waits for all supplied futures to complete.
-     *
-     * If one or more futures complete exceptionally, the first failure is rethrown after
-     * all futures have been awaited. Runtime causes are rethrown directly; non-runtime
-     * causes are wrapped in a RuntimeException.
-     *
-     * If the current thread is interrupted while waiting, the interrupt status is
-     * restored and a SocialboxException is thrown.
      *
      * @param futures the futures to wait for
      * @throws SocialboxException if the current thread is interrupted while waiting
