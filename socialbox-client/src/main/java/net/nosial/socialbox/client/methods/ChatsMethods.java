@@ -2926,6 +2926,49 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         return Math.max(stored, this.pendingReads.getOrDefault(chat, 0L));
     }
 
+
+    /**
+     * Returns whether a sender may alert this account about a message of a chat it follows. A host speaks for the
+     * public chats of its domain, whose messages it can read. In a private chat only a current member does.
+     *
+     * @param chat The chat.
+     * @param sender The alert's verified sender.
+     * @return True if it may.
+     */
+    boolean mayAlert(ChatAddress chat, PeerAddress sender)
+    {
+        if(this.getSubscription(chat) == null)
+        {
+            return false;
+        }
+
+        return chat.isPrivate() ? !sender.isHost() && isMember(this.privateState(chat).roleOf(sender)) : sender.isHost() && sender.domain().equals(chat.domain());
+    }
+
+    /**
+     * Returns a message's position in a chat.
+     *
+     * @param chat The chat.
+     * @param messageUuid The message.
+     * @return The position, 0 if the message is not there (any more).
+     */
+    long positionOf(ChatAddress chat, UUID messageUuid)
+    {
+        List<ChatMessageView> views = chat.isPrivate() ? this.readPrivate(chat).messages() : this.getMessages(chat, List.of(messageUuid));
+        return views.stream().filter(view -> view.message() != null && messageUuid.equals(view.message().messageUuid()) && !view.deleted())
+                .mapToLong(ChatMessageView::seq).findFirst().orElse(0);
+    }
+
+    /**
+     * Returns whether the specified role is considered a member of a private chat.
+     *
+     * @param role The role to check.
+     * @return True if the role is OWNER, ADMIN, or MEMBER; false otherwise.
+     */
+    private static boolean isMember(SpaceRole role)
+    {
+        return role == SpaceRole.OWNER || role == SpaceRole.ADMIN || role == SpaceRole.MEMBER;
+    }
     /**
      * Registers what chats do with the actions of their notifications, which is joining or declining the public chat an
      * invitation names.
