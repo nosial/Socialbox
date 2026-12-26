@@ -481,6 +481,162 @@ public final class SocialboxClient implements AutoCloseable
     }
 
     /**
+     * Returns what lets the server of another domain ask about this session at its home server, null at home and for sessions
+     * that belong to no account.
+     */
+    private Visit visit()
+    {
+        return this.address == null || this.address.isHost() || this.address.domain().equals(this.domain) ? null :
+                Visit.create(this.address, this.domain, this.identityKeyPair);
+    }
+
+    /**
+     * Returns the transport error of a refused finish, as the server would have sent it had it not been sealed.
+     */
+    private static TransportException refused(FinishResult.Failure failure)
+    {
+        if(failure == null)
+        {
+            return new TransportException(StandardError.RPC_BAD_REQUEST, "The server answered the handshake with nothing");
+        }
+
+        StandardError error = CodedEnumInterface.fromCode(StandardError.class, failure.code());
+        error = error == null ? StandardError.UNKNOWN : error;
+        Map<String, Object> data = new HashMap<>();
+        if(failure.data() instanceof Map<?, ?> map)
+        {
+            map.forEach((key, value) -> data.put(String.valueOf(key), value));
+        }
+
+        Long retryAfter = data.get(SocialboxException.RETRY_AFTER) instanceof Number seconds ? seconds.longValue() : null;
+        StandardError reported = error.isTransport() ? error : switch(error)
+        {
+            case RATE_LIMITED -> StandardError.TOO_MANY_REQUESTS;
+            case INTERNAL_SERVER_ERROR -> StandardError.SERVER_ERROR;
+            default -> StandardError.HANDSHAKE_REFUSED;
+        };
+        if(reported == StandardError.HANDSHAKE_REFUSED)
+        {
+            data.put("reason", failure.code());
+        }
+
+        return new TransportException(reported, failure.message(), data, null, 0, retryAfter, null);
+    }
+
+    /**
+     * Puts a session in place of the one before. Its RPC starts over, so calls still waiting on the old one fail and
+     * followers subscribe again.
+     */
+    private void replaceSession(Session established)
+    {
+        RpcState<Void> old;
+        synchronized(this.rpcLock)
+        {
+            old = this.rpc;
+            this.rpc = null;
+            this.functionSets.clear();
+            this.session = established;
+            this.keysRefused = false;
+        }
+
+        this.connectionGeneration.incrementAndGet();
+        if(old != null)
+        {
+            old.fail(new TransportException("The session was renewed"));
+        }
+    }
+
+    /**
+     * Continues the session under new transport keys with a new handshake. Anonymous sessions and those of
+     * servers have nothing to carry over and are opened anew.
+     *
+     * @throws TransportException With SESSION_EXPIRED if the session ended.
+     */
+    private void renew()
+    {
+        synchronized(this.reconnectLock)
+        {
+            this.renewNotBefore = System.currentTimeMillis() + RENEW_INTERVAL;
+            this.handshake(this.address == null || this.address.isHost() ? null : this.getSessionUuid());
+            // The first call of the new session ends the old one, and starts its pushes
+            this.getSessionState();
+        }
+    }
+
+    /**
+     * Renews the session in the background once its keys are a day old and nothing runs that would break.
+     */
+    private void renewSoon()
+    {
+        Session current = this.session;
+        if(!this.isRenewalDue(current) || System.currentTimeMillis() < this.renewNotBefore)
+        {
+            return;
+        }
+
+        this.renewNotBefore = System.currentTimeMillis() + RENEW_INTERVAL;
+        Thread.ofVirtual().name("socialbox-renew").start(() ->
+        {
+            try
+            {
+                synchronized(this.reconnectLock)
+                {
+                    if(this.session == current && this.isRenewalDue(current))
+                    {
+                        this.renew();
+                    }
+                }
+            }
+            catch(RuntimeException ignored)
+            {
+                // The session goes on under its keys, and this is tried again
+            }
+        });
+    }
+
+    private boolean isRenewalDue(Session current)
+    {
+        RpcState<Void> state = this.rpc;
+        return current != null && !this.closed && current.getAge() >= ProtocolConstant.SESSION_RENEWAL.getValue() && System.currentTimeMillis() >= this.provenUntil && this.isConnected() &&
+                this.holds.isEmpty() && (state == null || state.pendingCalls() == 0);
+    }
+
+    /**
+     * Returns the session something is about to be proven for, such as an answer for the password. The session is not renewed
+     * on its own for a while then, so the server gets the proof from the session it names.
+     *
+     * @return The session identifier, null without a session.
+     */
+    public UUID provingSession()
+    {
+        synchronized(this.reconnectLock)
+        {
+            this.provenUntil = System.currentTimeMillis() + PROOF_PAUSE;
+            return this.getSessionUuid();
+        }
+    }
+
+    /**
+     * Keeps the session from being renewed on its own while something runs that would break, such as a transfer or a call.
+     *
+     * @param work What runs, given to {@link #release} once it ended.
+     */
+    public void hold(Object work)
+    {
+        this.holds.add(work);
+    }
+
+    /**
+     * Ends a {@link #hold}.
+     *
+     * @param work What ran.
+     */
+    public void release(Object work)
+    {
+        this.holds.remove(work);
+    }
+
+    /**
      * Solves a registration's proof-of-work challenge, once per session, and only the challenge intended for
      * this server and session, so a server cannot spend the device's power on work of its choosing.
      */
