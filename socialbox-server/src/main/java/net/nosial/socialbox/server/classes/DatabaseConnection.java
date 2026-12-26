@@ -365,7 +365,13 @@ public final class DatabaseConnection
     }
 
     /**
-     * Builds the statement of {@link #queryPages} for a number of keys.
+     * Prepares the {@code SELECT ... WHERE key=? AND modseq>? ORDER BY modseq LIMIT ?} statements for every key, joined
+     * by {@code UNION ALL}, so one statement reads the page after each key's position instead of one statement per key.
+     *
+     * @param select The {@code SELECT ... FROM table} part, whose columns include the key.
+     * @param key The key column.
+     * @param count The number of keys, at least 1.
+     * @return The statement.
      */
     static String pagesSql(String select, String key, int count)
     {
@@ -783,11 +789,6 @@ public final class DatabaseConnection
         }
     }
 
-    /**
-     * Maps a result set row to a value.
-     *
-     * @param <T> The value type.
-     */
     @FunctionalInterface
     public interface RowMapper<T>
     {
