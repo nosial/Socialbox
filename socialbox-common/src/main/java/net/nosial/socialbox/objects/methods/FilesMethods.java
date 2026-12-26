@@ -28,19 +28,15 @@ public final class FilesMethods
      * sealed chunks upload unchanged
      *
      * @param fileUuid The file's existing uuid.
-     * @param chunkSize The plaintext size of every chunk but the last, which is this server's {@code files_chunk_size}.
+     * @param chunkSize The plaintext size of every chunk but the last, one of {@code files_chunk_sizes}.
      * @param chunkCount The number of chunks.
      * @param finalSize The sealed size of the last chunk.
-     * @param container The function set container to upload into, omitted for the account's own files.
-     * @param containerProof The container's proof, omitted if none.
      */
     public record FilesRehost(
             @Param(value = "file_uuid") UUID fileUuid,
             @Param(value = "chunk_size", min = 1, max = Integer.MAX_VALUE) int chunkSize,
             @Param(value = "chunk_count", min = 1) long chunkCount,
-            @Param(value = "final_size", min = 1, max = Integer.MAX_VALUE) int finalSize,
-            @Param(value = "container", required = false, maxLength = 400) String container,
-            @Param(value = "container_proof", required = false, maxLength = 4096) byte[] containerProof)
+            @Param(value = "final_size", min = 1, max = Integer.MAX_VALUE) int finalSize)
             implements MethodParametersInterface<FileUpload>
     {
     }
@@ -48,7 +44,7 @@ public final class FilesMethods
     /**
      * The parameters of {@code filesCreate}.
      *
-     * @param chunkSize The plaintext size of every chunk but the last, which is this server's {@code files_chunk_size}.
+     * @param chunkSize The plaintext size of every chunk but the last, one of {@code files_chunk_sizes}.
      * @param chunkCount The number of chunks.
      * @param finalSize The sealed size of the last chunk.
      * @param container The function set container to upload into, omitted for the account's own files.
