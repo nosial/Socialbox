@@ -9,7 +9,7 @@ import net.nosial.socialbox.enums.StandingStatus;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.InformationField;
 import net.nosial.socialbox.objects.Peer;
-import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.accounts.AccountLogPage;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
 import net.nosial.socialbox.objects.accounts.AccountState;
@@ -41,8 +41,26 @@ public final class PeerResolver
      */
     public static AccountRow requireLocalPeer(PeerAddress address)
     {
+        AccountRow peer = requireLocalAccount(address);
+        if(peer.status() == AccountStatus.DISABLED)
+        {
+            throw notFound(address);
+        }
+
+        return peer;
+    }
+
+    /**
+     * Returns a registered local account, also one that an administrator disabled, which only {@link Reach} may answer for.
+     *
+     * @param address The address.
+     * @return The account.
+     * @throws SocialboxException With PEER_NOT_FOUND if there is none.
+     */
+    static AccountRow requireLocalAccount(PeerAddress address)
+    {
         AccountRow peer = ServerIdentity.isLocal(address) && !address.isHost() ? AccountManager.getAccountByUsername(address.username()) : null;
-        if(peer == null || (!peer.isActive() && peer.status() != AccountStatus.MOVED))
+        if(peer == null || peer.status() == AccountStatus.PENDING)
         {
             throw notFound(address);
         }
@@ -202,13 +220,12 @@ public final class PeerResolver
      * given to an earlier account, which was deleted rather than moved, and does not apply.
      *
      * @param address The account.
-     * @param sessionKey A session key of the account, so its home server answers for a hidden account, may be null.
      * @return The time (ms).
      */
-    public static long genesisTime(PeerAddress address, TypedKey sessionKey)
+    public static long genesisTime(PeerAddress address)
     {
         AccountState known = ServerIdentity.isLocal(address) ? null : Federation.getKnownState(address);
-        return (known != null && !known.isEmpty() ? known : resolveAccountState(address, sessionKey)).getGenesisTime();
+        return (known != null && !known.isEmpty() ? known : resolveAccountState(address)).getGenesisTime();
     }
 
     /**
@@ -216,13 +233,12 @@ public final class PeerResolver
      * differ by the allowed skew.
      *
      * @param address The account.
-     * @param sessionKey A session key of the account, may be null.
      * @param given When it was given (ms).
      * @return True if it applies.
      */
-    public static boolean givenToCurrent(PeerAddress address, TypedKey sessionKey, long given)
+    public static boolean givenToCurrent(PeerAddress address, long given)
     {
-        return given + ProtocolConstant.MAX_CLOCK_SKEW.getValue() >= genesisTime(address, sessionKey);
+        return given + ProtocolConstant.MAX_CLOCK_SKEW.getValue() >= genesisTime(address);
     }
 
     /**
@@ -230,18 +246,17 @@ public final class PeerResolver
      * from the peer's home server, verified against its standing and this server's pin.
      *
      * @param address The peer.
-     * @param sessionKey A session key of the peer, which shows its home server that this server knows the account, may be null.
      * @return The state.
      * @throws SocialboxException If the peer does not exist or its home server's answers do not add up.
      */
-    public static AccountState resolveAccountState(PeerAddress address, TypedKey sessionKey)
+    public static AccountState resolveAccountState(PeerAddress address)
     {
         if(ServerIdentity.isLocal(address))
         {
             return AccountLogManager.getState(requireLocalPeer(address));
         }
 
-        Federation.RemoteAccount account = Federation.resolveRemoteAccount(address, sessionKey);
+        Federation.RemoteAccount account = Federation.resolveRemoteAccount(address);
         if(!account.standing().isGood() && account.standing().status() != StandingStatus.SESSION_EXPIRED)
         {
             throw new SocialboxException(StandardError.PEER_NOT_FOUND, String.format("%s does not vouch for %s", address.domain(), address));
@@ -260,11 +275,11 @@ public final class PeerResolver
      * @param pass A reach pass of the peer the asker showed, may be null.
      * @param known A head of the peer's log the asker showed, may be null.
      * @param sessionKey A session key of the peer the asker showed, may be null.
-     * @return The entries, oldest first.
+     * @return The entries, oldest first, with the override receipts that name one of them.
      */
-    public static List<AccountLogEntry> getAccountLog(PeerAddress address, long after, int limit, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
+    public static AccountLogPage getAccountLog(PeerAddress address, long after, int limit, ReachPass pass, AccountLogHead known, TypedKey sessionKey)
     {
-        List<AccountLogEntry> entries = Federation.withExternal(address.domain(), client -> client.getAccountLog(address, after, pass, known, sessionKey));
-        return entries.subList(0, Math.min(entries.size(), limit));
+        AccountLogPage page = Federation.withExternal(address.domain(), client -> client.getAccountLogPage(address, after, pass, known, sessionKey));
+        return new AccountLogPage(page.entries().subList(0, Math.min(page.entries().size(), limit)), page.receipts());
     }
 }
