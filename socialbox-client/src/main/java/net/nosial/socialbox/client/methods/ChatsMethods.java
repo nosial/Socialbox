@@ -2263,6 +2263,24 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     }
 
     /**
+     * Reads a private chat after a rekey, which fetches the keys this account has a slot for. The live watcher then subscribes
+     * again from the position reached.
+     *
+     * @param chat The chat.
+     */
+    private void readAgain(String chat)
+    {
+        try
+        {
+            this.privateState(ChatAddress.parse(chat));
+        }
+        catch(SocialboxException | CryptographyException | VerificationException e)
+        {
+            // This account was removed or has no slot, or the origin is out of reach
+        }
+    }
+
+    /**
      * Adds the specified exception to an existing failure as a suppressed exception,
      * or returns the specified exception when no existing failure is present.
      *
