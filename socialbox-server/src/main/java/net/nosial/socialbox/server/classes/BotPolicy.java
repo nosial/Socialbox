@@ -6,6 +6,7 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.bots.BotFeature;
+import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.VerificationException;
@@ -21,6 +22,7 @@ import net.nosial.socialbox.server.objects.SessionRow;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
 
@@ -29,6 +31,17 @@ public final class BotPolicy
     private static final Cache<String, BotProfile> REMOTE = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofMinutes(5)).build();
     private static final Cache<UUID, Set<BotFeature>> LOCAL = Caffeine.newBuilder().maximumSize(100_000).expireAfterWrite(Duration.ofSeconds(10)).build();
     private static final Set<BotFeature> INBOX_SEND_FEATURES = Set.of(BotFeature.INBOX, BotFeature.NOTIFICATIONS, BotFeature.DIRECT_CHATS);
+
+    /**
+     * What no bot calls, whatever its features and wherever it is from. Bots are found and added by people, so they
+     * neither look around nor ask to be let in, own nothing, and have no password, second factor or account to erase.
+     */
+    private static final Set<StandardMethod> REFUSED = EnumSet.of(StandardMethod.BOARDS_LIST_DIRECTORY, StandardMethod.CHATS_LIST_DIRECTORY,
+            StandardMethod.CHATS_REQUEST_JOIN, StandardMethod.INBOX_REQUEST, StandardMethod.CHATS_CREATE, StandardMethod.BOARDS_CREATE,
+            StandardMethod.INVITATIONS_CREATE, StandardMethod.INVITATIONS_LIST, StandardMethod.INVITATIONS_DELETE, StandardMethod.INVITATIONS_GET_ALLOWANCE,
+            StandardMethod.SETTINGS_SET_PASSWORD, StandardMethod.SETTINGS_SET_OTP, StandardMethod.SETTINGS_ERASE_ACCOUNT, StandardMethod.BOTS_CREATE,
+            StandardMethod.BOTS_LIST, StandardMethod.BOTS_GET, StandardMethod.BOTS_UPDATE, StandardMethod.BOTS_ISSUE_KEY, StandardMethod.BOTS_REVOKE_KEY,
+            StandardMethod.BOTS_DELETE, StandardMethod.BOTS_PRESS);
 
     /**
      * Returns the feature a method needs when a bot calls it, null for none.
@@ -42,18 +55,32 @@ public final class BotPolicy
         String name = method.getName();
         return switch(set)
         {
-            case INBOX -> method == StandardMethod.INBOX_SEND ? null : BotFeature.INBOX;
+            // Every account has a mailbox, which also carries grants and invitations. What a bot sends (inboxSend) and is
+            // sent (accepts) is decided by the category of each delivery
+            case INBOX -> null;
             case FILES -> BotFeature.FILES;
             case BOARDS -> BotFeature.BOARDS;
             case CHATS -> method == StandardMethod.CHATS_SIGNAL ? null : name.endsWith("Direct") || name.equals("chatsAck") || name.equals("chatsDeliver") ? BotFeature.DIRECT_CHATS : BotFeature.GROUPS;
             case PROXY -> BotFeature.REMOTE;
             case P2P -> BotFeature.CALLS;
+            case BOTS -> method == StandardMethod.BOTS_PUT_PICTURE ? BotFeature.ALIASES : null;
             default -> null;
         };
     }
 
     /**
-     * Refuses a call a local bot's features do not allow.
+     * Returns whether a method is refused to every bot, whatever its features.
+     *
+     * @param method The method.
+     * @return True if no bot calls it.
+     */
+    public static boolean isRefused(StandardMethod method)
+    {
+        return REFUSED.contains(method);
+    }
+
+    /**
+     * Refuses a call no bot makes, and one a local bot's features do not allow.
      *
      * @param context The call.
      * @param method The method.
@@ -62,14 +89,19 @@ public final class BotPolicy
     {
         SessionRow session = context.getSession();
         PeerAddress address = context.getAddress();
-        if(session.getAccountUuid() == null || address == null || !address.isBot())
+        if(address == null || !address.isBot())
         {
             return;
         }
 
-        if(method.getFunctionSet() == FunctionSet.BOTS && method != StandardMethod.BOTS_SET_COMMANDS)
+        if(isRefused(method))
         {
-            throw new SocialboxException(StandardError.BOT_REFUSED, "Bots do not manage bots");
+            throw new SocialboxException(StandardError.BOT_REFUSED, "Bots do not call " + method.getName());
+        }
+
+        if(session.getAccountUuid() == null)
+        {
+            return;
         }
 
         BotFeature feature = featureOf(method);
@@ -79,8 +111,27 @@ public final class BotPolicy
         }
         else if(method == StandardMethod.INBOX_SEND && Collections.disjoint(features(session.getAccountUuid()), INBOX_SEND_FEATURES))
         {
-            throw new SocialboxException(StandardError.BOT_REFUSED, "The bot lacks the inbox feature");
+            throw new SocialboxException(StandardError.BOT_REFUSED, "The bot lacks every feature that sends");
         }
+    }
+
+    /**
+     * Returns whether a local bot takes deliveries of a category. Mail needs its {@code inbox} feature and invitations,
+     * which for a bot are those of direct chats, {@code direct_chats}. Notifications and system messages reach every bot,
+     * since they tell it that a space invited it and what a user trusts it with.
+     *
+     * @param botUuid The bot.
+     * @param category The category.
+     * @return True if it does.
+     */
+    public static boolean accepts(UUID botUuid, InboxCategory category)
+    {
+        return switch(category)
+        {
+            case MESSAGE, SHARE -> features(botUuid).contains(BotFeature.INBOX);
+            case INVITATION -> features(botUuid).contains(BotFeature.DIRECT_CHATS);
+            default -> true;
+        };
     }
 
     /**
