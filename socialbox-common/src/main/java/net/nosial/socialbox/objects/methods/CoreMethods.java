@@ -1,10 +1,14 @@
 package net.nosial.socialbox.objects.methods;
 
+import net.nosial.socialbox.objects.protocol.Visit;
+import net.nosial.socialbox.objects.accounts.InvitationAllowance;
+import net.nosial.socialbox.objects.transparency.TransparencyHead;
 import net.nosial.socialbox.annotations.Param;
 import net.nosial.socialbox.classes.Validate;
 import net.nosial.socialbox.enums.CleanupScope;
 import net.nosial.socialbox.enums.InformationFieldName;
 import net.nosial.socialbox.enums.PrivacyState;
+import net.nosial.socialbox.enums.SessionFlag;
 import net.nosial.socialbox.interfaces.MethodParametersInterface;
 import net.nosial.socialbox.objects.CleanupResult;
 import net.nosial.socialbox.objects.CursorPage;
@@ -16,7 +20,10 @@ import net.nosial.socialbox.objects.Standing;
 import net.nosial.socialbox.objects.UsageEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
 import net.nosial.socialbox.objects.accounts.AccountLogHead;
+import net.nosial.socialbox.objects.accounts.AccountLogPage;
 import net.nosial.socialbox.objects.accounts.AccountSession;
+import net.nosial.socialbox.objects.accounts.Invitation;
+import net.nosial.socialbox.objects.accounts.InvitationCreated;
 import net.nosial.socialbox.objects.accounts.FactorAuthorization;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.contacts.GrantCheck;
@@ -27,11 +34,13 @@ import net.nosial.socialbox.objects.contacts.RelationshipHead;
 import net.nosial.socialbox.objects.contacts.RelationshipPage;
 import net.nosial.socialbox.objects.contacts.TrustGrant;
 import net.nosial.socialbox.objects.cryptography.TypedKey;
-import net.nosial.socialbox.objects.files.FileReference;
+import net.nosial.socialbox.objects.Picture;
 import net.nosial.socialbox.objects.rpc.CapabilityIndex;
 import net.nosial.socialbox.objects.server.ServerDocument;
 import net.nosial.socialbox.objects.server.ServerInfo;
 import net.nosial.socialbox.objects.spaces.SealedRecord;
+import net.nosial.socialbox.objects.spaces.SpaceKeySlot;
+import net.nosial.socialbox.objects.spaces.SpaceKeys;
 import net.nosial.socialbox.objects.spaces.SpaceProof;
 import net.nosial.socialbox.objects.sync.KeyBox;
 import net.nosial.socialbox.objects.sync.RootLink;
@@ -77,11 +86,13 @@ public final class CoreMethods
      * @param entries The entries.
      * @param boxes The key boxes of a generation the page ends with, may be absent.
      * @param link The root chain link of that generation, may be absent.
+     * @param receipts The override receipts of the log, may be absent.
      */
     public record AccountsImportLog(
             @Param(value = "entries", maxItems = AccountsAppendLog.MAX_ENTRIES) List<AccountLogEntry> entries,
             @Param(value = "boxes", required = false, maxItems = AccountLogEntry.MAX_MEMBERS + 1) List<KeyBox> boxes,
-            @Param(value = "link", required = false) RootLink link)
+            @Param(value = "link", required = false) RootLink link,
+            @Param(value = "receipts", required = false, maxItems = AccountLogPage.MAX_RECEIPTS) List<TransparencyProof> receipts)
             implements MethodParametersInterface<AccountLogHead>
     {
     }
@@ -93,11 +104,16 @@ public final class CoreMethods
      * @param boxes The key boxes of the generation the entries start, one per included session and one for the account kex key.
      * @param link The root chain link of the generation, which is the previous generation's root secret sealed under
      *             the new one; required with every generation after the first.
+     * @param peer The account of this server whose log it is, for a move or a recovery that needs no session of the
+     *             account; null for the session's own account.
+     * @param receipts The override receipts of the log, needed for an override past the window, may be absent.
      */
     public record AccountsAppendLog(
             @Param(value = "entries", maxItems = MAX_ENTRIES) List<AccountLogEntry> entries,
             @Param(value = "boxes", required = false, maxItems = AccountLogEntry.MAX_MEMBERS + 1) List<KeyBox> boxes,
-            @Param(value = "link", required = false) RootLink link)
+            @Param(value = "link", required = false) RootLink link,
+            @Param(value = "peer", required = false) PeerAddress peer,
+            @Param(value = "receipts", required = false, maxItems = AccountLogPage.MAX_RECEIPTS) List<TransparencyProof> receipts)
             implements MethodParametersInterface<AccountLogHead>
     {
         /**
@@ -169,7 +185,7 @@ public final class CoreMethods
                                  @Param(value = "pass", required = false) ReachPass pass,
                                  @Param(value = "known", required = false) AccountLogHead known,
                                  @Param(value = "session_key", required = false) TypedKey sessionKey)
-            implements MethodParametersInterface<List<AccountLogEntry>>
+            implements MethodParametersInterface<AccountLogPage>
     {
     }
 
@@ -224,11 +240,13 @@ public final class CoreMethods
      *                   A key the account's log lists serves as well as a pass.
      * @param pass A reach pass of the account, needed while it is not discoverable, may be absent.
      * @param known A head of the account's log the caller holds already, which serves as well as a pass, may be absent.
+     * @param visit The visit of the session key, which a server has to show, absent otherwise.
      */
     public record AccountsGetStanding(@Param("peer") PeerAddress peer,
                                       @Param(value = "session_key", required = false) TypedKey sessionKey,
                                       @Param(value = "pass", required = false) ReachPass pass,
-                                      @Param(value = "known", required = false) AccountLogHead known)
+                                      @Param(value = "known", required = false) AccountLogHead known,
+                                      @Param(value = "visit", required = false) Visit visit)
             implements MethodParametersInterface<Standing>
     {
     }
@@ -266,6 +284,17 @@ public final class CoreMethods
      */
     public record GrantsRevoke(@Param("entry") RelationshipEntry entry)
             implements MethodParametersInterface<RelationshipHead>
+    {
+    }
+
+    /**
+     * The parameters of {@code relationshipsImport}.
+     *
+     * @param entries Entries of either list, each list in order, as the account's sessions signed them.
+     * @param salt The key the tags of the block list are made under, taken only while the block list is empty.
+     */
+    public record RelationshipsImport(@Param(value = "entries", maxItems = 128) List<RelationshipEntry> entries, @Param(value = "salt", required = false) byte[] salt)
+            implements MethodParametersInterface<Boolean>
     {
     }
 
@@ -366,11 +395,11 @@ public final class CoreMethods
      * The parameters of {@code settingsDeleteOtp}.
      *
      * @param code A current one-time code.
-     * @param password The password authenticator, required when the account has a password.
+     * @param password The password's signature over the session, required when the account has a password.
      * @param authorization The account key's approval, required after registration.
      */
     public record SettingsDeleteOtp(@Param("code") String code,
-                                    @Param(value = "password", required = false) String password,
+                                    @Param(value = "password", required = false) byte[] password,
                                     @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<Boolean>
     {
@@ -379,10 +408,10 @@ public final class CoreMethods
     /**
      * The parameters of {@code settingsDeletePassword}.
      *
-     * @param password The current password authenticator.
+     * @param password The password's signature over the session, null with the recovery key's approval while the session waits for the password.
      * @param authorization The account key's approval, required after registration.
      */
-    public record SettingsDeletePassword(@Param("password") String password,
+    public record SettingsDeletePassword(@Param(value = "password", required = false) byte[] password,
                                          @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<Boolean>
     {
@@ -432,10 +461,10 @@ public final class CoreMethods
     /**
      * The parameters of {@code settingsSetOtp}.
      *
-     * @param password The password authenticator, required when the account has a password.
+     * @param password The password's signature over the session, required when the account has a password.
      * @param authorization The account key's approval, required after registration.
      */
-    public record SettingsSetOtp(@Param(value = "password", required = false) String password,
+    public record SettingsSetOtp(@Param(value = "password", required = false) byte[] password,
                                  @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<String>
     {
@@ -444,10 +473,10 @@ public final class CoreMethods
     /**
      * The parameters of {@code settingsSetPassword}.
      *
-     * @param password The password authenticator (base64url).
+     * @param password The public key of the password.
      * @param authorization The account key's approval, required after registration.
      */
-    public record SettingsSetPassword(@Param("password") String password,
+    public record SettingsSetPassword(@Param("password") TypedKey password,
                                       @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<Boolean>
     {
@@ -475,10 +504,46 @@ public final class CoreMethods
     /**
      * The parameters of {@code settingsSetPicture}.
      *
-     * @param picture The file's reference, with its key.
+     * @param image The image.
      */
-    public record SettingsSetPicture(@Param("picture") FileReference picture)
-            implements MethodParametersInterface<Boolean>
+    public record SettingsSetPicture(@Param("image") byte[] image) implements MethodParametersInterface<Picture>
+    {
+    }
+
+    /**
+     * The parameters of {@code settingsEraseAccount}.
+     *
+     * @param authorization The account key's approval.
+     * @param password The password's signature over the session, required when the account has a password.
+     * @param code A current one-time code, required when the account has one.
+     */
+    public record SettingsEraseAccount(@Param("authorization") FactorAuthorization authorization,
+                                       @Param(value = "password", required = false) byte[] password,
+                                       @Param(value = "code", required = false) String code)
+            implements MethodParametersInterface<Long>
+    {
+    }
+
+    /**
+     * The parameters of {@code settingsCancelErase}, which takes none.
+     */
+    public record SettingsCancelErase() implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code settingsGetErase}, which takes none.
+     */
+    public record SettingsGetErase() implements MethodParametersInterface<Long>
+    {
+    }
+
+    /**
+     * The parameters of {@code picturesGet}.
+     *
+     * @param pictureUuid The picture.
+     */
+    public record PicturesGet(@Param("picture_uuid") UUID pictureUuid) implements MethodParametersInterface<byte[]>
     {
     }
 
@@ -509,12 +574,12 @@ public final class CoreMethods
     /**
      * The parameters of {@code settingsUpdatePassword}.
      *
-     * @param password The new password authenticator.
-     * @param existingPassword The current password authenticator.
+     * @param password The public key of the new password.
+     * @param existingPassword The current password's signature over the session.
      * @param authorization The account key's approval, required after registration.
      */
-    public record SettingsUpdatePassword(@Param("password") String password,
-                                         @Param("existing_password") String existingPassword,
+    public record SettingsUpdatePassword(@Param("password") TypedKey password,
+                                         @Param("existing_password") byte[] existingPassword,
                                          @Param(value = "authorization", required = false) FactorAuthorization authorization)
             implements MethodParametersInterface<Boolean>
     {
@@ -591,6 +656,22 @@ public final class CoreMethods
     }
 
     /**
+     * The parameters of {@code spacesGetStandings}.
+     *
+     * @param space The public space.
+     * @param signers The session keys asked about.
+     */
+    public record SpacesGetStandings(@Param(value = "space", maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
+                                     @Param(value = "signers", maxItems = SpacesGetStandings.MAX_SIGNERS) List<TypedKey> signers)
+            implements MethodParametersInterface<List<Standing>>
+    {
+        /**
+         * The most session keys asked about at once.
+         */
+        public static final int MAX_SIGNERS = 32;
+    }
+
+    /**
      * The parameters of {@code spacesPutRecords}.
      *
      * @param space The space.
@@ -605,18 +686,66 @@ public final class CoreMethods
     }
 
     /**
+     * The parameters of {@code spacesPutKeys}.
+     *
+     * @param space The space.
+     * @param keysUuid The set the slots belong to, random.
+     * @param epoch The epoch the slots are for.
+     * @param base The epoch whose member secret their tags derive from.
+     * @param slots The slots.
+     * @param proof The administrator or owner proof.
+     */
+    public record SpacesPutKeys(@Param(value = "space", maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
+                                @Param("keys_uuid") UUID keysUuid,
+                                @Param("epoch") long epoch,
+                                @Param("base") long base,
+                                @Param(value = "slots", maxItems = SpacesPutKeys.MAX_SLOTS) List<SpaceKeySlot> slots,
+                                @Param("proof") SpaceProof proof) implements MethodParametersInterface<Boolean>
+    {
+        /**
+         * The most slots of one call
+         */
+        public static final int MAX_SLOTS = 1_024;
+    }
+
+    /**
+     * The parameters of {@code spacesGetKeys}.
+     *
+     * @param space The space.
+     * @param epoch The epoch the caller holds.
+     * @param tags The tags of the slots it could have.
+     * @param proof The proof, made with the access key of that epoch, which may be over.
+     */
+    public record SpacesGetKeys(@Param(value = "space", maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
+                                @Param("epoch") long epoch,
+                                @Param(value = "tags", maxItems = SpacesGetKeys.MAX_TAGS) List<byte[]> tags,
+                                @Param("proof") SpaceProof proof) implements MethodParametersInterface<SpaceKeys>
+    {
+        /**
+         * The most tags of one call.
+         */
+        public static final int MAX_TAGS = 64;
+    }
+
+    /**
      * The parameters of {@code spacesRekey}.
      *
      * @param space The space.
      * @param epoch The next epoch.
      * @param accessKey Its access key.
      * @param adminKey Its administrator key.
+     * @param keysUuid The set of key slots of the epoch.
+     * @param seen The position up to which the caller read the space.
+     * @param records The sealed {@code rekey} entry and the epoch link, both of the new epoch.
      * @param proof The proof, made with the current administrator key or the owner key.
      */
     public record SpacesRekey(@Param(value = "space", maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
                               @Param("epoch") long epoch,
                               @Param("access_key") TypedKey accessKey,
                               @Param("admin_key") TypedKey adminKey,
+                              @Param("keys_uuid") UUID keysUuid,
+                              @Param("seen") long seen,
+                              @Param(value = "records", maxItems = 2) List<SealedRecord> records,
                               @Param("proof") SpaceProof proof) implements MethodParametersInterface<Boolean>
     {
     }
@@ -640,12 +769,14 @@ public final class CoreMethods
      *
      * @param space The space.
      * @param cleanup The Auto Cleanup (ms), 0 for none.
-     * @param pictureUuid The container file that is the space's picture, null for none.
+     * @param pictureUuid The space's picture, null for none.
+     * @param picture The sealed picture when it is a new one, null otherwise.
      * @param proof The administrator or owner proof.
      */
     public record SpacesSetPolicy(@Param(value = "space", maxLength = Validate.MAX_ADDRESS_LENGTH) String space,
                                   @Param("cleanup") long cleanup,
                                   @Param(value = "picture_uuid", required = false) UUID pictureUuid,
+                                  @Param(value = "picture", required = false) byte[] picture,
                                   @Param("proof") SpaceProof proof) implements MethodParametersInterface<Boolean>
     {
     }
@@ -701,6 +832,15 @@ public final class CoreMethods
     public record TransparencyGetConsistency(@Param(value = "from", min = 1) Long from,
                                              @Param(value = "to", min = 1) Long to)
             implements MethodParametersInterface<List<byte[]>>
+    {
+    }
+
+    /**
+     * The parameters of {@code transparencyGetHead}.
+     *
+     * @param domain The domain the head is of, the asked server's own if absent.
+     */
+    public record TransparencyGetHead(@Param(value = "domain", required = false) String domain) implements MethodParametersInterface<TransparencyHead>
     {
     }
 
@@ -773,9 +913,9 @@ public final class CoreMethods
     /**
      * The parameters of {@code verificationAuthenticatePassword}.
      *
-     * @param password The password authenticator.
+     * @param password The password's signature over the session.
      */
-    public record VerificationAuthenticatePassword(@Param("password") String password)
+    public record VerificationAuthenticatePassword(@Param("password") byte[] password)
             implements MethodParametersInterface<Boolean>
     {
     }
@@ -805,6 +945,81 @@ public final class CoreMethods
                                             @Param("sha256") byte[] sha256,
                                             @Param(value = "time", required = false) Long time)
             implements MethodParametersInterface<SignatureVerification>
+    {
+    }
+
+    /**
+     * The parameters of {@code verificationAnswerInvitation}.
+     *
+     * @param code The invitation code; case, spaces and hyphens are ignored.
+     */
+    public record VerificationAnswerInvitation(@Param(value = "code", maxLength = 100) String code)
+            implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code invitationsCreate}.
+     *
+     * @param maxUses How many accounts may register with it, omitted for 1, 0 for any number.
+     * @param expires When its code stops working (ms), omitted for the server's own lifetime, 0 for never.
+     */
+    public record InvitationsCreate(@Param(value = "max_uses", required = false, min = 0) Long maxUses,
+                                    @Param(value = "expires", required = false, min = 0) Long expires)
+            implements MethodParametersInterface<InvitationCreated>
+    {
+    }
+
+    /**
+     * The parameters of {@code invitationsList}.
+     */
+    public record InvitationsList() implements MethodParametersInterface<List<Invitation>>
+    {
+    }
+
+    /**
+     * The parameters of {@code invitationsDelete}.
+     *
+     * @param invitationUuid The invitation.
+     */
+    public record InvitationsDelete(@Param("invitation_uuid") UUID invitationUuid) implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code invitationsGetAllowance}.
+     */
+    public record InvitationsGetAllowance() implements MethodParametersInterface<InvitationAllowance>
+    {
+    }
+
+    /**
+     * The parameters of {@code verificationAnswerChallenge} (core section 11.1).
+     *
+     * @param flag The extension challenge answered.
+     * @param answer The answer, omitted to ask whether a task done elsewhere is finished.
+     */
+    public record VerificationAnswerChallenge(@Param("flag") SessionFlag flag, @Param(value = "answer", required = false, maxLength = 1000) String answer)
+            implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code provisioningPut} (core section 5.4).
+     *
+     * @param mailbox The random mailbox.
+     * @param value The value.
+     */
+    public record ProvisioningPut(@Param("mailbox") UUID mailbox, @Param("value") byte[] value) implements MethodParametersInterface<Boolean>
+    {
+    }
+
+    /**
+     * The parameters of {@code provisioningGet}.
+     *
+     * @param mailbox The mailbox.
+     */
+    public record ProvisioningGet(@Param("mailbox") UUID mailbox) implements MethodParametersInterface<byte[]>
     {
     }
 }
