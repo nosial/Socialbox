@@ -1,5 +1,6 @@
 package net.nosial.socialbox.client.methods;
 
+import net.nosial.socialbox.classes.UpdateStreams;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.abstracts.AbstractMethods;
@@ -11,19 +12,28 @@ import net.nosial.socialbox.client.objects.inbox.MessageVerification;
 import net.nosial.socialbox.client.objects.inbox.OpenedMessage;
 import net.nosial.socialbox.client.objects.notifications.NotificationEntry;
 import net.nosial.socialbox.client.objects.notifications.NotificationStack;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.inbox.AliasRole;
 import net.nosial.socialbox.enums.inbox.InboxCategory;
 import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.notifications.NotificationActionType;
+import net.nosial.socialbox.enums.notifications.NotificationCategory;
+import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.Alias;
+import net.nosial.socialbox.objects.addresses.ChatAddress;
+import net.nosial.socialbox.objects.addresses.Hotlink;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.objects.inbox.InboxItem;
 import net.nosial.socialbox.objects.inbox.MessageAlias;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
 import net.nosial.socialbox.objects.inbox.NotificationContent;
 import net.nosial.socialbox.objects.inbox.NotificationResponse;
+import net.nosial.socialbox.objects.updates.UpdateCursor;
+import net.nosial.socialbox.objects.updates.UpdatePage;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,15 +41,31 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 public final class NotificationsMethods extends AbstractMethods
 {
+    private static final int MAX_ALERTED = 1_000;
+    private static final long ALERT_LIFETIME = 86_400_000L;
+    private static final int DISMISS_BATCH = 256;
+
     private final Map<UUID, NotificationContent> contents;
     private final Map<UUID, List<Alias>> participants = new ConcurrentHashMap<>();
     private final Map<String, Consumer<NotificationEntry>> commands;
+    private final Map<UUID, NotificationEntry> alerts = new LinkedHashMap<>();
+    private final Map<UUID, Boolean> alerted = new LinkedHashMap<>()
+    {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<UUID, Boolean> eldest)
+        {
+            return this.size() > MAX_ALERTED;
+        }
+    };
+    private long alertCursor;
 
     /**
      * Creates the method group.
@@ -132,16 +158,21 @@ public final class NotificationsMethods extends AbstractMethods
     }
 
     /**
-     * Marks notifications read or unread, on every session.
+     * Marks notifications read or unread, on every session. An alert that was read is dismissed.
      *
      * @param entries The notifications.
      * @param read Whether read.
      */
     public void setRead(List<NotificationEntry> entries, boolean read)
     {
+        if(read)
+        {
+            this.dismissAlerts(entries.stream().filter(NotificationEntry::isAlert).toList());
+        }
+
         for(NotificationEntry entry : entries)
         {
-            if(entry.read() != read)
+            if(!entry.isAlert() && entry.read() != read)
             {
                 this.client.inbox().setFlag(entry.entry(), MailFolder.FLAG_SEEN, read);
             }
@@ -149,14 +180,15 @@ public final class NotificationsMethods extends AbstractMethods
     }
 
     /**
-     * Dismisses notifications, deleting them for good on every session.
+     * Dismisses notifications and alerts, deleting them for good on every session.
      *
      * @param entries The notifications.
      */
     public void delete(List<NotificationEntry> entries)
     {
-        this.client.inbox().deleteForGood(entries.stream().map(NotificationEntry::entry).toList());
-        entries.forEach(entry -> this.contents.remove(entry.entry().item().itemUuid()));
+        this.dismissAlerts(entries.stream().filter(NotificationEntry::isAlert).toList());
+        this.client.inbox().deleteForGood(entries.stream().filter(entry -> !entry.isAlert()).map(NotificationEntry::entry).toList());
+        entries.forEach(entry -> this.forget(entry.entry().item().itemUuid()));
     }
 
     /**
@@ -169,6 +201,12 @@ public final class NotificationsMethods extends AbstractMethods
      */
     public void setMuted(NotificationEntry entry, boolean muted)
     {
+        if(entry.isAlert())
+        {
+            this.setAlertsMuted((ChatAddress) entry.content().link().target(), muted);
+            return;
+        }
+
         this.client.inbox().setThreadMuted(entry.threadUuid(), entry.sender(), muted);
         if(entry.content() == null || !entry.content().unsubscribable())
         {
@@ -209,6 +247,299 @@ public final class NotificationsMethods extends AbstractMethods
         return List.of(this.client.forDomain(domain).call(StandardMethod.NOTIFICATIONS_LIST_MUTED, parameters("thread_uuids", threadUuids), UUID[].class));
     }
 
+    /**
+     * Reads the account's device alerts that came since the last call. An application that follows the {@code alerts}
+     * stream hands its pages to {@link #openAlerts} instead. A device that wakes up reads its other streams first, so
+     * that what the account read or muted elsewhere is known here before anything shows.
+     *
+     * @return The alerts to show now.
+     */
+    public List<NotificationEntry> syncAlerts()
+    {
+        List<NotificationEntry> opened = new ArrayList<>();
+        while(true)
+        {
+            long after;
+            synchronized(this.alerts)
+            {
+                after = this.alertCursor;
+            }
+
+            UpdatePage page = this.client.updates().poll(List.of(UpdateCursor.of(UpdateStreams.ALERTS, after)), null, null).streams().getFirst();
+            opened.addAll(this.openAlerts(page));
+            synchronized(this.alerts)
+            {
+                this.alertCursor = page.cursor();
+            }
+
+            if(!page.more() && !(page.reset() && after != 0))
+            {
+                break;
+            }
+        }
+
+        Set<UUID> held = this.listAlerts().stream().map(alert -> alert.entry().item().itemUuid()).collect(Collectors.toSet());
+        opened.removeIf(alert -> !held.contains(alert.entry().item().itemUuid()));
+        return opened;
+    }
+
+    /**
+     * Opens the alerts of a page of the {@code alerts} stream, and takes down those dismissed on another device. An alert
+     * shows only if all of this holds.
+     *
+     * @param page The page.
+     * @return The alerts to show now, in order.
+     */
+    public List<NotificationEntry> openAlerts(UpdatePage page)
+    {
+        List<NotificationEntry> opened = new ArrayList<>();
+        if(page == null || !UpdateStreams.ALERTS.equals(page.stream()))
+        {
+            return opened;
+        }
+
+        for(Object value : page.items())
+        {
+            InboxItem item = value == null ? null : Codec.convert(value, InboxItem.class);
+            if(item == null || item.itemUuid() == null)
+            {
+                continue;
+            }
+
+            if(item.deleted())
+            {
+                this.removeAlert(item.itemUuid());
+                opened.removeIf(alert -> alert.entry().item().itemUuid().equals(item.itemUuid()));
+                continue;
+            }
+
+            NotificationEntry alert = this.openAlert(item);
+            if(alert != null)
+            {
+                synchronized(this.alerts)
+                {
+                    // Known by its message too, so neither the server nor a sender shows one message twice
+                    boolean known = this.alerted.putIfAbsent(item.deliveryUuid(), Boolean.TRUE) != null;
+                    if(this.alerted.putIfAbsent(alert.content().link().itemUuid(), Boolean.TRUE) != null || known)
+                    {
+                        continue;
+                    }
+
+                    this.alerts.put(item.itemUuid(), alert);
+                }
+
+                opened.add(alert);
+            }
+        }
+
+        return opened;
+    }
+
+    /**
+     * Opens one alert, null if it must not show.
+     *
+     * @param item The inbox item.
+     * @return The alert, or null.
+     */
+    private NotificationEntry openAlert(InboxItem item)
+    {
+        try
+        {
+            MailboxEntry entry = this.client.inbox().openAlert(item);
+            if(entry == null || !entry.verification().isVerified() || entry.summary().type() != InboxMessageType.ALERT || !isCurrent(entry))
+            {
+                return null;
+            }
+
+            NotificationContent content = this.content(entry);
+            NotificationCategory category = content == null ? null : NotificationCategory.of(content.category());
+            Hotlink link = content == null ? null : content.link();
+            if(category == null || !category.isAlert() || link == null || link.itemUuid() == null || !(link.target() instanceof ChatAddress chat) ||
+                    !chat.alertThread().equals(entry.summary().threadUuid()))
+            {
+                this.forget(item.itemUuid());
+                return null;
+            }
+
+            List<Alias> people = this.participants.getOrDefault(item.itemUuid(), List.of());
+            this.forget(item.itemUuid());
+            if(!people.isEmpty() && people.stream().allMatch(person -> this.client.contacts().isBlocked(PeerAddress.parse(person.address()))))
+            {
+                return null;
+            }
+
+            return !this.client.chats().mayAlert(chat, entry.stamp().sender()) || this.isAlertsMuted(chat) || this.isRead(chat, link.itemUuid(), null) ? null :
+                    new NotificationEntry(entry, content, false, people);
+        }
+        catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * Returns whether the account read a message, or it is gone. A chat that cannot be reached tells neither.
+     *
+     * @param chat The chat.
+     * @param messageUuid The message.
+     * @param read The position read up to, null for what the account's devices recorded.
+     */
+    private boolean isRead(ChatAddress chat, UUID messageUuid, Long read)
+    {
+        try
+        {
+            return this.client.chats().positionOf(chat, messageUuid) <= (read == null ? this.client.chats().getRead(chat.toString()) : read);
+        }
+        catch(SocialboxException | CryptographyException | VerificationException e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Returns whether an alert is current enough to show, and not too far in the future.
+     *
+     * @param entry The mailbox entry.
+     * @return True if current.
+     */
+    private static boolean isCurrent(MailboxEntry entry)
+    {
+        long age = System.currentTimeMillis() - entry.stamp().time();
+        return age >= -ProtocolConstant.MAX_CLOCK_SKEW.getValue() && age <= ALERT_LIFETIME + ProtocolConstant.MAX_CLOCK_SKEW.getValue();
+    }
+
+    /**
+     * Returns the alerts nobody dismissed yet, newest first.
+     *
+     * @return The alerts.
+     */
+    public List<NotificationEntry> listAlerts()
+    {
+        synchronized(this.alerts)
+        {
+            this.alerts.values().removeIf(alert -> !isCurrent(alert.entry()));
+            return this.alerts.values().stream().sorted(Comparator.comparingLong(NotificationEntry::time).reversed()).toList();
+        }
+    }
+
+    /**
+     * Dismisses alerts on every device of the account. Devices that are away never show them.
+     *
+     * @param entries The alerts.
+     */
+    public void dismissAlerts(List<NotificationEntry> entries)
+    {
+        List<UUID> itemUuids = entries.stream().map(alert -> alert.entry().item().itemUuid()).toList();
+        for(int from = 0; from < itemUuids.size(); from += DISMISS_BATCH)
+        {
+            List<UUID> batch = itemUuids.subList(from, Math.min(itemUuids.size(), from + DISMISS_BATCH));
+            this.call(StandardMethod.INBOX_DISMISS_ALERTS, parameters("item_uuids", batch), Boolean.class);
+            batch.forEach(this::removeAlert);
+        }
+    }
+
+    /**
+     * Dismisses, in the background, the alerts of a chat about messages the account just read here.
+     *
+     * @param chat The chat's address.
+     * @param position The position read up to.
+     */
+    void dismissRead(String chat, long position)
+    {
+        List<NotificationEntry> held = this.listAlerts().stream().filter(alert -> alert.content().link().target().toString().equals(chat)).toList();
+        if(held.isEmpty())
+        {
+            return;
+        }
+
+        Thread.ofVirtual().name("socialbox-alerts-dismiss").start(() ->
+        {
+            try
+            {
+                this.dismissAlerts(held.stream().filter(alert -> this.isRead((ChatAddress) alert.content().link().target(), alert.content().link().itemUuid(),
+                        position)).toList());
+            }
+            catch(SocialboxException ignored)
+            {
+                // The other devices compare the message with the read position themselves
+            }
+        });
+    }
+
+    /**
+     * Stops a chat's mentions and replies from alerting any device of the account, or lets them again, whoever sends
+     * them. What the chat's host notifies about otherwise (a ban, a change of role) still comes. The host of a public
+     * chat is asked to stop too. That of a private chat is not, since asking would tell it who is a member.
+     *
+     * @param chat The chat.
+     * @param muted Whether to mute it.
+     */
+    public void setAlertsMuted(ChatAddress chat, boolean muted)
+    {
+        this.client.inbox().setThreadMuted(chat.alertThread(), PeerAddress.host(chat.domain()), muted);
+        if(!chat.isPrivate())
+        {
+            this.mute(chat.domain(), List.of(chat.alertThread()), muted);
+        }
+    }
+
+    /**
+     * Returns whether the account muted a chat's alerts.
+     *
+     * @param chat The chat.
+     * @return True if muted.
+     */
+    public boolean isAlertsMuted(ChatAddress chat)
+    {
+        return this.client.inbox().isThreadMuted(chat.alertThread(), PeerAddress.host(chat.domain()));
+    }
+
+    /**
+     * Mutes a direct chat on every device of the account, or lets it be heard again. No server is told. The mute covers
+     * the whole conversation, so it holds in the new chat after the peer moved to another address.
+     *
+     * @param chatUuid The direct chat.
+     * @param muted Whether to mute it.
+     */
+    public void setAlertsMuted(UUID chatUuid, boolean muted)
+    {
+        this.client.chats().listConversation(chatUuid).forEach(chat -> this.client.inbox().setThreadMuted(chat.chatUuid(), chat.peer(), muted));
+    }
+
+    /**
+     * Returns whether the account muted a direct chat.
+     *
+     * @param chatUuid The direct chat.
+     * @return True if muted.
+     */
+    public boolean isAlertsMuted(UUID chatUuid)
+    {
+        return this.client.chats().listConversation(chatUuid).stream().anyMatch(chat -> this.client.inbox().isThreadMuted(chat.chatUuid(), chat.peer()));
+    }
+
+    /**
+     * Removes an alert from the list of those that show, on this device only.
+     *
+     * @param itemUuid The inbox item.
+     */
+    private void removeAlert(UUID itemUuid)
+    {
+        synchronized(this.alerts)
+        {
+            this.alerts.remove(itemUuid);
+        }
+    }
+
+    /**
+     * Forgets a notification's content and participants, on this device only.
+     *
+     * @param itemUuid The inbox item.
+     */
+    private void forget(UUID itemUuid)
+    {
+        this.contents.remove(itemUuid);
+        this.participants.remove(itemUuid);
+    }
     /**
      * Returns the thread id a server's host sends notifications of a topic under.
      *
@@ -303,7 +634,7 @@ public final class NotificationsMethods extends AbstractMethods
      * Returns the parsed notification content for a verified mailbox entry, using the cached content when available.
      * Opens the message when needed, converts its payload to notification content, validates that the content is
      * well formed and belongs to the entry's thread, and caches the content and participant aliases. Returns null when
-     * the entry is unverified, the content is missing or invalid, the thread does not match, or the message cannot be
+     * the entry is unverified, the content is missing, invalid or not its sender's to send, the thread does not match, or the message cannot be
      * opened or converted.
      *
      * @param entry The mailbox entry whose notification content is requested.
@@ -321,7 +652,8 @@ public final class NotificationsMethods extends AbstractMethods
         {
             OpenedMessage opened = this.client.inbox().open(entry);
             NotificationContent content = Codec.convert(opened.message().content(), NotificationContent.class);
-            if(content == null || !content.isWellFormed() || !Objects.equals(opened.message().threadUuid(), entry.summary().threadUuid()))
+            if(content == null || !content.isWellFormed() || !Objects.equals(opened.message().threadUuid(), entry.summary().threadUuid()) ||
+                    (entry.summary().type() == InboxMessageType.NOTIFICATION && !content.mayComeFrom(entry.stamp().sender(), this.client.requireAddress())))
             {
                 return null;
             }
