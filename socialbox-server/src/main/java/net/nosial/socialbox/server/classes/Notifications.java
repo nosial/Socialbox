@@ -4,7 +4,6 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import net.nosial.socialbox.classes.Markup;
 import net.nosial.socialbox.server.enums.ServerLimit;
-import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.notifications.NotificationCategory;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.inbox.NotificationAction;
@@ -130,7 +129,7 @@ public final class Notifications
         String category = type.getName();
         long delay = type.isAlert() ? 0 : Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_DELAY);
         long window = window(category);
-        int maxParticipants = type.isAlert() ? MAX_ALERTED : (int) Configuration.getLimitsConfiguration().get(ProtocolConstant.MAX_ALIASES);
+        int maxParticipants = type.isAlert() ? MAX_ALERTED : NotificationContent.MAX_PARTICIPANTS;
 
         update(recipient, threadUuid, thread ->
         {
