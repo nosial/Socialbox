@@ -8,7 +8,7 @@ import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.encoding.Codec;
 import net.nosial.socialbox.classes.protocol.HttpEnvelopes;
 import net.nosial.socialbox.client.interfaces.TransportInterface;
-import net.nosial.socialbox.enums.ServerProperty;
+import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.HttpHeader;
 import net.nosial.socialbox.enums.HttpRoute;
@@ -40,7 +40,7 @@ import java.util.OptionalLong;
 
 public final class HttpTransport implements TransportInterface
 {
-    private static final int MAX_BODY = (int) ServerProperty.MAX_FRAME_SIZE.getMaximum() + 1;
+    private static final int MAX_BODY = ProtocolConstant.MAX_FRAME_SIZE.getInt() + 1;
     private static final Duration TIMEOUT = Duration.ofMillis(SocialboxClient.DEFAULT_TIMEOUT);
 
     private final HttpClient client;
@@ -194,7 +194,7 @@ public final class HttpTransport implements TransportInterface
     public void close()
     {
         this.closed = true;
-        this.client.close();
+        this.client.shutdownNow();
     }
 
     /**
@@ -207,7 +207,7 @@ public final class HttpTransport implements TransportInterface
      */
     private HttpRequest.Builder request(HttpRoute route, String contentType, byte[] body)
     {
-        HttpRequest.Builder builder = this.tunnel != null ? this.tunnel.request(route) :
+        HttpRequest.Builder builder = this.tunnel != null ? this.tunnel.request(route, body) :
                 HttpRequest.newBuilder(URI.create(this.baseUrl + route.getPath()));
         if(this.tunnel == null && route.getMode() != null)
         {
