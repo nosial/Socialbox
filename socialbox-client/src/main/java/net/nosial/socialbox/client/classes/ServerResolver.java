@@ -1,14 +1,17 @@
 package net.nosial.socialbox.client.classes;
 
+import net.nosial.socialbox.client.objects.DnsAnswer;
+import net.nosial.socialbox.client.enums.DnsSecurity;
 import net.nosial.socialbox.exceptions.VerificationException;
 
 import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.classes.Validate;
-import net.nosial.socialbox.client.classes.resolvers.JndiDnsResolver;
+import net.nosial.socialbox.client.classes.resolvers.ValidatingDnsResolver;
 import net.nosial.socialbox.client.classes.stores.MemoryHostKeyStore;
 import net.nosial.socialbox.client.interfaces.DnsResolverInterface;
 import net.nosial.socialbox.client.interfaces.HostKeyStoreInterface;
+import net.nosial.socialbox.enums.EndorsementRole;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.SocialboxException;
@@ -32,11 +35,15 @@ public final class ServerResolver
     public static final String DNS_SERVER_ENVIRONMENT = "SOCIALBOX_DNS_SERVER";
     private static final long CACHE_TTL = 600_000L;
     private static final int LOCK_STRIPES = 64;
-    private static final int MAX_HOST_KEYS = 4;
+    public static final int MAX_ENDORSEMENTS = 16;
+
     private static volatile ServerResolver defaultResolver;
     private final DnsResolverInterface dnsResolver;
     private final Map<String, String> mocks;
     private final Map<String, CachedRecord> cache;
+    private final Map<String, DnsSecurity> security;
+    private final Map<String, List<HostKeyEndorsement>> former;
+    private final Map<String, List<HostKeyFingerprint>> accepted;
     private final Object[] locks;
     private volatile HostKeyStoreInterface hostKeyStore;
 
@@ -62,6 +69,9 @@ public final class ServerResolver
         this.dnsResolver = dnsResolver;
         this.mocks = mocks;
         this.cache = new ConcurrentHashMap<>();
+        this.security = new ConcurrentHashMap<>();
+        this.former = new ConcurrentHashMap<>();
+        this.accepted = new ConcurrentHashMap<>();
         this.locks = new Object[LOCK_STRIPES];
         for(int i = 0; i < LOCK_STRIPES; i++)
         {
@@ -98,7 +108,7 @@ public final class ServerResolver
                 if(defaultResolver == null)
                 {
                     String nameserver = System.getProperty(DNS_SERVER_ENVIRONMENT, System.getenv(DNS_SERVER_ENVIRONMENT));
-                    defaultResolver = new ServerResolver(new JndiDnsResolver(nameserver));
+                    defaultResolver = new ServerResolver(new ValidatingDnsResolver(nameserver));
                 }
             }
         }
@@ -197,8 +207,24 @@ public final class ServerResolver
      * @param domain The domain.
      * @return The record.
      * @throws SocialboxException If the domain has no valid record, or more than one.
+     * @throws VerificationException With DNS_MISMATCH if nothing is pinned for the domain and its DNSSEC signatures do not fit.
      */
     public DnsRecord resolveRecord(String domain)
+    {
+        long now = System.currentTimeMillis();
+        return this.resolveRecord(domain, this.hostKeyStore.getPinnedKeys(domain).stream().anyMatch(pin -> !pin.isExpired(now)));
+    }
+
+    /**
+     * Resolves the DNS record of a domain, using DNSSEC signatures only if the domain is known to have a pinned key.
+     *
+     * @param domain The domain.
+     * @param known Whether the domain has a pinned key.
+     * @return The record.
+     * @throws SocialboxException If the domain has no valid record, or more than one.
+     * @throws VerificationException With DNS_MISMATCH if nothing is pinned for the domain and its DNSSEC signatures do not fit.
+     */
+    private DnsRecord resolveRecord(String domain, boolean known)
     {
         if(!Validate.domain(domain))
         {
@@ -217,7 +243,7 @@ public final class ServerResolver
             return cached.record();
         }
 
-        List<String> records = this.dnsResolver.resolveTxt(Protocol.DNS_PREFIX + domain).stream()
+        List<String> records = (known ? this.dnsResolver.resolveTxt(Protocol.DNS_PREFIX + domain) : this.resolveSigned(domain)).stream()
                 .map(String::strip)
                 .filter(txt -> txt.replace(" ", "").startsWith("v=" + Protocol.DNS_VERSION + ";"))
                 .distinct()
@@ -239,7 +265,42 @@ public final class ServerResolver
     }
 
     /**
-     * Parses a domain's record; a malformed one means the server cannot be reached safely.
+     * Resolves a domain's record using DNSSEC signatures, which is only done when the domain has no pinned key.
+     *
+     * @param domain The domain.
+     * @return The records.
+     * @throws VerificationException With DNS_MISMATCH if the signatures do not fit.
+     */
+    private List<String> resolveSigned(String domain)
+    {
+        DnsAnswer answer = this.dnsResolver.resolveSigned(Protocol.DNS_PREFIX + domain);
+        this.security.put(domain, answer.security());
+        if(answer.security() == DnsSecurity.BOGUS)
+        {
+            throw new VerificationException(VerificationException.Reason.DNS_MISMATCH, String.format("The DNS answer for %s is not what the domain signed", domain));
+        }
+
+        return answer.records();
+    }
+
+    /**
+     * Returns what DNSSEC said about a domain's record when its host keys were pinned, for clients that show it.
+     *
+     * @param domain The domain.
+     * @return The state, null if this resolver did not make first contact with it.
+     */
+    public DnsSecurity getDnsSecurity(String domain)
+    {
+        return this.security.get(domain.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Parses a DNS record text into a record object, throwing a transport exception if it is malformed.
+     *
+     * @param domain The domain.
+     * @param text The record text.
+     * @return The record.
+     * @throws TransportException If the record is malformed.
      */
     private static DnsRecord parse(String domain, String text)
     {
@@ -259,7 +320,8 @@ public final class ServerResolver
      * @param domain The domain the client resolved.
      * @param record The DNS record of the domain.
      * @param information The information the server presented.
-     * @throws SocialboxException If anything differs or the signature is not made by a trusted key.
+     * @throws VerificationException With DNS_MISMATCH if anything differs, or HOST_KEY_CHANGED if all of it holds but no known
+     *                               key endorses the domain's new ones, which {@link #acceptHostKeys} settles.
      */
     public void verify(String domain, DnsRecord record, ServerInfo information)
     {
@@ -314,22 +376,44 @@ public final class ServerResolver
             throw new IllegalArgumentException(String.format("The server information of %s is older than the protocol allows", domain));
         }
 
-        // Each endorsement costs a signature check, and a domain publishes at most four keys to endorse
-        if(information.endorsements() != null && information.endorsements().size() > MAX_HOST_KEYS)
+        // Each endorsement costs a signature check
+        if(information.endorsements() != null && information.endorsements().size() > MAX_ENDORSEMENTS)
         {
             throw new IllegalArgumentException(String.format("The server information of %s carries too many endorsements", domain));
         }
 
         if(!this.isTrusted(domain, record, information.hostKey(), information.endorsements()))
         {
-            throw new VerificationException(VerificationException.Reason.DNS_MISMATCH, String.format("The host key of %s changed without an endorsement by a pinned key", domain));
+            throw VerificationException.hostKeyChanged(domain, this.hostKeyStore.getPinnedKeys(domain), record.getActiveKeys(System.currentTimeMillis()));
         }
+
+        this.former.put(domain, information.endorsements() == null ? List.of() : information.endorsements().stream().filter(endorsement -> endorsement != null &&
+                domain.equals(endorsement.domain()) && endorsement.role() == EndorsementRole.FORMER && information.hostKey().equals(endorsement.endorser())).toList());
+    }
+
+    /**
+     * Returns whether a domain signed with a host key at some time, for a statement it made back then (core section 17.1).
+     * That is a trusted key, or a former one the domain's trusted key vouched for up to a later time when this resolver last
+     * verified the domain's server information. A former key never signs anything new, so nothing but old statements goes by
+     * this.
+     *
+     * @param domain The domain.
+     * @param key The key.
+     * @param issued When the statement says it was signed (ms).
+     * @return True if it did.
+     * @throws SocialboxException If the domain has no valid record.
+     */
+    public boolean wasTrustedKey(String domain, TypedKey key, long issued)
+    {
+        return this.isTrustedKey(domain, key) || this.former.getOrDefault(domain, List.of()).stream()
+                .anyMatch(endorsement -> issued <= endorsement.until() && endorsement.key().equals(key) && this.isTrustedKey(domain, endorsement.endorser()) && endorsement.verifySignature());
     }
 
     /**
      * Returns whether this resolver trusts a host key of a domain: the record publishes it (by fingerprint) and it is
-     * pinned, or endorsed by a pinned key, in which case it is pinned too. A domain seen for the first time, or whose
-     * pinned keys all expired, has the record's fingerprints pinned.
+     * pinned, or a chain of successors leads to it from a pinned key, in which case it is pinned too. A domain seen for the
+     * first time has the record's fingerprints pinned. An expired pin is still one, so a domain whose pinned keys all
+     * expired without a successor is one that starts over (core section 4.4).
      *
      * @param domain The domain.
      * @param record The domain's DNS record.
@@ -348,10 +432,10 @@ public final class ServerResolver
 
         synchronized(this.locks[(domain.hashCode() & 0x7fffffff) % LOCK_STRIPES])
         {
-            List<HostKeyFingerprint> pinned = this.hostKeyStore.getPinnedKeys(domain).stream().filter(pin -> !pin.isExpired(now)).toList();
+            List<HostKeyFingerprint> pinned = new ArrayList<>(this.hostKeyStore.getPinnedKeys(domain));
             if(pinned.isEmpty())
             {
-                // First contact, or every pinned key expired: nothing is left to check the record against
+                // First contact, nothing is there to check the record against
                 this.hostKeyStore.setPinnedKeys(domain, record.getActiveKeys(now));
                 return true;
             }
@@ -361,20 +445,76 @@ public final class ServerResolver
                 return true;
             }
 
-            for(HostKeyEndorsement endorsement : endorsements == null ? List.<HostKeyEndorsement>of() : endorsements)
+            // Every round pins what the pinned keys name as successors, until the chain ends
+            List<HostKeyEndorsement> successors = new ArrayList<>(endorsements == null ? List.of() : endorsements);
+            successors.removeIf(endorsement -> endorsement == null || endorsement.role() != EndorsementRole.SUCCESSOR || !domain.equals(endorsement.domain()));
+            while(pinned.stream().noneMatch(pin -> pin.matches(key)))
             {
-                if(endorsement != null && domain.equals(endorsement.domain()) && key.equals(endorsement.key()) &&
-                        pinned.stream().anyMatch(pin -> pin.matches(endorsement.endorser())) && endorsement.verifySignature())
+                HostKeyEndorsement next = successors.stream().filter(endorsement -> record.getActiveKey(endorsement.key(), now) != null &&
+                        pinned.stream().noneMatch(pin -> pin.matches(endorsement.key())) && pinned.stream().anyMatch(pin ->
+                        pin.matches(endorsement.endorser()) && !pin.isExpired(endorsement.issued())) && endorsement.verifySignature()).findFirst().orElse(null);
+                if(next == null)
                 {
-                    List<HostKeyFingerprint> updated = new ArrayList<>(this.hostKeyStore.getPinnedKeys(domain));
-                    updated.add(published);
-                    this.hostKeyStore.setPinnedKeys(domain, updated);
-                    return true;
+                    break;
                 }
+
+                pinned.add(record.getActiveKey(next.key(), now));
             }
 
-            return false;
+            if(pinned.stream().anyMatch(pin -> pin.matches(key)))
+            {
+                this.hostKeyStore.setPinnedKeys(domain, pinned);
+                return true;
+            }
+
+            // Another device of the account accepted these keys already
+            List<HostKeyFingerprint> decided = this.accepted.getOrDefault(domain, List.of());
+            if(decided.stream().noneMatch(accepted -> accepted.matches(key)))
+            {
+                return false;
+            }
+
+            this.hostKeyStore.setPinnedKeys(domain, decided);
+            return true;
         }
+    }
+
+    /**
+     * Accepts the new host keys of a domain whose server started over, once the user knows the change is genuine, for
+     * example from an announcement elsewhere. The earlier keys are forgotten. This trusts the new server only. Accounts,
+     * boards and chats the domain held before are not those it holds now.
+     *
+     * @param domain The domain.
+     * @param keys The fingerprints the user was shown ({@link VerificationException#getPresentedKeys()}).
+     * @throws VerificationException With DNS_MISMATCH if the domain publishes other keys by now.
+     */
+    public void acceptHostKeys(String domain, List<HostKeyFingerprint> keys)
+    {
+        this.invalidate(domain);
+        // Taking new keys is a first contact again, whatever is pinned
+        List<HostKeyFingerprint> published = this.resolveRecord(domain, false).getActiveKeys(System.currentTimeMillis());
+        if(published.isEmpty() || published.size() != keys.size() || !published.containsAll(keys))
+        {
+            throw new VerificationException(VerificationException.Reason.DNS_MISMATCH, String.format("%s publishes other host keys than the ones accepted", domain));
+        }
+
+        synchronized(this.locks[(domain.hashCode() & 0x7fffffff) % LOCK_STRIPES])
+        {
+            this.hostKeyStore.setPinnedKeys(domain, published);
+            this.former.remove(domain);
+        }
+    }
+
+    /**
+     * Takes in keys the user accepted for a domain on another device. They count only once the domain publishes them and
+     * its known keys do not vouch for what it presents.
+     *
+     * @param domain The domain.
+     * @param keys The accepted fingerprints.
+     */
+    public void addAccepted(String domain, List<HostKeyFingerprint> keys)
+    {
+        this.accepted.put(domain, List.copyOf(keys));
     }
 
     /**
