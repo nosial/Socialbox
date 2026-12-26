@@ -209,14 +209,6 @@ public final class LinksMethods extends AbstractMethods
         {
             case SpaceAddressInterface space when space.isPrivate() -> this.privateFile(link, space);
             case SpaceAddressInterface space -> this.publicFile(link, space);
-            case PeerAddress peer ->
-            {
-                // Only a published picture is readable without a reference this account holds
-                Peer resolved = this.client.resolvePeer(peer);
-                FileReference picture = resolved == null ? null : resolved.picture();
-                yield picture != null && fileUuid.equals(picture.fileUuid()) && picture.isAt(peer) ?
-                        new ResolvedLink(link, null, null, null, null, null, picture) : null;
-            }
             default -> null;
         };
     }
@@ -345,10 +337,6 @@ public final class LinksMethods extends AbstractMethods
         {
             view = boards.getItems(board, List.of(itemUuid)).stream().filter(item -> itemUuid.equals(item.item().itemUuid()) &&
                     board.equals(item.item().board())).findFirst().orElse(null);
-            if(view != null && !boards.verify(view))
-            {
-                view = null;
-            }
         }
 
         return view == null || view.deleted() || view.removed() ? null : view;
@@ -370,17 +358,13 @@ public final class LinksMethods extends AbstractMethods
         ChatMessageView view;
         if(chat.isPrivate())
         {
-            view = this.privateChat(chat, link).messages().stream().filter(message -> messageUuid.equals(message.message().messageUuid())).findFirst()
+            view = this.privateChat(chat, link).messages().stream().filter(message -> message.message() != null && messageUuid.equals(message.message().messageUuid())).findFirst()
                     .orElse(null);
         }
         else
         {
-            view = chats.getMessages(chat, List.of(messageUuid)).stream().filter(message -> messageUuid.equals(message.message().messageUuid()) &&
+            view = chats.getMessages(chat, List.of(messageUuid)).stream().filter(message -> message.message() != null && messageUuid.equals(message.message().messageUuid()) &&
                     chat.toString().equals(message.message().chat())).findFirst().orElse(null);
-            if(view != null && !chats.verify(view))
-            {
-                view = null;
-            }
         }
 
         return view == null || view.deleted() || view.removed() ? null : view;
