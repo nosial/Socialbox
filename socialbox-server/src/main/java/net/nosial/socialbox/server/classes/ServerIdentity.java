@@ -1,5 +1,7 @@
 package net.nosial.socialbox.server.classes;
 
+import net.nosial.socialbox.enums.ProtocolConstant;
+import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.classes.cryptography.Cryptography;
 import net.nosial.socialbox.classes.encoding.LpWriter;
 import net.nosial.socialbox.enums.StandardError;
@@ -13,15 +15,25 @@ import net.nosial.socialbox.objects.server.HostKeyFingerprint;
 import net.nosial.socialbox.objects.server.ServerInfo;
 import net.nosial.socialbox.server.classes.configuration.TransportConfiguration;
 import net.nosial.socialbox.server.classes.managers.PictureManager;
+import net.nosial.socialbox.server.objects.FormerHostKey;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Instant;
 import java.util.List;
 
 public final class ServerIdentity
 {
     private static final long INFORMATION_LIFETIME = 3_600_000L;
+    private static final long EXPIRY_NOTICE = 30L * 86_400_000L;
+    private static final long EXPIRY_REMINDER = 86_400_000L;
+
+    private static final Logger log = LoggerFactory.getLogger(ServerIdentity.class);
 
     private static volatile ServerInfo serverInformation;
     private static volatile byte[] internalKey;
+    private static volatile long reminded;
 
     /**
      * Returns the domain this server serves.
@@ -95,6 +107,21 @@ public final class ServerIdentity
     }
 
     /**
+     * Warns the operator once a day when the last published host key is about to expire. Clients pinned to it take a new key only
+     * if it vouched for that one in time.
+     */
+    public static void warnBeforeExpiry()
+    {
+        long now = System.currentTimeMillis();
+        long expires = Configuration.getCryptographyConfiguration().getLastExpiry() * 1000L;
+        if(expires != 0 && expires - now < EXPIRY_NOTICE && now - reminded >= EXPIRY_REMINDER)
+        {
+            reminded = now;
+            log.warn("The last host key expires on {}. Publish a new one beside it before then, or every client and server refuses this domain", Instant.ofEpochMilli(expires));
+        }
+    }
+
+    /**
      * Returns the DNS record this server's domain must publish.
      *
      * @return The DNS record.
@@ -115,10 +142,54 @@ public final class ServerIdentity
     {
         if(internalKey == null)
         {
-            internalKey = Cryptography.deriveKey(DomainLabel.INTERNAL_KEY, new LpWriter().str(getDomain()).toByteArray(), getHostKeyPair().seed());
+            internalKey = internalKey(getHostKeyPair());
         }
 
         return internalKey;
+    }
+
+    /**
+     * Returns the internal key derived from a host key pair.
+     *
+     * @param hostKeyPair The host key pair.
+     * @return The internal key.
+     */
+    private static byte[] internalKey(SigningKeyPair hostKeyPair)
+    {
+        return Cryptography.deriveKey(DomainLabel.INTERNAL_KEY, new LpWriter().str(getDomain()).toByteArray(), hostKeyPair.seed());
+    }
+
+    /**
+     * Opens a value this server sealed with its internal key. The internal key follows the host key, so what was sealed before
+     * the host key changed opens with the keys this domain used before.
+     *
+     * @param sealed The sealed value.
+     * @param aad The additional data it was sealed with.
+     * @return The value.
+     * @throws CryptographyException If none of the keys opens it.
+     */
+    public static byte[] unseal(byte[] sealed, byte[] aad)
+    {
+        try
+        {
+            return Cryptography.unseal(getInternalKey(), sealed, aad);
+        }
+        catch(CryptographyException e)
+        {
+            for(FormerHostKey former : Configuration.getCryptographyConfiguration().formerHostKeys())
+            {
+                try
+                {
+                    return Cryptography.unseal(internalKey(former.keyPair()), sealed, aad);
+                }
+                catch(CryptographyException ignored)
+                {
+                    // Sealed with another one
+                }
+            }
+
+            throw e;
+        }
     }
 
     /**
@@ -129,7 +200,7 @@ public final class ServerIdentity
      */
     public static void requireCurrent(long time)
     {
-        long window = Configuration.getPoliciesConfiguration().actionTimeWindow() * 1000L;
+        long window = ProtocolConstant.ACTION_TIME_WINDOW.getValue();
         if(Math.abs(System.currentTimeMillis() - time) > window)
         {
             throw new SocialboxException(StandardError.EXPIRED, "The signed time is outside the allowed window");
