@@ -1,5 +1,7 @@
 package net.nosial.socialbox.client.transports;
 
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.TransportException;
 import org.junit.jupiter.api.Test;
 
 import javax.net.SocketFactory;
@@ -9,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
@@ -46,6 +49,42 @@ public class TcpTransportTest
     public void testFailsWhenEveryAddressDoes()
     {
         assertThrows(IOException.class, () -> TcpTransport.connect(new Sockets(null), List.of(REFUSING, REFUSING)));
+    }
+
+    @Test
+    public void testAnHttpAnswerMeansNoTcp() throws Exception
+    {
+        try(ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress()))
+        {
+            Thread.ofVirtual().start(() ->
+            {
+                while(!server.isClosed())
+                {
+                    try(Socket socket = server.accept())
+                    {
+                        socket.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        socket.shutdownOutput();
+                        socket.getInputStream().readAllBytes();
+                    }
+                    catch(IOException ignored)
+                    {
+                        // The test is over
+                    }
+                }
+            });
+
+            String endpoint = server.getInetAddress().getHostAddress() + ":" + server.getLocalPort();
+            TcpTransport asked = new TcpTransport(endpoint);
+            assertEquals(StandardError.TRANSPORT_DISABLED, assertThrows(TransportException.class, asked::getInformation).getError());
+
+            TcpTransport late = new TcpTransport(endpoint);
+            while(late.isConnected())
+            {
+                Thread.sleep(1);
+            }
+
+            assertEquals(StandardError.TRANSPORT_DISABLED, assertThrows(TransportException.class, late::getInformation).getError());
+        }
     }
 
     private static final class Sockets extends SocketFactory
