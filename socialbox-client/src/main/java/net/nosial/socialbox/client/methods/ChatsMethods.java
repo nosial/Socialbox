@@ -2959,8 +2959,8 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     /**
      * Tells the people following a group chat live that this account is typing. In a public chat
      * the signal names this account; in a private chat it is sealed under the chat's current content key, so the
-     * origin relays it without learning who types. Nothing is stored, so call it again every {@link #typingInterval}
-     * while the user types; receivers forget a typist once its time to live passed.
+     * origin relays it without learning who types. Nothing is stored, so call it again
+     * within {@link ProtocolConstant#CHATS_TYPING_TTL} while the user types; receivers forget a typist after that.
      *
      * @param chat The chat.
      */
