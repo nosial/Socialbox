@@ -202,6 +202,7 @@
                     <artifactId>maven-javadoc-plugin</artifactId>
                     <version>${javadoc.plugin.version}</version>
                     <configuration>
+                        <doclint>all,-missing</doclint>
                         <doctitle>Socialbox ${project.version}</doctitle>
                         <windowtitle>Socialbox ${project.version}</windowtitle>
                         <skippedModules>socialbox-test-plugin</skippedModules>
