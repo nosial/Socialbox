@@ -50,6 +50,7 @@ jobs:
 
   docs:
     name: Documentation
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -70,6 +71,29 @@ jobs:
           path: target/socialbox-docs.zip
           archive: false
           if-no-files-found: error
+
+      - name: Upload the website
+        if: github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/reports/apidocs
+
+  pages:
+    name: GitHub Pages
+    if: github.ref == 'refs/heads/master'
+    needs: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the Javadocs
+        id: deployment
+        uses: actions/deploy-pages@v5
 
   run:
     name: Run on ${{ matrix.os }}
@@ -108,6 +132,7 @@ jobs:
 
   test:
     name: Test ${{ matrix.module }}
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -136,7 +161,7 @@ jobs:
 
   integration:
     name: Integration ${{ matrix.module }}
-    needs: [build, test]
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
