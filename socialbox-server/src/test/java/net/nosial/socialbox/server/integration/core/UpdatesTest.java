@@ -71,7 +71,7 @@ public class UpdatesTest extends SocialboxTestCase
                 case UpdateStreams.INBOX -> assertFalse(Codec.convert(page.items().getFirst(), InboxItem.class).deleted());
                 case UpdateStreams.SYNC -> assertEquals(32, Codec.convert(page.items().getFirst(), SyncRecord.class).recordId().length);
                 default -> assertTrue(Codec.convert(page.items().getFirst(), ChatChanges.class).messages().stream()
-                        .anyMatch(message -> "In the stream".equals(message.content().text())));
+                        .anyMatch(message -> message.content() != null && "In the stream".equals(message.content().text())));
             }
         }
     }
