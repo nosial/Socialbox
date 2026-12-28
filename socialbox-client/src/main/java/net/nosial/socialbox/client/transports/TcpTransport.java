@@ -17,6 +17,7 @@ package net.nosial.socialbox.client.transports;
 import net.nosial.socialbox.enums.ProtocolConstant;
 import net.nosial.socialbox.Protocol;
 import net.nosial.socialbox.client.abstracts.AbstractStreamingTransport;
+import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.TransportType;
 import net.nosial.socialbox.exceptions.TransportException;
 
@@ -44,6 +45,7 @@ public final class TcpTransport extends AbstractStreamingTransport
 {
     private static final int MAX_ADDRESSES = 8;
     private static final long ADDRESS_DELAY = 250L;
+    private static final int HTTP_ANSWER = 0x48545450;
     private final Socket socket;
     private final DataOutputStream output;
     private final Object writeLock;
@@ -227,6 +229,13 @@ public final class TcpTransport extends AbstractStreamingTransport
             while(!this.socket.isClosed())
             {
                 int length = input.readInt();
+                if(length == HTTP_ANSWER)
+                {
+                    // A web proxy in front of the server, which passes on the other transports only
+                    this.onFailure(new TransportException(StandardError.TRANSPORT_DISABLED, "The server answered TCP with HTTP"));
+                    return;
+                }
+
                 if(length <= 0 || length > ProtocolConstant.MAX_FRAME_SIZE.getInt() + 1)
                 {
                     throw new IOException("Invalid frame length " + length);
