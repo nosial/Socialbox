@@ -31,7 +31,8 @@ transport:
   bind_address: "0.0.0.0"
   port: 0 # 0 for 443 with TLS and 80 without
   public_host: "" # the host clients connect to, empty for the domain
-  public_port: 0 # the port clients connect to, 0 for the port above
+  public_port: 0 # the port clients connect to, 0 for the port above, or 443 with public_tls
+  public_tls: false # whether a reverse proxy handles TLS for this server
   tls_certificate: "" # a PEM certificate chain and its key, both or neither
   tls_private_key: ""
   tcp_enabled: true

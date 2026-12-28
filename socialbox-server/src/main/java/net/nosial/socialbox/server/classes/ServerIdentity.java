@@ -143,7 +143,7 @@ public final class ServerIdentity
     public static DnsRecord getDnsRecord()
     {
         TransportConfiguration transport = Configuration.getTransportConfiguration();
-        return new DnsRecord(transport.getPublishedHost(getDomain()), transport.getPublishedPort(), transport.isTlsEnabled(), getCrypto(),
+        return new DnsRecord(transport.getPublishedHost(getDomain()), transport.getPublishedPort(), transport.isTlsPublished(), getCrypto(),
                 Configuration.getCryptographyConfiguration().getPublishedKeys().stream().map(HostKeyFingerprint::of).toList());
     }
 

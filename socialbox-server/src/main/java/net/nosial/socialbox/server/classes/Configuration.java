@@ -371,6 +371,7 @@ public final class Configuration
         defaults.put("transport.port", 0);
         defaults.put("transport.public_host", "");
         defaults.put("transport.public_port", 0);
+        defaults.put("transport.public_tls", false);
         defaults.put("transport.tls_certificate", "");
         defaults.put("transport.tls_private_key", "");
         defaults.put("transport.tcp_enabled", true);

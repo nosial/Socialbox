@@ -174,6 +174,24 @@ public class ConfigurationTest
         assertSectionRefused(directory, "documents:\n  path: \"/nonexistent/documents\"\n", Configuration::getDocumentsConfiguration);
     }
 
+    @Test
+    public void testPublishedTls(@TempDir Path directory) throws IOException
+    {
+        assertPublished(directory, "", false, 80);
+        assertPublished(directory, "  port: 8080\n  public_tls: true\n", true, 443);
+        assertPublished(directory, "  port: 8080\n  public_tls: true\n  public_port: 8443\n", true, 8443);
+        assertPublished(directory, "  port: 8443\n  tls_certificate: \"/chain.pem\"\n  tls_private_key: \"/key.pem\"\n", true, 8443);
+    }
+
+    private static void assertPublished(Path directory, String settings, boolean tls, int port) throws IOException
+    {
+        Path file = directory.resolve("socialbox.yml");
+        Files.writeString(file, "transport:\n  idle_timeout: 5m\n" + settings);
+        Configuration.initialize(file, Map.of());
+        assertEquals(tls, Configuration.getTransportConfiguration().isTlsPublished(), settings);
+        assertEquals(port, Configuration.getTransportConfiguration().getPublishedPort(), settings);
+    }
+
     private static void assertSectionRefused(Path directory, String yaml, Supplier<?> section) throws IOException
     {
         Path file = directory.resolve("socialbox.yml");

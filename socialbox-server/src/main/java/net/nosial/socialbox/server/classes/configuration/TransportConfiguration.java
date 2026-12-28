@@ -30,7 +30,8 @@ import java.util.Set;
  * @param bindAddress The address to listen on.
  * @param port The port to listen on, 443 with TLS and 80 without unless configured.
  * @param publicHost The host clients connect to, published in DNS (the instance domain when empty).
- * @param publicPort The port clients connect to, published in DNS (the listening port when 0, e.g. behind NAT).
+ * @param publicPort The port clients connect to, published in DNS (the listening port when 0, or 443 when only a reverse proxy has TLS).
+ * @param publicTls Whether a reverse proxy handles TLS for this server, so DNS says TLS without a certificate here.
  * @param enabled The enabled transports.
  * @param tlsCertificate A PEM certificate chain enabling TLS, empty for plaintext.
  * @param tlsPrivateKey The PEM private key of the certificate.
@@ -51,7 +52,7 @@ import java.util.Set;
  * @param trustedProxies This server's reverse proxies, whose forwarding headers name the real client, each a base address
  *                       and its mask.
  */
-public record TransportConfiguration(String bindAddress, int port, String publicHost, int publicPort, Set<TransportType> enabled,
+public record TransportConfiguration(String bindAddress, int port, String publicHost, int publicPort, boolean publicTls, Set<TransportType> enabled,
                                      String tlsCertificate, String tlsPrivateKey, int maxConnections, int maxConnectionsPerAddress,
                                      int maxInFlight, long sniffTimeout, long idleTimeout, long writeStallTimeout,
                                      int maxRequests, long admissionWait, int maxConnectionsPerPeer, List<byte[][]> trustedProxies)
@@ -93,8 +94,8 @@ public record TransportConfiguration(String bindAddress, int port, String public
         }
 
         return new TransportConfiguration(Configuration.getString("transport.bind_address"), port, Configuration.getString("transport.public_host"),
-                Configuration.getInt("transport.public_port", 0, 65_535), enabled, Configuration.getString("transport.tls_certificate"),
-                Configuration.getString("transport.tls_private_key"), Configuration.getInt("transport.max_connections", 1, Integer.MAX_VALUE),
+                Configuration.getInt("transport.public_port", 0, 65_535), Configuration.getBoolean("transport.public_tls"), enabled,
+                Configuration.getString("transport.tls_certificate"), Configuration.getString("transport.tls_private_key"), Configuration.getInt("transport.max_connections", 1, Integer.MAX_VALUE),
                 Configuration.getInt("transport.max_connections_per_address", 1, Integer.MAX_VALUE), Configuration.getInt("transport.max_in_flight", 1, Integer.MAX_VALUE),
                 Configuration.getLong("transport.sniff_timeout", 1_000, 300_000), Configuration.getLong("transport.idle_timeout", 30_000, 86_400_000),
                 Configuration.getLong("transport.write_stall_timeout", 1_000, 3_600_000),
@@ -110,6 +111,16 @@ public record TransportConfiguration(String bindAddress, int port, String public
     public boolean isTlsEnabled()
     {
         return !this.tlsCertificate.isEmpty() && !this.tlsPrivateKey.isEmpty();
+    }
+
+    /**
+     * Returns whether clients connect with TLS, as published in DNS.
+     *
+     * @return True if this server or its reverse proxy handles TLS.
+     */
+    public boolean isTlsPublished()
+    {
+        return this.publicTls || this.isTlsEnabled();
     }
 
     /**
@@ -130,6 +141,11 @@ public record TransportConfiguration(String bindAddress, int port, String public
      */
     public int getPublishedPort()
     {
-        return this.publicPort > 0 ? this.publicPort : this.port;
+        if(this.publicPort > 0)
+        {
+            return this.publicPort;
+        }
+
+        return this.publicTls && !this.isTlsEnabled() ? Protocol.HTTPS_PORT : this.port;
     }
 }
