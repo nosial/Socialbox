@@ -1,0 +1,312 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+        with:
+          save-cache: "true"
+
+      - name: Build the jars
+        run: make jars
+
+      - name: Upload the library
+        uses: actions/upload-artifact@v7
+        with:
+          path: socialbox-client/target/socialbox.jar
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the server
+        uses: actions/upload-artifact@v7
+        with:
+          path: socialbox-server/target/socialbox-server.jar
+          archive: false
+          if-no-files-found: error
+
+  docs:
+    name: Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+
+      - name: Build the Javadocs
+        run: make docs
+
+      - name: Upload the Javadocs
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/socialbox-docs.zip
+          archive: false
+          if-no-files-found: error
+
+  run:
+    name: Run on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Set up JDK 27
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "27"
+
+      - name: Download the jars
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*.jar"
+          merge-multiple: true
+
+      - name: Run the server's commands
+        run: |
+          java -jar socialbox-server.jar help
+          java -jar socialbox-server.jar generate-host-key example.com > /dev/null
+
+      - name: Use the library
+        run: |
+          echo 'void main() { net.nosial.socialbox.client.SocialboxClient.builder(); }' > Library.java
+          java -cp socialbox.jar Library.java
+
+  test:
+    name: Test ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [common, client, server]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+
+      - name: Run the unit tests
+        run: make test MODULE=${{ matrix.module }}
+
+      - name: Upload the test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-reports-${{ matrix.module }}
+          path: socialbox-${{ matrix.module }}/target/surefire-reports
+          retention-days: 14
+
+  integration:
+    name: Integration ${{ matrix.module }}
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [client, server]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up the build
+        uses: ./.github/actions/setup
+
+      - name: Start the test servers
+        id: servers
+        run: make docker-up
+
+      - name: Run the integration tests
+        run: make integration MODULE=${{ matrix.module }}
+
+      - name: Upload the test reports
+        if: always() && steps.servers.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-reports-${{ matrix.module }}
+          path: socialbox-${{ matrix.module }}/target/surefire-reports
+          retention-days: 14
+
+      - name: Collect the profiles
+        if: always() && steps.servers.outcome == 'success'
+        run: |
+          make docker-profiles
+          cd target/profiles
+          for profile in *.jfr; do mv "$profile" "${profile%.jfr}-${{ matrix.module }}.jfr"; done
+
+      - name: Collect the server logs
+        if: always()
+        run: docker compose logs --no-color --timestamps | gzip > server-logs-${{ matrix.module }}.log.gz
+
+      - name: Upload the server logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: server-logs-${{ matrix.module }}.log.gz
+          archive: false
+          retention-days: 14
+
+      - name: Upload the profile of coffee.com
+        if: always() && steps.servers.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/profiles/coffee-${{ matrix.module }}.jfr
+          archive: false
+          retention-days: 14
+
+      - name: Upload the profile of teapot.com
+        if: always() && steps.servers.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/profiles/teapot-${{ matrix.module }}.jfr
+          archive: false
+          retention-days: 14
+
+      - name: Upload the profile of milk.com
+        if: always() && steps.servers.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/profiles/milk-${{ matrix.module }}.jfr
+          archive: false
+          retention-days: 14
+
+      - name: Upload the profile of sugar.com
+        if: always() && steps.servers.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/profiles/sugar-${{ matrix.module }}.jfr
+          archive: false
+          retention-days: 14
+
+  image:
+    name: Docker image
+    needs: [run, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/nosial/socialbox
+      PUBLISH: ${{ github.event_name == 'release' || (github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/release/'))) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up the build
+        if: github.event_name == 'release'
+        uses: ./.github/actions/setup
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the container registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Name the image
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+          labels: |
+            org.opencontainers.image.title=Socialbox Server
+            org.opencontainers.image.vendor=Nosial
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          pull: true
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest where the image was built
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+  release:
+    name: Release files
+    if: github.event_name == 'release'
+    needs: [docs, run, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the files
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "socialbox*"
+          path: files
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" files/socialbox.jar files/socialbox-server.jar files/socialbox-docs.zip --clobber

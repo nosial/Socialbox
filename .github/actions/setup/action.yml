@@ -1,0 +1,32 @@
+name: Set up the build
+description: Installs JDK 27 and the Cap'n Proto compiler, and on a release takes the version from its tag
+
+inputs:
+  save-cache:
+    description: Whether this job saves the Maven cache, which only a job that needs every module's dependencies should
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK 27
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "27"
+        cache: maven
+        cache-read-only: ${{ inputs.save-cache != 'true' }}
+
+    - name: Install Cap'n Proto
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends capnproto libcapnp-dev
+        capnp --version
+
+    - name: Take the version from the release tag
+      if: github.event_name == 'release'
+      shell: bash
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion="${TAG#v}" -DgenerateBackupPoms=false
