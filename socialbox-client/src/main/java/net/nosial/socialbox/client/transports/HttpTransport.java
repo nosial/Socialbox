@@ -56,6 +56,7 @@ public final class HttpTransport implements TransportInterface
 {
     private static final int MAX_BODY = ProtocolConstant.MAX_FRAME_SIZE.getInt() + 1;
     private static final Duration TIMEOUT = Duration.ofMillis(SocialboxClient.DEFAULT_TIMEOUT);
+    private static final Duration H3_CONNECT_TIMEOUT = Duration.ofSeconds(3);
 
     private final HttpClient client;
     private final String baseUrl;
@@ -98,7 +99,7 @@ public final class HttpTransport implements TransportInterface
     public HttpTransport(String endpoint, ProxyTunnel tunnel, TransportType type)
     {
         this.type = type;
-        this.client = HttpClient.newBuilder().connectTimeout(TIMEOUT)
+        this.client = HttpClient.newBuilder().connectTimeout(type == TransportType.HTTP3 ? H3_CONNECT_TIMEOUT : TIMEOUT)
                 .version(type == TransportType.HTTP3 ? HttpClient.Version.HTTP_3 : HttpClient.Version.HTTP_1_1).build();
         this.baseUrl = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
         this.tunnel = tunnel;
