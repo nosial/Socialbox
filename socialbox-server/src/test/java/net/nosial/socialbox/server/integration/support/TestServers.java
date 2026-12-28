@@ -130,7 +130,8 @@ public final class TestServers
                     throw e;
                 }
 
-                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500));
+                Long retryAfter = e.getRetryAfter();
+                LockSupport.parkNanos(retryAfter != null ? TimeUnit.SECONDS.toNanos(retryAfter) : TimeUnit.MILLISECONDS.toNanos(500));
             }
         }
     }
