@@ -347,8 +347,8 @@ If the reverse proxy handles TLS then set `transport.public_tls` to `true`, so t
 says so.
 
 > [!NOTE]
-> Clients and other servers connect over TCP first, which a reverse proxy for websites doesn't forward. Use a proxy that
-> forwards TCP connections (`stream` in nginx or `mode tcp` in HAProxy), or let the server handle TLS on its own.
+> A reverse proxy for websites, such as nginx or Cloudflare, only forwards HTTP and WebSocket connections. Clients and other
+> servers try TCP first and then switch to WebSocket on their own, make sure the proxy allows WebSocket connections.
 
 
 ### Running the jar
