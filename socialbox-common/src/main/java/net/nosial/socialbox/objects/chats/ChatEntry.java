@@ -18,7 +18,7 @@ import java.util.UUID;
  * One entry of a group chat's log, how the chat is governed (its creation, settings, roles, bans, pins and
  * moderation; for private chats membership too), signed by a session of the account that acted and chained to the
  * previous entry like the account log.
- * </pre>
+ * <p>
  * {@code until} is 0 for a ban or mute that never ends and for every other type.
  * A public chat's members are a roster on its origin, not entries, so its log stays small however many join.
  * Nobody but the actor can produce an entry, so neither the origin server nor anyone else can change roles or

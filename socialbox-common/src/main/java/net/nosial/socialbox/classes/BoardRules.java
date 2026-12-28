@@ -131,7 +131,7 @@ public final class BoardRules
 
     /**
      * Decides whether a log entry is allowed for its actor. Chaining and signatures are checked by
-     * {@link BoardState#apply(BoardEntry)}; that an entry acting on an item names its real author is checked with
+     * {@link BoardState#apply}; that an entry acting on an item names its real author is checked with
      * {@link #checkItemEntry} wherever the items are known.
      *
      * @param state The board before the entry.
