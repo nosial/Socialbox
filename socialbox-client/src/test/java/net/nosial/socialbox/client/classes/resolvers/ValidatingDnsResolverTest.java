@@ -7,6 +7,7 @@ import net.nosial.socialbox.client.classes.ServerResolver;
 import net.nosial.socialbox.client.enums.DnsSecurity;
 import net.nosial.socialbox.client.interfaces.DnsResolverInterface;
 import net.nosial.socialbox.client.objects.DnsAnswer;
+import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.objects.cryptography.SigningKeyPair;
 import net.nosial.socialbox.objects.server.HostKeyFingerprint;
@@ -46,6 +47,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static net.nosial.socialbox.client.support.ErrorAssert.assertError;
 import static net.nosial.socialbox.client.support.ErrorAssert.assertVerification;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -136,6 +138,28 @@ public class ValidatingDnsResolverTest
 
         resolver.getHostKeyStore().setPinnedKeys("example.com", List.of(host));
         assertEquals(List.of(host), resolver.resolveRecord("example.com").keys());
+    }
+
+    @Test
+    public void testUnprovenAbsenceIsNoForgery()
+    {
+        ServerResolver resolver = new ServerResolver(new DnsResolverInterface()
+        {
+            @Override
+            public List<String> resolveTxt(String name)
+            {
+                return List.of();
+            }
+
+            @Override
+            public DnsAnswer resolveSigned(String name)
+            {
+                return new DnsAnswer(List.of(), DnsSecurity.BOGUS);
+            }
+        });
+
+        assertError(StandardError.SERVER_UNAVAILABLE, () -> resolver.resolveRecord("example.com"));
+        assertEquals(List.of(), resolver.getHostKeyStore().getPinnedKeys("example.com"));
     }
 
     private static ValidatingDnsResolver resolver(Zone zone)
