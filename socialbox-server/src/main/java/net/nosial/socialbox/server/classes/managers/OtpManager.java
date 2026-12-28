@@ -1,0 +1,82 @@
+package net.nosial.socialbox.server.classes.managers;
+
+import net.nosial.socialbox.classes.cryptography.Cryptography;
+import net.nosial.socialbox.classes.cryptography.Totp;
+import net.nosial.socialbox.classes.encoding.Base64Url;
+import net.nosial.socialbox.classes.encoding.LpWriter;
+import net.nosial.socialbox.enums.cryptography.DomainLabel;
+import net.nosial.socialbox.server.classes.DatabaseConnection;
+import net.nosial.socialbox.server.classes.ServerIdentity;
+
+import java.util.UUID;
+
+public final class OtpManager
+{
+    /**
+     * Returns whether an account has a one-time password secret.
+     *
+     * @param accountUuid The account.
+     * @return True if set.
+     */
+    public static boolean hasOtp(UUID accountUuid)
+    {
+        return DatabaseConnection.count("SELECT COUNT(*) FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid.toString()) > 0;
+    }
+
+    /**
+     * Sets the secret of an account that has none.
+     *
+     * @param accountUuid The account.
+     * @param secret The secret.
+     * @return False if it has one already, which is kept.
+     */
+    public static boolean setSecret(UUID accountUuid, byte[] secret)
+    {
+        byte[] sealed = Cryptography.seal(ServerIdentity.getInternalKey(), secret, additionalData(accountUuid));
+        return DatabaseConnection.update("INSERT IGNORE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated) VALUES (?, 'otp', ?, 0, ?)",
+                accountUuid.toString(), Base64Url.encode(sealed), System.currentTimeMillis()) > 0;
+    }
+
+    /**
+     * Verifies a code and consumes it.
+     *
+     * @param accountUuid The account.
+     * @param code The code.
+     * @return True if the code is valid and was not used before.
+     */
+    public static boolean verify(UUID accountUuid, String code)
+    {
+        String stored = DatabaseConnection.queryOne("SELECT secret FROM authentication_factors WHERE account_uuid=? AND type='otp'",
+                resultSet -> resultSet.getString("secret"), accountUuid.toString());
+        if(stored == null)
+        {
+            return false;
+        }
+
+        byte[] secret = ServerIdentity.unseal(Base64Url.decode(stored), additionalData(accountUuid));
+        long step = Totp.match(secret, code, System.currentTimeMillis() / 1000L);
+        return step >= 0 && DatabaseConnection.update("UPDATE authentication_factors SET last_used_step=? WHERE account_uuid=? AND type='otp' AND last_used_step < ?",
+                step, accountUuid.toString(), step) == 1;
+    }
+
+    /**
+     * Deletes an account's secret.
+     *
+     * @param accountUuid The account.
+     */
+    public static void deleteSecret(UUID accountUuid)
+    {
+        DatabaseConnection.update("DELETE FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid.toString());
+    }
+
+    /**
+     * Returns the additional data binding a sealed secret to its account, so secrets cannot be swapped between rows.
+     *
+     * @param accountUuid The account.
+     * @return The additional data.
+     */
+    private static byte[] additionalData(UUID accountUuid)
+    {
+        return LpWriter.label(DomainLabel.OTP_SECRET).uuid(accountUuid).toByteArray();
+    }
+}
