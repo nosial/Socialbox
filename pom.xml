@@ -36,10 +36,11 @@
         <slf4j.version>2.0.20</slf4j.version>
         <logback.version>1.6.6</logback.version>
         <compiler.plugin.version>3.16.0</compiler.plugin.version>
-        <surefire.plugin.version>3.6.1</surefire.plugin.version>
+        <surefire.plugin.version>3.7.0</surefire.plugin.version>
         <shade.plugin.version>3.6.2</shade.plugin.version>
         <jar.plugin.version>3.5.1</jar.plugin.version>
-        <antrun.plugin.version>3.1.0</antrun.plugin.version>
+        <antrun.plugin.version>3.2.0</antrun.plugin.version>
+        <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
         <capnp.command>capnp</capnp.command>
         <socialbox.test.groups></socialbox.test.groups>
         <socialbox.test.excluded>integration</socialbox.test.excluded>
