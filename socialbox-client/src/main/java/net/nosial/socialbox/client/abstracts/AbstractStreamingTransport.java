@@ -205,6 +205,11 @@ public abstract class AbstractStreamingTransport implements TransportInterface
             return;
         }
 
+        if(cause instanceof TransportException refusal)
+        {
+            this.fatalError = refusal;
+        }
+
         this.closed = true;
         this.closeConnection();
         this.pushExecutor.shutdown();
