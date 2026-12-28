@@ -1,0 +1,16 @@
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %replace(%msg){'[\r\n]+', ' '}%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="net.nosial.socialbox" level="${SB_LOG_LEVEL:-INFO}"/>
+    <logger name="io.netty" level="${SB_LOG_LIBRARY_LEVEL:-WARN}"/>
+    <logger name="com.zaxxer.hikari" level="${SB_LOG_LIBRARY_LEVEL:-WARN}"/>
+    <logger name="org.mariadb" level="${SB_LOG_LIBRARY_LEVEL:-WARN}"/>
+
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
