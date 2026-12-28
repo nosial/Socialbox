@@ -15,6 +15,7 @@ import net.nosial.socialbox.enums.inbox.InboxMessageType;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.objects.accounts.AccountLogEntry;
+import net.nosial.socialbox.objects.Alias;
 import net.nosial.socialbox.objects.chats.ChatContent;
 import net.nosial.socialbox.objects.chats.ChatMessage;
 import net.nosial.socialbox.objects.chats.ChatMessageView;
@@ -127,10 +128,11 @@ public class DirectChatTest extends ChatTestSupport
         assertEquals(first.toString(), String.valueOf(conflict.getData("chat_uuid")));
 
         alice.client().call(StandardMethod.CHATS_OPEN_DIRECT, Map.of("chat_uuid", minutesAgo(3), "peer", bob.address(), "accept", true), Boolean.class);
+        String alias = Alias.key(new Alias("john@telegram.org", "John", "telegram"));
         assertError(StandardError.FORBIDDEN, () -> alice.client().call(StandardMethod.CHATS_OPEN_DIRECT, Map.of("chat_uuid",
-                Uuids.generate(), "peer", bob.address(), "alias", "john@telegram.org"), Boolean.class));
+                Uuids.generate(), "peer", bob.address(), "alias_key", alias), Boolean.class));
         assertError(StandardError.FORBIDDEN, () -> alice.client().call(StandardMethod.CHATS_OPEN_DIRECT, Map.of("chat_uuid",
-                Uuids.generate(), "peer", bob.address(), "alias", "john@telegram.org", "accept", true), Boolean.class));
+                Uuids.generate(), "peer", bob.address(), "alias_key", alias, "accept", true), Boolean.class));
 
         DirectChat chat = alice.client().chats().startDirect(bob.address());
         assertNotNull(chat);
