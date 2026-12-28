@@ -59,7 +59,7 @@ public class InvitationTest extends SocialboxTestCase
             return client.verification().answerInvitation(created.code()) && client.completeChallenges(challengeHandler(null, null)).authenticated();
         });
         assertEquals(3, admitted.stream().filter(Boolean::booleanValue).count());
-        assertEquals(3, this.invitation(keeper, created).uses());
+        assertFalse(this.pending(randomAddress("rush", TestServers.TEAPOT)).verification().answerInvitation(created.code()));
     }
 
     @Test
