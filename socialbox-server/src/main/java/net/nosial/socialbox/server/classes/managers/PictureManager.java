@@ -204,7 +204,7 @@ public final class PictureManager
      */
     public static void requireEnabled()
     {
-        if(!Configuration.getPicturesConfiguration().enabled())
+        if(!PictureDecoder.isEnabled())
         {
             throw new SocialboxException(StandardError.FEATURE_DISABLED, "This server does not publish display pictures");
         }

@@ -26,7 +26,7 @@ public final class HostPicture
     {
         PeerAddress host = PeerAddress.host(ServerIdentity.getDomain());
         Path configured = Configuration.getInstanceConfiguration().picture();
-        if(configured == null || !Configuration.getPicturesConfiguration().enabled())
+        if(configured == null || !PictureDecoder.isEnabled())
         {
             if(PictureManager.clear(host.toString()))
             {

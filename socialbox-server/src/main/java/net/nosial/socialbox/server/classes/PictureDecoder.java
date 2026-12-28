@@ -29,14 +29,26 @@ public final class PictureDecoder
     private static final long BASE_MEMORY = 64L * 1024 * 1024;
     private static final long MEMORY_PER_PIXEL = 12;
     private static volatile Semaphore slots;
+    private static volatile boolean missing;
 
     /**
-     * Checks at startup that pictures can be decoded, meaning {@code djxl} and {@code prlimit} exist and run. Does
-     * nothing when pictures are disabled.
+     * Returns whether this server publishes pictures, which takes the setting and the tools that decode them.
      *
-     * @throws IllegalStateException If pictures are enabled but cannot be decoded.
+     * @return True if it does.
      */
-    public static void requireAvailable()
+    public static boolean isEnabled()
+    {
+        return Configuration.getPicturesConfiguration().enabled() && !missing;
+    }
+
+    /**
+     * Checks at startup that pictures can be decoded, meaning {@code djxl} and {@code prlimit} exist and run. Without
+     * them pictures are off, so the server also runs on machines that have neither. Does nothing when pictures are
+     * disabled.
+     *
+     * @throws IllegalStateException If the tools exist but do not work.
+     */
+    public static void checkAvailable()
     {
         PicturesConfiguration configuration = Configuration.getPicturesConfiguration();
         if(!configuration.enabled())
@@ -44,10 +56,12 @@ public final class PictureDecoder
             return;
         }
 
-        if(!Files.isExecutable(configuration.djxlPath()) || !Files.isExecutable(configuration.prlimitPath()))
+        missing = !Files.isExecutable(configuration.djxlPath()) || !Files.isExecutable(configuration.prlimitPath());
+        if(missing)
         {
-            throw new IllegalStateException("Display pictures need " + configuration.djxlPath() + " (libjxl-tools) and " + configuration.prlimitPath() +
-                    " (util-linux); install them or set pictures.enabled to false");
+            log.warn("Display pictures are off, they need {} (libjxl-tools) and {} (util-linux). Install them, or set pictures.enabled to false",
+                    configuration.djxlPath(), configuration.prlimitPath());
+            return;
         }
 
         try
