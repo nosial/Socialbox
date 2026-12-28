@@ -275,7 +275,7 @@ public final class ServerResolver
     {
         DnsAnswer answer = this.dnsResolver.resolveSigned(Protocol.DNS_PREFIX + domain);
         this.security.put(domain, answer.security());
-        if(answer.security() == DnsSecurity.BOGUS)
+        if(answer.security() == DnsSecurity.BOGUS && !answer.records().isEmpty())
         {
             throw new VerificationException(VerificationException.Reason.DNS_MISMATCH, String.format("The DNS answer for %s is not what the domain signed", domain));
         }
