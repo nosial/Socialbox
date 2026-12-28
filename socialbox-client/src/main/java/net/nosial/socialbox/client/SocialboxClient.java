@@ -4812,7 +4812,7 @@ public final class SocialboxClient implements AutoCloseable
         private ServerResolver resolver;
         private String domain;
         private PeerAddress address;
-        private List<TransportType> transports = List.of(TransportType.TCP);
+        private List<TransportType> transports = preferenceStartingWith(TransportType.TCP);
         private IdentityFile identity;
         private SessionIdentity session;
         private SigningKeyPair hostKeyPair;
@@ -4975,7 +4975,7 @@ public final class SocialboxClient implements AutoCloseable
         }
 
         /**
-         * Sets the one transport to use (defaults to TCP).
+         * Sets the one transport to use. By default, the first one the server offers is used, starting with TCP.
          *
          * @param transportType The transport.
          * @return This builder.
