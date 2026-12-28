@@ -1,0 +1,32 @@
+FROM maven:3-eclipse-temurin-27 AS toolchain
+RUN apt-get update && apt-get install -y --no-install-recommends capnproto libcapnp-dev && rm -rf /var/lib/apt/lists/*
+
+FROM toolchain AS build
+WORKDIR /build
+COPY pom.xml .
+COPY socialbox-common/pom.xml socialbox-common/
+COPY socialbox-client/pom.xml socialbox-client/
+COPY socialbox-server/pom.xml socialbox-server/
+COPY socialbox-test-plugin/pom.xml socialbox-test-plugin/
+RUN mvn -B -q -pl socialbox-server,socialbox-test-plugin -am dependency:go-offline
+COPY socialbox-common/src socialbox-common/src
+COPY socialbox-client/src socialbox-client/src
+COPY socialbox-server/src socialbox-server/src
+COPY socialbox-test-plugin/src socialbox-test-plugin/src
+RUN mvn -B -q -pl socialbox-server,socialbox-test-plugin -am -DskipTests package
+
+FROM eclipse-temurin:27-jre
+RUN apt-get update && apt-get install -y --no-install-recommends libjxl-tools && rm -rf /var/lib/apt/lists/*
+RUN useradd --system --home /var/lib/socialbox socialbox && mkdir -p /var/lib/socialbox /etc/socialbox && chown socialbox /var/lib/socialbox
+COPY --from=build /build/socialbox-server/target/socialbox-server.jar /opt/socialbox/socialbox-server.jar
+COPY --from=build /build/socialbox-test-plugin/target/socialbox-test-plugin.jar /opt/socialbox/plugins/socialbox-test-plugin.jar
+ENV SB_LOG_LEVEL=DEBUG
+USER socialbox
+WORKDIR /tmp
+EXPOSE 80 443 443/udp 5005
+ENTRYPOINT ["java", "-XX:+UseCompactObjectHeaders", "-XX:G1PeriodicGCInterval=60000", "-XX:TrimNativeHeapInterval=60000", \
+    "-XX:NativeMemoryTracking=summary", \
+    "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005", \
+    "-XX:StartFlightRecording:name=socialbox,settings=profile,+jdk.OldObjectSample#enabled=true,+jdk.OldObjectSample#stackTrace=true,+jdk.OldObjectSample#cutoff=infinity,path-to-gc-roots=true,dumponexit=true,filename=/tmp/socialbox.jfr", \
+    "-jar", "/opt/socialbox/socialbox-server.jar"]
+CMD ["serve"]

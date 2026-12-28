@@ -1,0 +1,201 @@
+services:
+  coffee-mariadb:
+    image: mariadb:11
+    volumes:
+      - ./docker/mariadb/socialbox.cnf:/etc/mysql/conf.d/socialbox.cnf:ro
+    environment:
+      MARIADB_DATABASE: socialbox
+      MARIADB_USER: socialbox
+      MARIADB_PASSWORD: socialbox
+      MARIADB_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      socialbox:
+        aliases: [coffee-mariadb]
+
+  teapot-mariadb:
+    image: mariadb:11
+    volumes:
+      - ./docker/mariadb/socialbox.cnf:/etc/mysql/conf.d/socialbox.cnf:ro
+    environment:
+      MARIADB_DATABASE: socialbox
+      MARIADB_USER: socialbox
+      MARIADB_PASSWORD: socialbox
+      MARIADB_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      socialbox:
+        aliases: [teapot-mariadb]
+
+  coffee-socialbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.debug
+    stop_grace_period: 45s
+    depends_on:
+      coffee-mariadb:
+        condition: service_healthy
+    environment:
+      SB_CONFIG: /etc/socialbox/socialbox.yml
+      SB_FEDERATION_ALLOW_PRIVATE_ADDRESSES: "true"
+      SB_RATE_LIMITS_HANDSHAKES_PER_MINUTE: "100000"
+      SB_TEST_MALICIOUS: "true"
+      JAVA_TOOL_OPTIONS: "-Xmx1g -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000"
+    volumes:
+      - ./docker/test/coffee/socialbox.yml:/etc/socialbox/socialbox.yml:ro
+    ports:
+      - "8086:80"
+      # JDWP
+      - "5005:5005"
+    networks:
+      socialbox:
+        aliases: [coffee-socialbox]
+
+  teapot-socialbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.debug
+    stop_grace_period: 45s
+    depends_on:
+      teapot-mariadb:
+        condition: service_healthy
+    environment:
+      SB_CONFIG: /etc/socialbox/socialbox.yml
+      SB_FEDERATION_ALLOW_PRIVATE_ADDRESSES: "true"
+      SB_RATE_LIMITS_HANDSHAKES_PER_MINUTE: "100000"
+      SB_TEST_MALICIOUS: "true"
+      JAVA_TOOL_OPTIONS: "-Xmx1g -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000"
+    volumes:
+      - ./docker/test/teapot/socialbox.yml:/etc/socialbox/socialbox.yml:ro
+      - ./docker/test/teapot/picture.jxl:/etc/socialbox/picture.jxl:ro
+    ports:
+      - "8087:80"
+      - "8088:80"
+      - "8089:80"
+      # JDWP
+      - "5006:5005"
+    networks:
+      socialbox:
+        aliases: [teapot-socialbox]
+
+  milk-mariadb:
+    image: mariadb:11
+    volumes:
+      - ./docker/mariadb/socialbox.cnf:/etc/mysql/conf.d/socialbox.cnf:ro
+    environment:
+      MARIADB_DATABASE: socialbox
+      MARIADB_USER: socialbox
+      MARIADB_PASSWORD: socialbox
+      MARIADB_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      socialbox:
+        aliases: [milk-mariadb]
+
+  milk-socialbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.debug
+    stop_grace_period: 45s
+    depends_on:
+      milk-mariadb:
+        condition: service_healthy
+    environment:
+      SB_CONFIG: /etc/socialbox/socialbox.yml
+      SB_FEDERATION_ALLOW_PRIVATE_ADDRESSES: "true"
+      SB_RATE_LIMITS_HANDSHAKES_PER_MINUTE: "100000"
+      SB_TEST_MALICIOUS: "true"
+      JAVA_TOOL_OPTIONS: "-Xmx1g -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000"
+    volumes:
+      - ./docker/test/milk/socialbox.yml:/etc/socialbox/socialbox.yml:ro
+    ports:
+      - "8090:80"
+      # JDWP
+      - "5007:5005"
+    networks:
+      socialbox:
+        aliases: [milk-socialbox]
+
+  sugar-mariadb:
+    image: mariadb:11
+    volumes:
+      - ./docker/mariadb/socialbox.cnf:/etc/mysql/conf.d/socialbox.cnf:ro
+    environment:
+      MARIADB_DATABASE: socialbox
+      MARIADB_USER: socialbox
+      MARIADB_PASSWORD: socialbox
+      MARIADB_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      socialbox:
+        aliases: [sugar-mariadb]
+
+  sugar-socialbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.debug
+    stop_grace_period: 45s
+    depends_on:
+      sugar-mariadb:
+        condition: service_healthy
+    environment:
+      SB_CONFIG: /etc/socialbox/socialbox.yml
+      SB_FEDERATION_ALLOW_PRIVATE_ADDRESSES: "true"
+      SB_RATE_LIMITS_HANDSHAKES_PER_MINUTE: "100000"
+      SB_TEST_MALICIOUS: "true"
+      JAVA_TOOL_OPTIONS: "-Xmx1g -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000"
+    volumes:
+      - ./docker/test/sugar/socialbox.yml:/etc/socialbox/socialbox.yml:ro
+    ports:
+      - "8091:80"
+      # JDWP
+      - "5008:5005"
+    networks:
+      socialbox:
+        aliases: [sugar-socialbox]
+
+  coturn:
+    image: coturn/coturn:4.6
+    command:
+      - "--listening-port=3478"
+      - "--min-port=49160"
+      - "--max-port=49660"
+      - "--use-auth-secret"
+      - "--static-auth-secret=socialbox-test-turn-secret"
+      - "--realm=socialbox.test"
+      - "--fingerprint"
+      - "--no-cli"
+      - "--no-tls"
+      - "--no-dtls"
+      - "--user-quota=12"
+      - "--total-quota=1200"
+      - "--log-file=stdout"
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+    networks:
+      socialbox:
+        aliases: [coturn]
+        ipv4_address: 10.250.250.10
+
+networks:
+  socialbox:
+    ipam:
+      config:
+        - subnet: 10.250.250.0/24
