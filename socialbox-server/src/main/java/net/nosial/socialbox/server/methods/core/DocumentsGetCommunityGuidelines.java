@@ -1,4 +1,4 @@
-package net.nosial.socialbox.server.methods.documents;
+package net.nosial.socialbox.server.methods.core;
 
 import net.nosial.socialbox.objects.methods.CoreMethods;
 import net.nosial.socialbox.objects.server.ServerDocument;
@@ -9,12 +9,12 @@ import net.nosial.socialbox.server.classes.Documents;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
 import net.nosial.socialbox.server.interfaces.MethodInterface;
 
-@RpcMethod(value = StandardMethod.DOCUMENTS_GET_PRIVACY_POLICY, requireAuthentication = false)
-public final class DocumentsGetPrivacyPolicy implements MethodInterface<CoreMethods.DocumentsGetPrivacyPolicy, ServerDocument>
+@RpcMethod(value = StandardMethod.DOCUMENTS_GET_COMMUNITY_GUIDELINES, requireAuthentication = false)
+public final class DocumentsGetCommunityGuidelines implements MethodInterface<CoreMethods.DocumentsGetCommunityGuidelines, ServerDocument>
 {
     @Override
-    public ServerDocument execute(RequestContext context, CoreMethods.DocumentsGetPrivacyPolicy parameters)
+    public ServerDocument execute(RequestContext context, CoreMethods.DocumentsGetCommunityGuidelines parameters)
     {
-        return Documents.getDocument(DocumentType.PRIVACY_POLICY);
+        return Documents.getDocument(DocumentType.COMMUNITY_GUIDELINES);
     }
 }

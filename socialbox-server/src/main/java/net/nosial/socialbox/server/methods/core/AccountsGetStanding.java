@@ -1,4 +1,4 @@
-package net.nosial.socialbox.server.methods.accounts;
+package net.nosial.socialbox.server.methods.core;
 
 import net.nosial.socialbox.objects.methods.CoreMethods;
 import net.nosial.socialbox.objects.Standing;

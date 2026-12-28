@@ -1,4 +1,4 @@
-package net.nosial.socialbox.server.methods.grants;
+package net.nosial.socialbox.server.methods.core;
 
 import net.nosial.socialbox.objects.methods.CoreMethods;
 import net.nosial.socialbox.objects.contacts.RelationshipPage;
@@ -9,13 +9,13 @@ import net.nosial.socialbox.server.classes.managers.RelationshipManager;
 import net.nosial.socialbox.server.classes.rpc.RequestContext;
 import net.nosial.socialbox.server.interfaces.MethodInterface;
 
-@RpcMethod(value = StandardMethod.GRANTS_LIST)
-public final class GrantsList implements MethodInterface<CoreMethods.GrantsList, RelationshipPage>
+@RpcMethod(value = StandardMethod.BLOCKS_LIST)
+public final class BlocksList implements MethodInterface<CoreMethods.BlocksList, RelationshipPage>
 {
     @Override
-    public RelationshipPage execute(RequestContext context, CoreMethods.GrantsList parameters)
+    public RelationshipPage execute(RequestContext context, CoreMethods.BlocksList parameters)
     {
-        return RelationshipManager.list(context.requireAccount(), false, parameters.after() == null ? -1 : parameters.after(),
+        return RelationshipManager.list(context.requireAccount(), true, parameters.after() == null ? -1 : parameters.after(),
                 Configuration.getLimitsConfiguration().pageSize(parameters.limit()));
     }
 }

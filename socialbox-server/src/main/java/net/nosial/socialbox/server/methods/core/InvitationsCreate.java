@@ -1,4 +1,4 @@
-package net.nosial.socialbox.server.methods.invitations;
+package net.nosial.socialbox.server.methods.core;
 
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.objects.accounts.InvitationCreated;
