@@ -906,8 +906,10 @@ public final class ArchiveFile implements Closeable
 
     private Iterable<ArchiveRecord> records(Predicate<ArchiveIndex.Block> blocks, Predicate<ArchiveRecord> keep)
     {
+        List<ArchiveRecord> unwritten = this.pending;
         ArchiveIndex.Snapshot snapshot = this.index.snapshot();
-        List<ArchiveRecord> pending = this.pending;
+        List<ArchiveRecord> pending = !unwritten.isEmpty() && snapshot.size() > 0 &&
+                snapshot.get(snapshot.size() - 1).maxSeq() >= unwritten.getFirst().seq() ? List.of() : unwritten;
         return () -> new Iterator<>()
         {
             private int next;
