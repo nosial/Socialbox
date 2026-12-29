@@ -143,7 +143,7 @@ public final class HttpRequestHandler extends SimpleChannelInboundHandler<FullHt
             {
                 response = error(e, 0);
             }
-            catch(RuntimeException e)
+            catch(Throwable e)
             {
                 log.error("Failed to handle an HTTP request", e);
                 response = error(new SocialboxException(StandardError.INTERNAL_SERVER_ERROR, "Internal server error"), 0);
@@ -311,8 +311,8 @@ public final class HttpRequestHandler extends SimpleChannelInboundHandler<FullHt
             return connection;
         }
 
-        String forwarded = headers.get("X-Forwarded-For");
-        if(forwarded == null || forwarded.isBlank())
+        String forwarded = String.join(",", headers.getAll("X-Forwarded-For"));
+        if(forwarded.isBlank())
         {
             return connection;
         }
