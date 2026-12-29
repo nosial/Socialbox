@@ -402,7 +402,7 @@ public final class PushWakes
      */
     private static String openEndpoint(UUID device, byte[] sealed)
     {
-        return new String(Cryptography.unseal(ServerIdentity.getInternalKey(), sealed, endpointAad(device)), StandardCharsets.UTF_8);
+        return new String(ServerIdentity.unseal(sealed, endpointAad(device)), StandardCharsets.UTF_8);
     }
 
     /**
