@@ -263,7 +263,7 @@ public final class Federation
         }
         finally
         {
-            peer.calls.release();
+            peer.release();
         }
     }
 
@@ -801,6 +801,7 @@ public final class Federation
         private final SocialboxClient[] clients;
         private final CompletableFuture<?>[] connecting;
         private final Semaphore calls;
+        private final int maxCalls;
         private final AtomicInteger next;
         private int failures;
         private long openUntil;
@@ -815,7 +816,8 @@ public final class Federation
             FederationConfiguration configuration = Configuration.getFederationConfiguration();
             this.clients = new SocialboxClient[configuration.connectionsPerPeer()];
             this.connecting = new CompletableFuture<?>[this.clients.length];
-            this.calls = new Semaphore(configuration.maxCallsPerPeer());
+            this.maxCalls = configuration.maxCallsPerPeer();
+            this.calls = new Semaphore(this.maxCalls);
             this.next = new AtomicInteger();
         }
 
@@ -1027,6 +1029,25 @@ public final class Federation
             }
 
             client.close();
+        }
+
+        /**
+         * Ends a call. The last one of a channel that was closed meanwhile closes what the calls opened after that, since
+         * nothing else would.
+         */
+        void release()
+        {
+            this.calls.release();
+            boolean late;
+            synchronized(this)
+            {
+                late = this.closed && this.calls.availablePermits() == this.maxCalls;
+            }
+
+            if(late)
+            {
+                this.close();
+            }
         }
 
         void close()
