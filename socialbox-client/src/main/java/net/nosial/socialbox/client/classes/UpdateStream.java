@@ -142,6 +142,7 @@ public final class UpdateStream implements AutoCloseable
         {
             // Subscribed on the next round
             this.subscribed = -1;
+            this.additions++;
             this.wake.release();
         }
     }
@@ -197,6 +198,7 @@ public final class UpdateStream implements AutoCloseable
     }
 
     private volatile long subscribed = -1;
+    private long additions;
     private boolean pruned;
 
     /**
@@ -231,12 +233,26 @@ public final class UpdateStream implements AutoCloseable
                 long generation = this.client.getConnectionGeneration();
                 if(this.subscribed != generation)
                 {
-                    for(List<UpdateCursor> part : this.chunks(this.cursorList(null)))
+                    long added;
+                    List<UpdateCursor> followed;
+                    synchronized(this)
+                    {
+                        added = this.additions;
+                        followed = this.cursorList(null);
+                    }
+
+                    for(List<UpdateCursor> part : this.chunks(followed))
                     {
                         this.client.updates().subscribe(part, null);
                     }
 
-                    this.subscribed = generation;
+                    synchronized(this)
+                    {
+                        if(this.additions == added)
+                        {
+                            this.subscribed = generation;
+                        }
+                    }
                 }
 
                 String only = this.behind.size() == 1 ? this.behind.iterator().next() : null;
