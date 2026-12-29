@@ -532,7 +532,7 @@ public final class SocialboxBot implements AutoCloseable
      * closed and a new connection is established. If the client is still connected,
      * the bot refreshes its followed group streams.
      * <p>
-     * Connection maintenance failures reported by Socialbox are logged as warnings
+     * Connection maintenance failures are logged as warnings
      * and are not propagated.
      */
     private void maintain()
@@ -557,7 +557,7 @@ public final class SocialboxBot implements AutoCloseable
                 this.handleMail();
             }
         }
-        catch(SocialboxException e)
+        catch(RuntimeException e)
         {
             log.log(Level.WARNING, "The bot could not keep its connection: " + e.getMessage());
         }
