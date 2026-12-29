@@ -492,7 +492,7 @@ public final class RateLimiter
             this.refillPerMillisecond = this.capacity / (Math.max(1, seconds) * 1000.0);
             this.refillNanos = TimeUnit.SECONDS.toNanos(Math.max(1, seconds));
             this.tokens = this.capacity;
-            this.updated = System.currentTimeMillis();
+            this.updated = System.nanoTime();
         }
 
         /**
@@ -502,8 +502,8 @@ public final class RateLimiter
          */
         synchronized long take(double cost)
         {
-            long now = System.currentTimeMillis();
-            this.tokens = Math.min(this.capacity, this.tokens + (now - this.updated) * this.refillPerMillisecond);
+            long now = System.nanoTime();
+            this.tokens = Math.min(this.capacity, this.tokens + (now - this.updated) / 1_000_000.0 * this.refillPerMillisecond);
             this.updated = now;
             if(this.tokens >= cost)
             {
