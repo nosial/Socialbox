@@ -70,24 +70,30 @@ public final class TcpTransport extends AbstractStreamingTransport
             SocketFactory factory = tls ? SSLSocketFactory.getDefault() : SocketFactory.getDefault();
             this.socket = connect(factory, Stream.of(InetAddress.getAllByName(uri.getHost())).limit(MAX_ADDRESSES)
                     .map(address -> new InetSocketAddress(address, port)).toList());
-            this.socket.setTcpNoDelay(true);
-            this.output = new DataOutputStream(new BufferedOutputStream(this.socket.getOutputStream()));
-            this.output.write(Protocol.TCP_PREAMBLE);
-            this.output.flush();
-            input = new DataInputStream(new BufferedInputStream(new FilterInputStream(this.socket.getInputStream())
+            try
             {
-                @Override
-                public int read(byte[] buffer, int offset, int length) throws IOException
+                this.socket.setTcpNoDelay(true);
+                this.output = greet(this.socket, (int) TIMEOUT);
+                input = new DataInputStream(new BufferedInputStream(new FilterInputStream(this.socket.getInputStream())
                 {
-                    int read = super.read(buffer, offset, length);
-                    if(read > 0)
+                    @Override
+                    public int read(byte[] buffer, int offset, int length) throws IOException
                     {
-                        TcpTransport.this.heard();
-                    }
+                        int read = super.read(buffer, offset, length);
+                        if(read > 0)
+                        {
+                            TcpTransport.this.heard();
+                        }
 
-                    return read;
-                }
-            }));
+                        return read;
+                    }
+                }));
+            }
+            catch(IOException e)
+            {
+                this.socket.close();
+                throw e;
+            }
         }
         catch(IOException | IllegalArgumentException e)
         {
@@ -95,6 +101,24 @@ public final class TcpTransport extends AbstractStreamingTransport
         }
 
         Thread.ofVirtual().name("socialbox-tcp-reader").start(() -> this.readLoop(input));
+    }
+
+    /**
+     * Sends the preamble, which over TLS runs the handshake first.
+     *
+     * @param socket The connected socket.
+     * @param timeoutMillis How long each read of the handshake may wait for the server.
+     * @return The stream to send frames on.
+     * @throws IOException If the server does not answer in time or the connection fails.
+     */
+    static DataOutputStream greet(Socket socket, int timeoutMillis) throws IOException
+    {
+        socket.setSoTimeout(timeoutMillis);
+        DataOutputStream output = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+        output.write(Protocol.TCP_PREAMBLE);
+        output.flush();
+        socket.setSoTimeout(0);
+        return output;
     }
 
     /**
