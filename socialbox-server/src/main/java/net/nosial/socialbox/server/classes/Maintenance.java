@@ -128,7 +128,7 @@ public final class Maintenance
         {
             removed.put(name, step.getAsInt());
         }
-        catch(RuntimeException e)
+        catch(Throwable e)
         {
             log.error("Cleanup of {} failed", name, e);
         }
