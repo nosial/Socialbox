@@ -72,8 +72,14 @@ public final class ConnectionGuard extends ChannelInboundHandlerAdapter
         boolean admitted = this.connections.incrementAndGet() <= this.maxConnections;
         if(address != null)
         {
-            int open = this.perAddress.computeIfAbsent(address, key -> new AtomicInteger()).incrementAndGet();
-            admitted &= open <= this.limitOf(address);
+            int[] open = {0};
+            this.perAddress.compute(address, (key, count) ->
+            {
+                AtomicInteger counter = count == null ? new AtomicInteger() : count;
+                open[0] = counter.incrementAndGet();
+                return counter;
+            });
+            admitted &= open[0] <= this.limitOf(address);
         }
 
         if(!admitted)
