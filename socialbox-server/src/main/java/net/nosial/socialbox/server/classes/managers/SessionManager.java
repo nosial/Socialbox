@@ -742,8 +742,7 @@ public final class SessionManager
      */
     private static LpReader decryptKeys(UUID uuid, byte[] encrypted)
     {
-        return new LpReader(Cryptography.unseal(ServerIdentity.getInternalKey(), encrypted,
-                LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray()));
+        return new LpReader(ServerIdentity.unseal(encrypted, LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray()));
     }
 
     /**
