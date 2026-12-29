@@ -5,6 +5,7 @@ import net.nosial.socialbox.exceptions.TransportException;
 import org.junit.jupiter.api.Test;
 
 import javax.net.SocketFactory;
+import javax.net.ssl.SSLSocketFactory;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -12,11 +13,13 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class TcpTransportTest
@@ -49,6 +52,16 @@ public class TcpTransportTest
     public void testFailsWhenEveryAddressDoes()
     {
         assertThrows(IOException.class, () -> TcpTransport.connect(new Sockets(null), List.of(REFUSING, REFUSING)));
+    }
+
+    @Test
+    public void testASilentServerEndsTheTlsHandshake() throws IOException
+    {
+        try(ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+            Socket socket = SSLSocketFactory.getDefault().createSocket(server.getInetAddress(), server.getLocalPort()))
+        {
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(IOException.class, () -> TcpTransport.greet(socket, 200)));
+        }
     }
 
     @Test
