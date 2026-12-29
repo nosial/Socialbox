@@ -442,7 +442,13 @@ public final class UpdateHub
                 removeFromTopic(previous.topic, subscriber);
             }
 
-            TOPICS.computeIfAbsent(stream.topic(), ignored -> ConcurrentHashMap.newKeySet()).add(subscriber);
+            TOPICS.compute(stream.topic(), (ignored, subscribers) ->
+            {
+                Set<Subscriber> kept = subscribers == null ? ConcurrentHashMap.newKeySet() : subscribers;
+                kept.add(subscriber);
+                return kept;
+            });
+
             if(after != null)
             {
                 subscriber.mark(name);
