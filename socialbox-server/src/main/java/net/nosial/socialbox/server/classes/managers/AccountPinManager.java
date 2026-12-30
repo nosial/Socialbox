@@ -43,7 +43,7 @@ public final class AccountPinManager
     {
         return DatabaseConnection.queryOne("SELECT pins, account_id FROM account_pins WHERE address=?",
                 resultSet -> new Pin(Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("pins"), AccountPins.class),
-                        Base64Url.decode(resultSet.getString("account_id"))), address.toString());
+                        Base64Url.decode(resultSet.getString("account_id"))), address);
     }
 
     /**
@@ -56,13 +56,13 @@ public final class AccountPinManager
      */
     public static void setPin(PeerAddress address, AccountPins pins, byte[] accountId)
     {
-        // seq is assigned last, because the conditions before it compare against the stored value. Only a pin of the
-        // same account moves; another account's is replaced with replacePin
-        DatabaseConnection.update("INSERT INTO account_pins (address, seq, pins, account_id, updated) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                        "pins=IF(VALUES(seq) > seq AND account_id=VALUES(account_id), VALUES(pins), pins), " +
-                        "updated=IF(VALUES(seq) > seq AND account_id=VALUES(account_id), VALUES(updated), updated), " +
-                        "seq=IF(account_id=VALUES(account_id), GREATEST(seq, VALUES(seq)), seq)",
-                address.toString(), pins.head().seq(), Codec.encode(Encoding.MSGPACK, pins), Base64Url.encode(accountId), System.currentTimeMillis());
+        DatabaseConnection.update("""
+                INSERT INTO account_pins (address, seq, pins, account_id, updated)
+                VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE pins=IF(VALUES(seq) > seq AND account_id=VALUES(account_id), VALUES(pins), pins),
+                    updated=IF(VALUES(seq) > seq AND account_id=VALUES(account_id), VALUES(updated), updated),
+                    seq=IF(account_id=VALUES(account_id), GREATEST(seq, VALUES(seq)), seq)
+                """, address, pins.head().seq(), Codec.encode(Encoding.MSGPACK, pins), Base64Url.encode(accountId), System.currentTimeMillis());
     }
 
     /**
@@ -75,7 +75,7 @@ public final class AccountPinManager
      */
     public static void replacePin(PeerAddress address, AccountPins pins, byte[] accountId)
     {
-        DatabaseConnection.update("REPLACE INTO account_pins (address, seq, pins, account_id, updated) VALUES (?, ?, ?, ?, ?)",
-                address.toString(), pins.head().seq(), Codec.encode(Encoding.MSGPACK, pins), Base64Url.encode(accountId), System.currentTimeMillis());
+        DatabaseConnection.update("REPLACE INTO account_pins (address, seq, pins, account_id, updated) VALUES (?, ?, ?, ?, ?)", address, pins.head().seq(),
+                Codec.encode(Encoding.MSGPACK, pins), Base64Url.encode(accountId), System.currentTimeMillis());
     }
 }
