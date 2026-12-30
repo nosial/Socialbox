@@ -70,8 +70,11 @@ public final class SpaceSigners
                 }
 
                 byte[] encoded = Codec.encode(Encoding.MSGPACK, standing);
-                DatabaseConnection.update("INSERT INTO space_signers (space_id, signer, first, newest, issued) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                        "newest=IF(VALUES(issued)>issued, VALUES(newest), newest), issued=GREATEST(issued, VALUES(issued))", spaceId, hash, encoded, encoded, standing.issued());
+                DatabaseConnection.update("""
+                        INSERT INTO space_signers (space_id, signer, first, newest, issued)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE newest=IF(VALUES(issued)>issued, VALUES(newest), newest), issued=GREATEST(issued, VALUES(issued))
+                        """, spaceId, hash, encoded, encoded, standing.issued());
                 ISSUED.put(key, standing.issued());
             }
             catch(RuntimeException e)
