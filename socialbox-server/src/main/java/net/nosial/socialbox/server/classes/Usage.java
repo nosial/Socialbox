@@ -46,14 +46,18 @@ public final class Usage
         entries.add(new UsageEntry("sync", sync[1], limits.get(ServerLimit.SYNC_MAX_BYTES), sync[0], limits.get(ServerLimit.SYNC_MAX_RECORDS)));
         if(enabled(FunctionSet.FILES))
         {
-            Long[] files = DatabaseConnection.queryOne("SELECT files, files_bytes FROM account_state WHERE account_uuid=?", resultSet ->
-                    new Long[]{resultSet.getLong("files"), resultSet.getLong("files_bytes")}, accountUuid.toString());
+            Long[] files = DatabaseConnection.queryOne("SELECT files, files_bytes FROM account_state WHERE account_uuid=?",
+                    resultSet -> new Long[]{resultSet.getLong("files"), resultSet.getLong("files_bytes")}, accountUuid);
             entries.add(new UsageEntry("files", files == null ? 0 : files[1], limits.get(ServerLimit.FILES_MAX_BYTES), files == null ? 0 : files[0],
                     limits.get(ServerLimit.FILES_MAX_FILES)));
-            entries.addAll(DatabaseConnection.query("SELECT container, COUNT(*) AS files, IFNULL(SUM(sealed_size), 0) AS bytes FROM files " +
-                    "WHERE owner_account_uuid=? AND container IS NOT NULL AND status<>'deleted' GROUP BY container ORDER BY container LIMIT 1000",
-                    resultSet -> new UsageEntry("files/" + resultSet.getString("container"), resultSet.getLong("bytes"), 0, resultSet.getLong("files"), 0),
-                    accountUuid.toString()));
+            entries.addAll(DatabaseConnection.query("""
+                    SELECT container, COUNT(*) AS files, IFNULL(SUM(sealed_size), 0) AS bytes
+                    FROM files
+                    WHERE owner_account_uuid=? AND container IS NOT NULL AND status<>'deleted'
+                    GROUP BY container
+                    ORDER BY container LIMIT 1000
+                    """, resultSet -> new UsageEntry("files/" + resultSet.getString("container"), resultSet.getLong("bytes"), 0, resultSet.getLong("files"), 0),
+                    accountUuid));
         }
 
         if(enabled(FunctionSet.INBOX))
@@ -98,14 +102,14 @@ public final class Usage
         {
             entries.addAll(DatabaseConnection.query("SELECT address, bytes, posts FROM boards WHERE owner=? ORDER BY address LIMIT 1000", resultSet ->
                     new UsageEntry(resultSet.getString("address"), resultSet.getLong("bytes"), limits.get(ServerLimit.BOARDS_MAX_BYTES),
-                            resultSet.getLong("posts"), 0), address.toString()));
+                            resultSet.getLong("posts"), 0), address));
         }
 
         if(enabled(FunctionSet.CHATS))
         {
             entries.addAll(DatabaseConnection.query("SELECT address, bytes FROM chats WHERE owner=? ORDER BY address LIMIT 1000", resultSet ->
                     new UsageEntry(resultSet.getString("address"), resultSet.getLong("bytes"), limits.get(ServerLimit.CHATS_MAX_HISTORY_BYTES), 0, 0),
-                    address.toString()));
+                    address));
         }
 
         return entries;
