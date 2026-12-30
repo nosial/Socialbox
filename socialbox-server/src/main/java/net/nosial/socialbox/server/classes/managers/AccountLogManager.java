@@ -66,6 +66,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.ToLongFunction;
 
 public final class AccountLogManager
 {
@@ -84,7 +85,7 @@ public final class AccountLogManager
     public static List<AccountLogEntry> getEntries(UUID accountUuid, long after, int limit)
     {
         return DatabaseConnection.query("SELECT entry FROM account_log WHERE account_uuid=? AND seq>? ORDER BY seq LIMIT ?",
-                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), AccountLogEntry.class), accountUuid.toString(), after, limit);
+                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), AccountLogEntry.class), accountUuid, after, limit);
     }
 
     /**
@@ -166,9 +167,7 @@ public final class AccountLogManager
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
             {
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now, now}).toList());
-
+                storeEntries(peer.uuid(), entries, entry -> now, now);
                 recordKeys(peer.uuid(), current, entries);
                 if(!boxes.isEmpty())
                 {
@@ -241,7 +240,7 @@ public final class AccountLogManager
 
             if(!leaves(peer, updated) || !Objects.equals(prefix.getRecoveryKey(), current.getRecoveryKey()))
             {
-                long since = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork);
+                long since = DatabaseConnection.count("SELECT created FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid(), fork);
                 if(since > 0 && System.currentTimeMillis() - since > ProtocolConstant.OVERRIDE_WINDOW.getValue())
                 {
                     TransparencyProof receipt = findReceipt(peer, prefix, updated, receipts);
@@ -279,12 +278,11 @@ public final class AccountLogManager
             {
                 DatabaseConnection.batch("INSERT INTO account_log_void (account_uuid, seq, entry, voided) VALUES (?, ?, ?, ?)", replaced.stream()
                         .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), Codec.encode(Encoding.MSGPACK, entry), now}).toList());
-                DatabaseConnection.update("DELETE FROM account_log WHERE account_uuid=? AND seq>=?", peer.uuid().toString(), fork);
-                DatabaseConnection.update("DELETE FROM account_receipts WHERE account_uuid=? AND seq>=?", peer.uuid().toString(), fork);
+                DatabaseConnection.update("DELETE FROM account_log WHERE account_uuid=? AND seq>=?", peer.uuid(), fork);
+                DatabaseConnection.update("DELETE FROM account_receipts WHERE account_uuid=? AND seq>=?", peer.uuid(), fork);
                 storeReceipts(peer.uuid(), handed);
-                DatabaseConnection.update("DELETE FROM root_chain WHERE account_uuid=? AND generation>?", peer.uuid().toString(), prefix.getGenerations().size());
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), now, now}).toList());
+                DatabaseConnection.update("DELETE FROM root_chain WHERE account_uuid=? AND generation>?", peer.uuid(), prefix.getGenerations().size());
+                storeEntries(peer.uuid(), entries, entry -> now, now);
                 SessionKeyManager.recordKeys(peer.uuid(), List.of(), voidSessions);
                 recordKeys(peer.uuid(), prefix, entries);
                 if(!boxes.isEmpty())
@@ -443,9 +441,13 @@ public final class AccountLogManager
      */
     public static List<TransparencyProof> getReceipts(UUID accountUuid, List<AccountLogEntry> entries)
     {
-        return entries.isEmpty() ? List.of() : DatabaseConnection.query("SELECT receipt FROM account_receipts WHERE account_uuid=? AND seq BETWEEN ? AND ? ORDER BY seq DESC LIMIT ?",
-                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("receipt"), TransparencyProof.class), accountUuid.toString(), entries.getFirst().seq(),
-                entries.getLast().seq(), AccountLogPage.MAX_RECEIPTS).reversed();
+        return entries.isEmpty() ? List.of() : DatabaseConnection.query("""
+                SELECT receipt
+                FROM account_receipts
+                WHERE account_uuid=? AND seq BETWEEN ? AND ?
+                ORDER BY seq DESC LIMIT ?
+                """, resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("receipt"), TransparencyProof.class), accountUuid,
+                entries.getFirst().seq(), entries.getLast().seq(), AccountLogPage.MAX_RECEIPTS).reversed();
     }
 
     /**
@@ -458,8 +460,12 @@ public final class AccountLogManager
         {
         }
 
-        for(Fork fork : DatabaseConnection.query("SELECT v.account_uuid, MIN(v.seq) AS fork FROM account_log_void v WHERE v.voided=(SELECT MAX(w.voided) FROM account_log_void w " +
-                "WHERE w.account_uuid=v.account_uuid) GROUP BY v.account_uuid", resultSet -> new Fork(resultSet.getString("account_uuid"), resultSet.getLong("fork"))))
+        for(Fork fork : DatabaseConnection.query("""
+                SELECT v.account_uuid, MIN(v.seq) AS fork
+                FROM account_log_void v
+                WHERE v.voided=(SELECT MAX(w.voided) FROM account_log_void w WHERE w.account_uuid=v.account_uuid)
+                GROUP BY v.account_uuid
+                """, resultSet -> new Fork(resultSet.getString("account_uuid"), resultSet.getLong("fork"))))
         {
             AccountRow peer = AccountManager.getAccount(UUID.fromString(fork.account()));
             if(peer != null && peer.getAddress().equals(getState(peer).getAddressAt(fork.seq() - 1)) &&
@@ -484,6 +490,20 @@ public final class AccountLogManager
     }
 
     /**
+     * Appends entries to an account's stored log.
+     *
+     * @param accountUuid The account.
+     * @param entries The entries.
+     * @param created Returns the time an entry counts from (ms).
+     * @param arrived When the entries arrived (ms).
+     */
+    private static void storeEntries(UUID accountUuid, List<AccountLogEntry> entries, ToLongFunction<AccountLogEntry> created, long arrived)
+    {
+        DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
+                .map(entry -> new Object[]{accountUuid, entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), created.applyAsLong(entry), arrived}).toList());
+    }
+
+    /**
      * Stores a list of transparency proof receipts associated with a specific account UUID in the database.
      * This method ensures that duplicate entries are ignored during the insertion process.
      *
@@ -494,7 +514,7 @@ public final class AccountLogManager
     {
         for(TransparencyProof receipt : receipts)
         {
-            DatabaseConnection.update("INSERT IGNORE INTO account_receipts (account_uuid, seq, receipt) VALUES (?, ?, ?)", accountUuid.toString(), receipt.seq(),
+            DatabaseConnection.update("INSERT IGNORE INTO account_receipts (account_uuid, seq, receipt) VALUES (?, ?, ?)", accountUuid, receipt.seq(),
                     Codec.encode(Encoding.MSGPACK, receipt));
         }
     }
@@ -530,7 +550,7 @@ public final class AccountLogManager
         }
 
         long fork = prefix.getSeq() + 1;
-        long latest = DatabaseConnection.count("SELECT arrived FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid().toString(), fork) +
+        long latest = DatabaseConnection.count("SELECT arrived FROM account_log WHERE account_uuid=? AND seq=?", peer.uuid(), fork) +
                 ProtocolConstant.OVERRIDE_WINDOW.getValue();
         return receipts.stream().filter(receipt -> Transparency.verifyReceipt(receipt, updated, fork, latest) &&
                 Federation.getResolver().wasTrustedKey(home, receipt.head().hostKey(), receipt.head().time())).findFirst().orElse(null);
@@ -579,8 +599,7 @@ public final class AccountLogManager
             DatabaseConnection.transaction(() ->
             {
                 // History keeps its signed times, so moving here does not let a recovery key that was replaced long ago undo it
-                DatabaseConnection.batch("INSERT INTO account_log (account_uuid, seq, type, entry, created, arrived) VALUES (?, ?, ?, ?, ?, ?)", entries.stream()
-                        .map(entry -> new Object[]{peer.uuid().toString(), entry.seq(), entry.type(), Codec.encode(Encoding.MSGPACK, entry), Math.min(now, entry.time()), now}).toList());
+                storeEntries(peer.uuid(), entries, entry -> Math.min(now, entry.time()), now);
                 storeReceipts(peer.uuid(), receipts.stream().filter(receipt -> isReceiptOf(updated, receipt)).toList());
                 recordKeys(peer.uuid(), current, entries);
                 if(!boxes.isEmpty())
@@ -804,8 +823,11 @@ public final class AccountLogManager
     {
         if(link != null)
         {
-            DatabaseConnection.update("INSERT INTO root_chain (account_uuid, generation, sealed, heads) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                    "sealed=VALUES(sealed), heads=VALUES(heads)", accountUuid.toString(), link.generation(), link.sealed(), link.heads());
+            DatabaseConnection.update("""
+                    INSERT INTO root_chain (account_uuid, generation, sealed, heads)
+                    VALUES (?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE sealed=VALUES(sealed), heads=VALUES(heads)
+                    """, accountUuid, link.generation(), link.sealed(), link.heads());
         }
     }
 
@@ -817,8 +839,12 @@ public final class AccountLogManager
      */
     public static List<RootLink> getChain(UUID accountUuid)
     {
-        return DatabaseConnection.query("SELECT generation, sealed, IF(generation=MAX(generation) OVER (), heads, NULL) AS heads FROM root_chain WHERE account_uuid=? " +
-                "ORDER BY generation DESC", resultSet -> new RootLink(resultSet.getLong("generation"), resultSet.getBytes("sealed"), resultSet.getBytes("heads")), accountUuid.toString());
+        return DatabaseConnection.query("""
+                SELECT generation, sealed, IF(generation=MAX(generation) OVER (), heads, NULL) AS heads
+                FROM root_chain
+                WHERE account_uuid=?
+                ORDER BY generation DESC
+                """, resultSet -> new RootLink(resultSet.getLong("generation"), resultSet.getBytes("sealed"), resultSet.getBytes("heads")), accountUuid);
     }
 
     /**
@@ -859,7 +885,7 @@ public final class AccountLogManager
 
         LimitsConfiguration limits = Configuration.getLimitsConfiguration();
         long cutoff = System.currentTimeMillis() - DAY;
-        long recent = DatabaseConnection.count("SELECT COUNT(*) FROM account_log WHERE account_uuid=? AND created>?", accountUuid.toString(), cutoff);
+        long recent = DatabaseConnection.count("SELECT COUNT(*) FROM account_log WHERE account_uuid=? AND created>?", accountUuid, cutoff);
         if(recent + entries.size() > limits.get(ServerLimit.MAX_LOG_ENTRIES_PER_DAY))
         {
             throw new SocialboxException(StandardError.RATE_LIMITED, "The account appended too many log entries today",
@@ -869,8 +895,8 @@ public final class AccountLogManager
         long generations = entries.stream().filter(entry -> entry.type() == AccountLogEntryType.GENERATION).count();
         if(generations > 0)
         {
-            long recentGenerations = DatabaseConnection.count("SELECT COUNT(*) FROM account_log WHERE account_uuid=? AND type=? AND created>?",
-                    accountUuid.toString(), AccountLogEntryType.GENERATION, cutoff);
+            long recentGenerations = DatabaseConnection.count("SELECT COUNT(*) FROM account_log WHERE account_uuid=? AND type=? AND created>?", accountUuid,
+                    AccountLogEntryType.GENERATION, cutoff);
             if(recentGenerations + generations > limits.get(ServerLimit.MAX_GENERATIONS_PER_DAY))
             {
                 throw new SocialboxException(StandardError.RATE_LIMITED, "The account started too many generations today",
