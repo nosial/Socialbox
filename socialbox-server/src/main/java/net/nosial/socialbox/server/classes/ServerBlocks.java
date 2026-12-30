@@ -81,7 +81,7 @@ public final class ServerBlocks
     public static boolean block(PeerAddress subject, String note, PeerAddress actor)
     {
         boolean added = DatabaseConnection.update("INSERT IGNORE INTO server_blocks (subject, account_id, note, actor, created) VALUES (?, ?, ?, ?, ?)",
-                subject.toString(), accountId(subject), note, actor.toString(), System.currentTimeMillis()) > 0;
+                subject, accountId(subject), note, actor, System.currentTimeMillis()) > 0;
         DatabaseConnection.afterCommit(() ->
         {
             load();
@@ -98,7 +98,7 @@ public final class ServerBlocks
      */
     public static boolean unblock(PeerAddress subject)
     {
-        boolean removed = DatabaseConnection.update("DELETE FROM server_blocks WHERE subject=?", subject.toString()) > 0;
+        boolean removed = DatabaseConnection.update("DELETE FROM server_blocks WHERE subject=?", subject) > 0;
         DatabaseConnection.afterCommit(ServerBlocks::load);
         return removed;
     }
@@ -112,9 +112,9 @@ public final class ServerBlocks
      */
     public static Page<ManagementBlockEntry> list(int page, int size)
     {
-        return Page.of(DatabaseConnection.query("SELECT * FROM server_blocks ORDER BY created DESC, subject LIMIT ? OFFSET ?", resultSet ->
+        return DatabaseConnection.queryPage("SELECT * FROM server_blocks ORDER BY created DESC, subject", resultSet ->
                 new ManagementBlockEntry(PeerAddress.parse(resultSet.getString("subject")), resultSet.getString("note"),
-                        PeerAddress.parse(resultSet.getString("actor")), resultSet.getLong("created")), size + 1, (long) (page - 1) * size), page, size);
+                        PeerAddress.parse(resultSet.getString("actor")), resultSet.getLong("created")), page, size);
     }
 
     /**
