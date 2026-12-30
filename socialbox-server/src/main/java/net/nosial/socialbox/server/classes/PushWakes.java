@@ -335,7 +335,7 @@ public final class PushWakes
             if(status == 404 || status == 410)
             {
                 // The push service says the subscription is gone (RFC 8030)
-                DatabaseConnection.update("UPDATE sessions SET push=NULL WHERE uuid=? AND push=?", target.session().toString(), target.sealed());
+                DatabaseConnection.update("UPDATE sessions SET push=NULL WHERE uuid=? AND push=?", target.session(), target.sealed());
                 LAST_WAKE.invalidateAll(List.of(new Wake(target.session(), false), new Wake(target.session(), true)));
                 TARGETS.invalidateAll();
                 log.debug("The push service dropped the subscription of session {}", target.session());
@@ -378,7 +378,7 @@ public final class PushWakes
             UUID session = UUID.fromString(resultSet.getString("uuid"));
             byte[] sealed = resultSet.getBytes("push");
             return new Target(session, openEndpoint(UUID.fromString(resultSet.getString("device_uuid")), sealed), sealed, streams == null ? List.of() : streams);
-        }, accountUuid.toString());
+        }, accountUuid);
     }
 
     /**
