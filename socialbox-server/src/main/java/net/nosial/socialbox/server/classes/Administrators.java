@@ -46,6 +46,7 @@ import net.nosial.socialbox.server.classes.managers.AccountManager;
 import net.nosial.socialbox.server.classes.managers.BotManager;
 import net.nosial.socialbox.server.classes.managers.InformationFieldManager;
 import net.nosial.socialbox.server.classes.managers.SessionManager;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.server.objects.AccountRow;
 import net.nosial.socialbox.server.objects.SessionRow;
@@ -84,7 +85,11 @@ public final class Administrators
     {
         String domain = ServerIdentity.getDomain();
         Map<UUID, Promotion> loaded = new HashMap<>();
-        DatabaseConnection.query("SELECT administrators.*, accounts.username FROM administrators JOIN accounts ON accounts.uuid=administrators.account_uuid", resultSet ->
+        DatabaseConnection.query("""
+                SELECT administrators.*, accounts.username
+                FROM administrators
+                JOIN accounts ON accounts.uuid=administrators.account_uuid
+                """, resultSet ->
         {
             Set<ManagementPermission> permissions = EnumSet.noneOf(ManagementPermission.class);
             for(String name : resultSet.getString("permissions").split(","))
@@ -197,9 +202,11 @@ public final class Administrators
         long now = System.currentTimeMillis();
         String names = wanted.stream().map(Enum::name).collect(Collectors.joining(","));
         roleChanged(actor, StandardMethod.MANAGEMENT_PROMOTE, account, names.toLowerCase(Locale.ROOT), reason,
-                () -> DatabaseConnection.update("INSERT INTO administrators (account_uuid, permissions, promoted_by, created, updated) VALUES (?, ?, ?, ?, ?) " +
-                "ON DUPLICATE KEY UPDATE permissions=VALUES(permissions), promoted_by=VALUES(promoted_by), updated=VALUES(updated)",
-                account.uuid().toString(), names, actor.getAddress().toString(), now, now));
+                () -> DatabaseConnection.update("""
+                        INSERT INTO administrators (account_uuid, permissions, promoted_by, created, updated)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE permissions=VALUES(permissions), promoted_by=VALUES(promoted_by), updated=VALUES(updated)
+                        """, account.uuid(), names, actor.getAddress(), now, now));
         return true;
     }
 
@@ -221,7 +228,7 @@ public final class Administrators
         }
 
         roleChanged(actor, StandardMethod.MANAGEMENT_DEMOTE, account, null, reason,
-                () -> DatabaseConnection.update("DELETE FROM administrators WHERE account_uuid=?", account.uuid().toString()));
+                () -> DatabaseConnection.update("DELETE FROM administrators WHERE account_uuid=?", account.uuid()));
         return true;
     }
 
@@ -237,7 +244,7 @@ public final class Administrators
             return;
         }
 
-        DatabaseConnection.update("DELETE FROM administrators WHERE account_uuid=?", accountUuid.toString());
+        DatabaseConnection.update("DELETE FROM administrators WHERE account_uuid=?", accountUuid);
         DatabaseConnection.afterCommit(() ->
         {
             load();
@@ -435,7 +442,7 @@ public final class Administrators
         {
             times["password".equals(resultSet.getString("type")) ? 0 : 1] = resultSet.getLong("updated");
             return null;
-        }, accountUuid.toString());
+        }, accountUuid);
         return times;
     }
 
@@ -506,14 +513,15 @@ public final class Administrators
         log.info("Administrator {} called {} on {}{}", actor.getAddress(), method, target, detail == null ? "" : " (" + detail + ")");
         String domain = ServerIdentity.getDomain();
         // The row that is always there stands for the log, whose end cannot be locked while it is empty
-        DatabaseConnection.withRowLock("database_metadata", "name", "domain", () ->
+        DatabaseConnection.withRowLock(DatabaseTable.DATABASE_METADATA, "name", "domain", () ->
         {
             ManagementLogEntry last = DatabaseConnection.queryOne("SELECT * FROM management_log ORDER BY seq DESC LIMIT 1 FOR UPDATE", Administrators::entry);
             ManagementLogEntry entry = ManagementLogEntry.create(domain, last == null ? 1 : last.seq() + 1, last == null ? new byte[32] : last.hash(), Uuids.generate(),
                     actor.getAddress(), method, target, detail, reason, System.currentTimeMillis());
-            return DatabaseConnection.update("INSERT INTO management_log (seq, previous, hash, uuid, actor, method, target, detail, reason, created) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", entry.seq(), entry.previous(), entry.hash(), entry.entryUuid().toString(), entry.actor().toString(), method,
-                    target, detail, reason, entry.created());
+            return DatabaseConnection.update("""
+                    INSERT INTO management_log (seq, previous, hash, uuid, actor, method, target, detail, reason, created)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, entry.seq(), entry.previous(), entry.hash(), entry.entryUuid(), entry.actor(), method, target, detail, reason, entry.created());
         });
     }
 
@@ -544,9 +552,12 @@ public final class Administrators
     public static Page<ManagementLogEntry> log(PeerAddress actor, String target, String method, int page, int size)
     {
         String by = actor == null ? null : actor.toString();
-        return Page.of(DatabaseConnection.query("SELECT * FROM management_log WHERE (? IS NULL OR actor=?) AND (? IS NULL OR target=?) AND (? IS NULL OR method=?) " +
-                "ORDER BY seq DESC LIMIT ? OFFSET ?", Administrators::entry,
-                by, by, target, target, method, method, size + 1, (long) (page - 1) * size), page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT *
+                FROM management_log
+                WHERE (? IS NULL OR actor=?) AND (? IS NULL OR target=?) AND (? IS NULL OR method=?)
+                ORDER BY seq DESC
+                """, Administrators::entry, page, size, by, by, target, target, method, method);
     }
 
     /**
@@ -566,8 +577,8 @@ public final class Administrators
                 DatabaseConnection.count("SELECT COUNT(*) FROM bots"),
                 DatabaseConnection.count("SELECT COUNT(*) FROM sessions WHERE account_uuid IS NOT NULL"),
                 files ? DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE status=?", FileStatus.COMPLETE.getName()) : 0,
-                files ? DatabaseConnection.queryOne("SELECT IFNULL(SUM(sealed_size), 0) AS bytes FROM files WHERE status=?", resultSet -> resultSet.getLong("bytes"),
-                        FileStatus.COMPLETE.getName()) : 0,
+                files ? DatabaseConnection.queryOne("SELECT IFNULL(SUM(sealed_size), 0) AS bytes FROM files WHERE status=?",
+                        resultSet -> resultSet.getLong("bytes"), FileStatus.COMPLETE.getName()) : 0,
                 boards ? DatabaseConnection.count("SELECT COUNT(*) FROM boards WHERE type<>?", BoardType.PRIVATE.getName()) : 0,
                 chats ? DatabaseConnection.count("SELECT COUNT(*) FROM chats") : 0,
                 boards || chats ? DatabaseConnection.count("SELECT COUNT(*) FROM spaces") : 0,
