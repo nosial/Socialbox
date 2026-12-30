@@ -43,6 +43,7 @@ import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
 import net.nosial.socialbox.server.classes.ProfileNotices;
 import net.nosial.socialbox.server.classes.ServerIdentity;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.AccountRow;
 
@@ -71,7 +72,8 @@ public final class RelationshipManager
             byte[] context = LpWriter.label(DomainLabel.BLOCK_SALT).uuid(uuid).toByteArray();
             try
             {
-                byte[] sealed = DatabaseConnection.queryOne("SELECT block_salt FROM accounts WHERE uuid=?", resultSet -> resultSet.getBytes("block_salt"), uuid.toString());
+                byte[] sealed = DatabaseConnection.queryOne("SELECT block_salt FROM accounts WHERE uuid=?", resultSet -> resultSet.getBytes("block_salt"),
+                        uuid);
                 if(sealed != null)
                 {
                     return ServerIdentity.unseal(sealed, context);
@@ -220,14 +222,14 @@ public final class RelationshipManager
     {
         if(entry.type().isBlockList())
         {
-            DatabaseConnection.update("INSERT INTO blocks (account_uuid, seq, tag, blocked, entry, created) VALUES (?, ?, ?, ?, ?, ?)",
-                    peer.uuid().toString(), entry.seq(), HexFormat.of().formatHex(entry.tag()), entry.type() == RelationshipEntryType.BLOCK,
-                    Codec.encode(Encoding.MSGPACK, entry), now);
+            DatabaseConnection.update("INSERT INTO blocks (account_uuid, seq, tag, blocked, entry, created) VALUES (?, ?, ?, ?, ?, ?)", peer.uuid(),
+                    entry.seq(), HexFormat.of().formatHex(entry.tag()), entry.type() == RelationshipEntryType.BLOCK, Codec.encode(Encoding.MSGPACK, entry),
+                    now);
         }
         else
         {
-            DatabaseConnection.update("INSERT INTO grant_revocations (account_uuid, seq, grant_uuid, entry, created) VALUES (?, ?, ?, ?, ?)",
-                    peer.uuid().toString(), entry.seq(), entry.grantUuid().toString(), Codec.encode(Encoding.MSGPACK, entry), now);
+            DatabaseConnection.update("INSERT INTO grant_revocations (account_uuid, seq, grant_uuid, entry, created) VALUES (?, ?, ?, ?, ?)", peer.uuid(),
+                    entry.seq(), entry.grantUuid(), Codec.encode(Encoding.MSGPACK, entry), now);
         }
     }
 
@@ -271,7 +273,7 @@ public final class RelationshipManager
                         throw new SocialboxException(StandardError.CONFLICT, "The block list was made under another salt");
                     }
 
-                    DatabaseConnection.update("UPDATE accounts SET block_salt=? WHERE uuid=?", sealSalt(peer.uuid(), salt), peer.uuid().toString());
+                    DatabaseConnection.update("UPDATE accounts SET block_salt=? WHERE uuid=?", sealSalt(peer.uuid(), salt), peer.uuid());
                 }
 
                 for(RelationshipEntry entry : entries)
@@ -358,10 +360,25 @@ public final class RelationshipManager
      */
     public static RelationshipPage list(AccountRow peer, boolean blockList, long after, int limit)
     {
-        List<RelationshipEntry> entries = DatabaseConnection.query("SELECT entry FROM " + (blockList ? "blocks" : "grant_revocations") +
-                        " WHERE account_uuid=? AND seq>? ORDER BY seq LIMIT ?", resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), RelationshipEntry.class), peer.uuid().toString(), after, limit + 1);
+        List<RelationshipEntry> entries = getEntries(peer.uuid(), blockList, after, limit + 1);
         boolean more = entries.size() > limit;
         return new RelationshipPage(blockList ? salt(peer.uuid()) : null, more ? entries.subList(0, limit) : entries, more);
+    }
+
+    /**
+     * Returns stored entries of an account's list, in order.
+     *
+     * @param accountUuid The account.
+     * @param blockList The block list, or else the revocation list.
+     * @param after The position after which to start, -1 for the whole list.
+     * @param limit The most entries.
+     * @return The entries.
+     */
+    private static List<RelationshipEntry> getEntries(UUID accountUuid, boolean blockList, long after, int limit)
+    {
+        DatabaseTable table = blockList ? DatabaseTable.BLOCKS : DatabaseTable.GRANT_REVOCATIONS;
+        return DatabaseConnection.query("SELECT entry FROM " + table.getTableName() + " WHERE account_uuid=? AND seq>? ORDER BY seq LIMIT ?", resultSet ->
+                Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), RelationshipEntry.class), accountUuid, after, limit);
     }
 
     /**
@@ -411,8 +428,8 @@ public final class RelationshipManager
             return new GrantCheck(GrantStatus.VALID, null);
         }
 
-        RelationshipEntry revocation = DatabaseConnection.queryOne("SELECT entry FROM grant_revocations WHERE account_uuid=? AND grant_uuid=?", resultSet ->
-                Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), RelationshipEntry.class), grantor.uuid().toString(), grant.grantUuid().toString());
+        RelationshipEntry revocation = DatabaseConnection.queryOne("SELECT entry FROM grant_revocations WHERE account_uuid=? AND grant_uuid=?",
+                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), RelationshipEntry.class), grantor.uuid(), grant.grantUuid());
         return new GrantCheck(GrantStatus.REVOKED, revocation);
     }
 
@@ -466,9 +483,7 @@ public final class RelationshipManager
         {
             PeerAddress origin = AccountLogManager.getState(peer).getOrigin();
             RelationshipLog log = blockList ? RelationshipLog.blocks(origin) : RelationshipLog.revocations(origin);
-            List<RelationshipEntry> entries = DatabaseConnection.query("SELECT entry FROM " + (blockList ? "blocks" : "grant_revocations") +
-                    " WHERE account_uuid=? ORDER BY seq", resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), RelationshipEntry.class),
-                    peer.uuid().toString());
+            List<RelationshipEntry> entries = getEntries(peer.uuid(), blockList, -1, Integer.MAX_VALUE);
             return entries.isEmpty() ? log : log.apply(AccountLogManager.getState(peer), entries);
         });
     }
