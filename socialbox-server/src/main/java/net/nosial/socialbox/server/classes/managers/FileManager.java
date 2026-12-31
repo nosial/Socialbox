@@ -43,6 +43,7 @@ import net.nosial.socialbox.objects.files.FileChange;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
 import net.nosial.socialbox.server.classes.stores.StoreMap;
 import net.nosial.socialbox.server.classes.stores.TransientStore;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ContainerType;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.classes.Locks;
@@ -181,7 +182,7 @@ public final class FileManager
             throw new SocialboxException(StandardError.FORBIDDEN, "The file is not the caller's");
         }
 
-        if(existingUuid != null && DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=?", existingUuid.toString()) > 0)
+        if(existingUuid != null && DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=?", existingUuid) > 0)
         {
             throw new SocialboxException(StandardError.CONFLICT, "This server holds a file with that uuid");
         }
@@ -213,20 +214,13 @@ public final class FileManager
             FileContainerProviderInterface reserving = provider;
             Locks.withLock("files/" + container + "/" + group, () ->
             {
-                long[] pending = DatabaseConnection.queryOne("SELECT COUNT(*), COALESCE(SUM(sealed_size), 0) FROM files WHERE container=? AND status=? AND " +
-                                "owner_account_uuid IS NULL AND " + (domain == null ? "owner_session=?" : "SUBSTRING_INDEX(owner_address, '@', -1)=?"),
-                        resultSet -> new long[]{resultSet.getLong(1), resultSet.getLong(2)}, container, FileStatus.UPLOADING.getName(),
-                        domain == null ? session.getUuid().toString() : domain);
-                long held = DatabaseConnection.count("SELECT COALESCE(SUM(sealed_size), 0) FROM files WHERE container=? AND status<>? AND owner_account_uuid IS NULL AND " +
-                                (domain == null ? "owner_session=?" : "SUBSTRING_INDEX(owner_address, '@', -1)=?"), container, FileStatus.DELETED.getName(),
-                        domain == null ? session.getUuid().toString() : domain);
-                if(held + sealedSize > limits.get(ServerLimit.FILES_MAX_CONTAINER_SHARE))
+                GroupUploads uploads = getGroupUploads(container, session.getUuid(), domain);
+                if(uploads.bytes() + sealedSize > limits.get(ServerLimit.FILES_MAX_CONTAINER_SHARE))
                 {
                     throw SocialboxException.limit(StandardError.QUOTA_EXCEEDED, ERROR_SHARE, limits.get(ServerLimit.FILES_MAX_CONTAINER_SHARE));
                 }
 
-                if(pending != null && (pending[0] + 1 > limits.get(ServerLimit.FILES_MAX_PENDING_UPLOADS) ||
-                        pending[1] + sealedSize > maxFileSize))
+                if(uploads.pending() + 1 > limits.get(ServerLimit.FILES_MAX_PENDING_UPLOADS) || uploads.pendingBytes() + sealedSize > maxFileSize)
                 {
                     throw new SocialboxException(StandardError.LIMIT_EXCEEDED, ERROR_PENDING, Map.of("limit", limits.get(ServerLimit.FILES_MAX_PENDING_UPLOADS)));
                 }
@@ -243,15 +237,21 @@ public final class FileManager
                     ContainerRefs.makeRoom(container, session.getAddress(), sealedSize);
                 }
 
-                if(!reserving.reserve(container, sealedSize))
-                {
-                    throw new SocialboxException(StandardError.QUOTA_EXCEEDED, ERROR_QUOTA);
-                }
 
-                DatabaseConnection.update("INSERT INTO files (file_uuid, owner_address, owner_session, owner_account_uuid, container, chunk_size, chunk_count, " +
-                                "final_size, sealed_size, status, created, expires) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)", fileUuid.toString(),
-                        session.getAddress() == null ? null : session.getAddress().toString(), session.getAddress() == null ? session.getUuid().toString() :
-                                null, container, chunkSize, chunkCount, finalSize, sealedSize, FileStatus.UPLOADING.getName(), now, expires);
+                DatabaseConnection.transaction(() ->
+                {
+                    if(!reserving.reserve(container, sealedSize))
+                    {
+                        throw new SocialboxException(StandardError.QUOTA_EXCEEDED, ERROR_QUOTA);
+                    }
+
+                    DatabaseConnection.update("""
+                            INSERT INTO files (file_uuid, owner_address, owner_session, owner_account_uuid, container, chunk_size, chunk_count, final_size,
+                                sealed_size, status, created, expires)
+                            VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, fileUuid, session.getAddress(), session.getAddress() == null ? session.getUuid() : null, container, chunkSize, chunkCount,
+                            finalSize, sealedSize, FileStatus.UPLOADING.getName(), now, expires);
+                });
             });
             return get(fileUuid);
         }
@@ -260,8 +260,11 @@ public final class FileManager
         if(!fits(before, sealedSize, limits))
         {
             releaseOrphans(accountUuid);
-            DatabaseConnection.update("UPDATE account_state SET files_pending=(SELECT COUNT(*) FROM files WHERE owner_account_uuid=? AND status=?) " +
-                    "WHERE account_uuid=?", accountUuid.toString(), FileStatus.UPLOADING.getName(), accountUuid.toString());
+            DatabaseConnection.update("""
+                    UPDATE account_state
+                    SET files_pending=(SELECT COUNT(*) FROM files WHERE owner_account_uuid=? AND status=?)
+                    WHERE account_uuid=?
+                    """, accountUuid, FileStatus.UPLOADING.getName(), accountUuid);
         }
 
         DatabaseConnection.withPeerLock(accountUuid, () ->
@@ -280,11 +283,17 @@ public final class FileManager
                         state.files(), "bytes", state.bytes(), "scopes", List.of()));
             }
 
-            DatabaseConnection.update("INSERT INTO files (file_uuid, owner_address, owner_account_uuid, container, chunk_size, chunk_count, final_size, " +
-                            "sealed_size, status, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", fileUuid.toString(), session.getAddress().toString(),
-                    accountUuid.toString(), container, chunkSize, chunkCount, finalSize, sealedSize, FileStatus.UPLOADING.getName(), now, expires);
-            DatabaseConnection.update("INSERT INTO account_state (account_uuid, files, files_bytes, files_pending) VALUES (?, 1, ?, 1) ON DUPLICATE KEY UPDATE " +
-                    "files=files+1, files_bytes=files_bytes+VALUES(files_bytes), files_pending=files_pending+1", accountUuid.toString(), sealedSize);
+            DatabaseConnection.update("""
+                    INSERT INTO files (file_uuid, owner_address, owner_account_uuid, container, chunk_size, chunk_count, final_size, sealed_size,
+                        status, created, expires)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, fileUuid, session.getAddress(), accountUuid, container, chunkSize, chunkCount, finalSize, sealedSize, FileStatus.UPLOADING.getName(),
+                    now, expires);
+            DatabaseConnection.update("""
+                    INSERT INTO account_state (account_uuid, files, files_bytes, files_pending)
+                    VALUES (?, 1, ?, 1)
+                    ON DUPLICATE KEY UPDATE files=files+1, files_bytes=files_bytes+VALUES(files_bytes), files_pending=files_pending+1
+                    """, accountUuid, sealedSize);
             return null;
         });
 
@@ -389,11 +398,15 @@ public final class FileManager
         DatabaseConnection.transaction(() ->
         {
             int updated = DatabaseConnection.update("UPDATE files SET status=?, completed=?, expires=0 WHERE file_uuid=? AND status=?",
-                    FileStatus.COMPLETE.getName(), System.currentTimeMillis(), file.fileUuid().toString(), FileStatus.UPLOADING.getName());
+                    FileStatus.COMPLETE.getName(), System.currentTimeMillis(), file.fileUuid(), FileStatus.UPLOADING.getName());
             if(updated > 0)
             {
-                DatabaseConnection.update("UPDATE account_state s JOIN files f ON f.owner_account_uuid=s.account_uuid SET s.files_pending=GREATEST(0, s.files_pending-1) " +
-                        "WHERE f.file_uuid=?", file.fileUuid().toString());
+                DatabaseConnection.update("""
+                        UPDATE account_state s
+                        JOIN files f ON f.owner_account_uuid=s.account_uuid
+                        SET s.files_pending=GREATEST(0, s.files_pending-1)
+                        WHERE f.file_uuid=?
+                        """, file.fileUuid());
             }
         });
 
@@ -408,7 +421,7 @@ public final class FileManager
      */
     public static FileInfo get(UUID fileUuid)
     {
-        FileInfo file = DatabaseConnection.queryOne("SELECT * FROM files WHERE file_uuid=?", FileManager::mapFile, fileUuid.toString());
+        FileInfo file = DatabaseConnection.queryOne("SELECT * FROM files WHERE file_uuid=?", FileManager::mapFile, fileUuid);
         return file == null || file.status() == FileStatus.DELETED ? null : file;
     }
 
@@ -478,7 +491,7 @@ public final class FileManager
     {
         if(file.owner() == null)
         {
-            return DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=? AND owner_session=?", file.fileUuid().toString(), session.getUuid().toString()) > 0;
+            return DatabaseConnection.count("SELECT COUNT(*) FROM files WHERE file_uuid=? AND owner_session=?", file.fileUuid(), session.getUuid()) > 0;
         }
 
         if(session.getAddress() == null || session.isHost() || !session.getAddress().equals(file.owner()))
@@ -518,8 +531,11 @@ public final class FileManager
         if(session.getAddress() != null && !session.isHost())
         {
             long since = PeerResolver.genesisTime(session.getAddress()) - ProtocolConstant.MAX_CLOCK_SKEW.getValue();
-            long until = DatabaseConnection.count("SELECT IFNULL(MAX(IF(expires=0, ?, expires)), 0) FROM file_grants WHERE file_uuid=? AND grantee_address=? AND " +
-                    "(expires=0 OR expires>?) AND created>=?", Long.MAX_VALUE, file.fileUuid().toString(), session.getAddress().toString(), now, since);
+            long until = DatabaseConnection.count("""
+                    SELECT IFNULL(MAX(IF(expires=0, ?, expires)), 0)
+                    FROM file_grants
+                    WHERE file_uuid=? AND grantee_address=? AND (expires=0 OR expires>?) AND created>=?
+                    """, Long.MAX_VALUE, file.fileUuid(), session.getAddress(), now, since);
             allowed = until > now;
             deadline = allowed ? until : Long.MAX_VALUE;
         }
@@ -580,11 +596,44 @@ public final class FileManager
      */
     public static Page<FileInfo> list(UUID accountUuid, String container, int page, int size)
     {
-        List<FileInfo> rows = DatabaseConnection.query("SELECT * FROM files WHERE owner_account_uuid=? AND container " +
-                        (container == null ? "IS NULL" : "=?") + " AND status<>? ORDER BY created DESC, file_uuid LIMIT ? OFFSET ?", FileManager::mapFile,
-                container == null ? new Object[]{accountUuid.toString(), FileStatus.DELETED.getName(), size + 1, (long) (page - 1) * size} :
-                        new Object[]{accountUuid.toString(), container, FileStatus.DELETED.getName(), size + 1, (long) (page - 1) * size});
-        return Page.of(rows, page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT *
+                FROM files
+                WHERE owner_account_uuid=? AND container<=>? AND status<>?
+                ORDER BY created DESC, file_uuid
+                """, FileManager::mapFile, page, size, accountUuid, container, FileStatus.DELETED.getName());
+    }
+
+    /**
+     * What uploaders without a local account hold in a container, counted per domain or per anonymous session.
+     *
+     * @param pending The unfinished uploads.
+     * @param pendingBytes Their bytes.
+     * @param bytes The bytes of every upload, unfinished ones included.
+     */
+    private record GroupUploads(long pending, long pendingBytes, long bytes)
+    {
+    }
+
+    /**
+     * Returns what a domain's accounts, or an anonymous session, hold in a container.
+     *
+     * @param container The container.
+     * @param session The uploading session.
+     * @param domain The uploader's domain, null for an anonymous session.
+     * @return The uploads.
+     */
+    private static GroupUploads getGroupUploads(String container, UUID session, String domain)
+    {
+        return DatabaseConnection.queryOne("""
+                SELECT COUNT(IF(status=?, 1, NULL)) AS pending, COALESCE(SUM(IF(status=?, sealed_size, 0)), 0) AS pending_bytes,
+                    COALESCE(SUM(sealed_size), 0) AS bytes
+                FROM files
+                WHERE container=? AND status<>? AND owner_account_uuid IS NULL
+                    AND ((? IS NULL AND owner_session=?) OR SUBSTRING_INDEX(owner_address, '@', -1)=?)
+                """, resultSet ->
+                new GroupUploads(resultSet.getLong("pending"), resultSet.getLong("pending_bytes"), resultSet.getLong("bytes")), FileStatus.UPLOADING.getName(),
+                FileStatus.UPLOADING.getName(), container, FileStatus.DELETED.getName(), domain, session, domain);
     }
 
     /**
@@ -599,18 +648,20 @@ public final class FileManager
         String[] ownerAccount = new String[1];
         boolean deleted = ContainerRefs.locked(file.container(), () ->
         {
-            String[] row = DatabaseConnection.queryOne("SELECT status, owner_account_uuid FROM files WHERE file_uuid=? FOR UPDATE", resultSet ->
-                    new String[]{resultSet.getString("status"), resultSet.getString("owner_account_uuid")}, file.fileUuid().toString());
+            String[] row = DatabaseConnection.queryOne("SELECT status, owner_account_uuid FROM files WHERE file_uuid=? FOR UPDATE",
+                    resultSet -> new String[]{resultSet.getString("status"), resultSet.getString("owner_account_uuid")}, file.fileUuid());
             String status = row == null ? null : row[0];
             ownerAccount[0] = row == null ? null : row[1];
             int updated = status == null || status.equals(FileStatus.DELETED.getName()) ? 0 :
-                    DatabaseConnection.update("UPDATE files SET status=? WHERE file_uuid=?", FileStatus.DELETED.getName(), file.fileUuid().toString());
+                    DatabaseConnection.update("UPDATE files SET status=? WHERE file_uuid=?", FileStatus.DELETED.getName(), file.fileUuid());
             if(updated > 0)
             {
-                int released = DatabaseConnection.update("UPDATE account_state s JOIN files f ON f.owner_account_uuid=s.account_uuid SET " +
-                                "s.files=GREATEST(0, s.files-1), s.files_bytes=GREATEST(0, s.files_bytes-?), s.files_pending=GREATEST(0, s.files_pending-?) " +
-                                "WHERE f.file_uuid=?",
-                        file.sealedSize(), FileStatus.UPLOADING.getName().equals(status) ? 1 : 0, file.fileUuid().toString());
+                int released = DatabaseConnection.update("""
+                        UPDATE account_state s
+                        JOIN files f ON f.owner_account_uuid=s.account_uuid
+                        SET s.files=GREATEST(0, s.files-1), s.files_bytes=GREATEST(0, s.files_bytes-?), s.files_pending=GREATEST(0, s.files_pending-?)
+                        WHERE f.file_uuid=?
+                        """, file.sealedSize(), FileStatus.UPLOADING.getName().equals(status) ? 1 : 0, file.fileUuid());
                 FileContainerProviderInterface provider = file.container() == null ? null : getProvider(file.container());
                 if(released == 0 && provider != null)
                 {
@@ -618,7 +669,7 @@ public final class FileManager
                 }
             }
 
-            DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=?", file.fileUuid().toString());
+            DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=?", file.fileUuid());
             return updated > 0;
         });
 
@@ -643,8 +694,12 @@ public final class FileManager
     {
         long cutoff = System.currentTimeMillis() - ORPHAN_AGE;
         List<FileInfo> orphans = new ArrayList<>();
-        for(FileInfo upload : DatabaseConnection.query("SELECT * FROM files WHERE owner_account_uuid=? AND status=? AND created<? ORDER BY created " +
-                "LIMIT 1000", FileManager::mapFile, accountUuid.toString(), FileStatus.UPLOADING.getName(), cutoff))
+        for(FileInfo upload : DatabaseConnection.query("""
+                SELECT *
+                FROM files
+                WHERE owner_account_uuid=? AND status=? AND created<?
+                ORDER BY created LIMIT 1000
+                """, FileManager::mapFile, accountUuid, FileStatus.UPLOADING.getName(), cutoff))
         {
             Long active = ACTIVITY.get(upload.fileUuid().toString(), "");
             if(active == null || active < cutoff)
@@ -701,8 +756,8 @@ public final class FileManager
      */
     public static List<FileInfo> getExpiredUploads()
     {
-        return DatabaseConnection.query("SELECT * FROM files WHERE status=? AND expires<? LIMIT 1000", FileManager::mapFile,
-                FileStatus.UPLOADING.getName(), System.currentTimeMillis());
+        return DatabaseConnection.query("SELECT * FROM files WHERE status=? AND expires<? LIMIT 1000", FileManager::mapFile, FileStatus.UPLOADING.getName(),
+                System.currentTimeMillis());
     }
 
     /**
@@ -724,7 +779,7 @@ public final class FileManager
      */
     public static void purge(UUID fileUuid)
     {
-        DatabaseConnection.update("DELETE FROM files WHERE file_uuid=? AND status=?", fileUuid.toString(), FileStatus.DELETED.getName());
+        DatabaseConnection.update("DELETE FROM files WHERE file_uuid=? AND status=?", fileUuid, FileStatus.DELETED.getName());
     }
 
     /**
@@ -738,19 +793,25 @@ public final class FileManager
     public static void grant(FileInfo file, Collection<PeerAddress> grantees, long expires)
     {
         long now = System.currentTimeMillis();
-        DatabaseConnection.transaction(() ->
+        // The file's lock keeps parallel grants from passing the limit together
+        DatabaseConnection.withRowLock(DatabaseTable.FILES, "file_uuid", file.fileUuid().toString(), () ->
         {
             for(PeerAddress grantee : grantees)
             {
-                DatabaseConnection.update("INSERT INTO file_grants (file_uuid, grantee_address, created, expires) VALUES (?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE created=VALUES(created), expires=VALUES(expires)", file.fileUuid().toString(), grantee.toString(), now, expires);
+                DatabaseConnection.update("""
+                        INSERT INTO file_grants (file_uuid, grantee_address, created, expires)
+                        VALUES (?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE created=VALUES(created), expires=VALUES(expires)
+                        """, file.fileUuid(), grantee, now, expires);
             }
 
-            if(DatabaseConnection.count("SELECT COUNT(*) FROM file_grants WHERE file_uuid=?", file.fileUuid().toString()) >
+            if(DatabaseConnection.count("SELECT COUNT(*) FROM file_grants WHERE file_uuid=?", file.fileUuid()) >
                     Configuration.getLimitsConfiguration().get(ServerLimit.FILES_MAX_GRANTS))
             {
                 throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "A file may be granted to at most files_max_grants peers");
             }
+
+            return null;
         });
     }
 
@@ -767,11 +828,7 @@ public final class FileManager
             return;
         }
 
-        List<Object> parameters = new ArrayList<>();
-        parameters.add(file.fileUuid().toString());
-        grantees.forEach(grantee -> parameters.add(grantee.toString()));
-        DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=? AND grantee_address IN (" + DatabaseConnection.placeholders(grantees.size()) + ")",
-                parameters.toArray());
+        DatabaseConnection.update("DELETE FROM file_grants WHERE file_uuid=? AND grantee_address IN (?)", file.fileUuid(), grantees);
         forgetAccess(file.fileUuid());
     }
 
@@ -785,7 +842,7 @@ public final class FileManager
     {
         return DatabaseConnection.query("SELECT * FROM file_grants WHERE file_uuid=? ORDER BY created", resultSet ->
                 new FileGrant(PeerAddress.parse(resultSet.getString("grantee_address")), resultSet.getLong("created"), resultSet.getLong("expires")),
-                file.fileUuid().toString());
+                file.fileUuid());
     }
 
     /**
@@ -829,7 +886,7 @@ public final class FileManager
     private static FilesState getState(UUID accountUuid)
     {
         FilesState state = DatabaseConnection.queryOne("SELECT files, files_bytes, files_pending FROM account_state WHERE account_uuid=?", resultSet ->
-                new FilesState(resultSet.getLong("files"), resultSet.getLong("files_bytes"), resultSet.getLong("files_pending")), accountUuid.toString());
+                new FilesState(resultSet.getLong("files"), resultSet.getLong("files_bytes"), resultSet.getLong("files_pending")), accountUuid);
         return state == null ? new FilesState(0, 0, 0) : state;
     }
 
