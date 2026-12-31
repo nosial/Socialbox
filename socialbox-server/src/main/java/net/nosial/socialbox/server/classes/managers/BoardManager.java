@@ -76,6 +76,7 @@ import net.nosial.socialbox.server.classes.SpaceReads;
 import net.nosial.socialbox.server.classes.Spaces;
 import net.nosial.socialbox.server.classes.UpdateHub;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.SessionRow;
 import org.slf4j.Logger;
@@ -149,8 +150,8 @@ public final class BoardManager
      */
     private static BoardState load(BoardAddress board)
     {
-        String type = DatabaseConnection.queryOne("SELECT type, withheld FROM boards WHERE address=?", resultSet ->
-                resultSet.getBoolean("withheld") ? WITHHELD : resultSet.getString("type"), board.toString());
+        String type = DatabaseConnection.queryOne("SELECT type, withheld FROM boards WHERE address=?",
+                resultSet -> resultSet.getBoolean("withheld") ? WITHHELD : resultSet.getString("type"), board);
         if(WITHHELD.equals(type))
         {
             return null;
@@ -311,9 +312,7 @@ public final class BoardManager
             BoardState created = BoardState.empty(board, BoardType.COMMUNITY).apply(entry);
             DatabaseConnection.transaction(() ->
             {
-                int inserted = DatabaseConnection.update("INSERT IGNORE INTO boards (id, address, name, type, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, ?)", board.toString(),
-                        board.name(), BoardType.COMMUNITY.getName(), System.currentTimeMillis());
-                if(inserted == 0)
+                if(!insertBoard(board, BoardType.COMMUNITY))
                 {
                     throw new SocialboxException(StandardError.NAME_TAKEN, Spaces.ERROR_NAME_TAKEN);
                 }
@@ -323,7 +322,7 @@ public final class BoardManager
             return null;
         }));
 
-        SpaceSigners.record(SpaceIds.of("boards", board), session);
+        SpaceSigners.record(id(board), session);
         return info(board);
     }
 
@@ -389,7 +388,7 @@ public final class BoardManager
             return state;
         });
         BoardState result = entries.stream().anyMatch(entry -> entry.type() == BoardEntryType.TRANSFER) ? Spaces.claimOwnership(change) : change.get();
-        SpaceSigners.record(SpaceIds.of("boards", board), session);
+        SpaceSigners.record(id(board), session);
 
         SocialboxServer.EXECUTOR.execute(() -> entries.forEach(entry -> notifyEntry(board, entry, result)));
         if(result.isDeleted())
@@ -420,8 +419,8 @@ public final class BoardManager
      */
     public static List<BoardEntry> getLog(BoardAddress board, long after, int limit)
     {
-        return DatabaseConnection.query("SELECT entry FROM space_log WHERE space_id=? AND seq>? ORDER BY seq LIMIT ?", resultSet ->
-                Codec.decode(Encoding.MSGPACK, resultSet.getBytes("entry"), BoardEntry.class), SpaceIds.of("boards", board), after, limit);
+        return DatabaseConnection.query("SELECT entry FROM space_log WHERE space_id=? AND seq>? ORDER BY seq LIMIT ?",
+                resultSet -> Codec.decode(Encoding.MSGPACK, resultSet.getBytes("entry"), BoardEntry.class), id(board), after, limit);
     }
 
     /**
@@ -434,24 +433,25 @@ public final class BoardManager
     private static void store(BoardAddress board, BoardState state, List<BoardEntry> entries)
     {
         DatabaseConnection.afterCommit(() -> cache(board, state));
-        DatabaseConnection.update("INSERT IGNORE INTO boards (id, address, name, type, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, ?)", board.toString(), board.name(),
-                state.getType().getName(), System.currentTimeMillis());
+        insertBoard(board, state.getType());
         long modseq = nextModseq(board, entries.size());
         for(BoardEntry entry : entries)
         {
-            DatabaseConnection.update("INSERT INTO space_log (space_id, seq, entry, modseq) VALUES (?, ?, ?, ?)", SpaceIds.of("boards", board), entry.seq(),
+            DatabaseConnection.update("INSERT INTO space_log (space_id, seq, entry, modseq) VALUES (?, ?, ?, ?)", id(board), entry.seq(),
                     Codec.encode(Encoding.MSGPACK, entry), ++modseq);
             if(entry.itemUuid() != null)
             {
-                DatabaseConnection.update("UPDATE board_items SET modseq=? WHERE board_id=? AND item_uuid=?", modseq, SpaceIds.of("boards", board), entry.itemUuid());
+                DatabaseConnection.update("UPDATE board_items SET modseq=? WHERE board_id=? AND item_uuid=?", modseq, id(board), entry.itemUuid());
             }
         }
 
         BoardSettings settings = state.getSettings();
-        DatabaseConnection.update("UPDATE boards SET settings=?, log_seq=?, log_hash=?, owner=?, admins=?, listed=?, modseq=? WHERE address=?",
-                Codec.encode(Encoding.MSGPACK, settings), state.getSeq(), state.getHash(), state.getOwner() == null || state.isDeleted() ? null : state.getOwner().toString(),
-                state.getAdmins().size(), state.getType() == BoardType.COMMUNITY && settings.listed() && !state.isDeleted(), modseq,
-                board.toString());
+        DatabaseConnection.update("""
+                UPDATE boards
+                SET settings=?, log_seq=?, log_hash=?, owner=?, admins=?, listed=?, modseq=?
+                WHERE address=?
+                """, Codec.encode(Encoding.MSGPACK, settings), state.getSeq(), state.getHash(), state.isDeleted() ? null : state.getOwner(),
+                state.getAdmins().size(), state.getType() == BoardType.COMMUNITY && settings.listed() && !state.isDeleted(), modseq, board);
     }
 
     /**
@@ -498,7 +498,7 @@ public final class BoardManager
             {
                 long value = resultSet.getLong("first");
                 return resultSet.wasNull() ? null : value;
-            }, SpaceIds.of("boards", board), item.author().toString());
+            }, id(board), item.author());
             long left = BoardRules.newcomerWait(state, item.author(), decoded, first, System.currentTimeMillis());
             if(left > 0)
             {
@@ -519,8 +519,7 @@ public final class BoardManager
         boolean stored = DatabaseConnection.withBoardLock(board, () ->
         {
             BoardState live = current(board);
-            DatabaseConnection.update("INSERT IGNORE INTO boards (id, address, name, type, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, ?)", board.toString(), board.name(),
-                    state.getType().getName(), System.currentTimeMillis());
+            insertBoard(board, state.getType());
             Row existing = getRow(board, item.itemUuid());
             if(existing != null)
             {
@@ -546,10 +545,12 @@ public final class BoardManager
             {
                 case POST ->
                 {
-                    DatabaseConnection.update("INSERT INTO board_items (board_id, item_uuid, type, author, item, content, created, modseq) VALUES " +
-                                    "(?, ?, ?, ?, ?, ?, ?, ?)", SpaceIds.of("boards", board), item.itemUuid(), item.type().getName(), item.author().toString(),
-                            Codec.encode(Encoding.MSGPACK, item), encoded, item.time(), modseq + 1);
-                    DatabaseConnection.update("UPDATE boards SET posts=posts+1 WHERE address=?", board.toString());
+                    DatabaseConnection.update("""
+                            INSERT INTO board_items (board_id, item_uuid, type, author, item, content, created, modseq)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """, id(board), item.itemUuid(), item.type().getName(), item.author(), Codec.encode(Encoding.MSGPACK, item), encoded, item.time(),
+                            modseq + 1);
+                    DatabaseConnection.update("UPDATE boards SET posts=posts+1 WHERE address=?", board);
                 }
                 case COMMENT ->
                 {
@@ -559,21 +560,23 @@ public final class BoardManager
                         throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "Threads nest at most " + MAX_DEPTH + " levels");
                     }
 
-                    DatabaseConnection.update("INSERT INTO board_items (board_id, item_uuid, type, parent_uuid, root_uuid, author, item, content, depth, created, modseq) " +
-                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", SpaceIds.of("boards", board), item.itemUuid(), item.type().getName(), item.parentUuid(),
-                            item.rootUuid(), item.author().toString(), Codec.encode(Encoding.MSGPACK, item), encoded, depth, item.time(), modseq + 1);
-                    DatabaseConnection.update("UPDATE board_items SET comments=comments+1, modseq=? WHERE board_id=? AND item_uuid=?", modseq + 2,
-                            SpaceIds.of("boards", board), item.rootUuid());
+                    DatabaseConnection.update("""
+                            INSERT INTO board_items (board_id, item_uuid, type, parent_uuid, root_uuid, author, item, content, depth, created, modseq)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, id(board), item.itemUuid(), item.type().getName(), item.parentUuid(), item.rootUuid(), item.author(),
+                            Codec.encode(Encoding.MSGPACK, item), encoded, depth, item.time(), modseq + 1);
+                    DatabaseConnection.update("UPDATE board_items SET comments=comments+1, modseq=? WHERE board_id=? AND item_uuid=?", modseq + 2, id(board),
+                            item.rootUuid());
                 }
                 case EDIT -> DatabaseConnection.update("UPDATE board_items SET content=?, edit=?, modseq=? WHERE board_id=? AND item_uuid=?", encoded,
-                        Codec.encode(Encoding.MSGPACK, item), modseq + 1, SpaceIds.of("boards", board), item.parentUuid());
+                        Codec.encode(Encoding.MSGPACK, item), modseq + 1, id(board), item.parentUuid());
                 case DELETE ->
                 {
                     DatabaseConnection.update("UPDATE board_items SET content=NULL, edit=?, deleted=1, modseq=? WHERE board_id=? AND item_uuid=?",
-                            Codec.encode(Encoding.MSGPACK, item), modseq + 1, SpaceIds.of("boards", board), item.parentUuid());
+                            Codec.encode(Encoding.MSGPACK, item), modseq + 1, id(board), item.parentUuid());
                     if(target.item().type() == BoardItemType.POST)
                     {
-                        DatabaseConnection.update("UPDATE boards SET posts=GREATEST(0, posts-1) WHERE address=?", board.toString());
+                        uncountPost(board);
                     }
                 }
                 default -> throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Unknown item type");
@@ -583,13 +586,13 @@ public final class BoardManager
             touch(board, thread, item.time());
             UUID owner = item.type() == BoardItemType.EDIT || item.type() == BoardItemType.DELETE ? item.parentUuid() : item.itemUuid();
             ContainerRefs.attach(board.container(), owner, Spaces.fileUuids(board, decoded == null ? null : decoded.media()), item.author());
-            DatabaseConnection.update("UPDATE boards SET modseq=? WHERE address=?", modseq + 2, board.toString());
+            setModseq(board, modseq + 2);
             return true;
         });
 
         if(stored)
         {
-            SpaceSigners.record(SpaceIds.of("boards", board), session);
+            SpaceSigners.record(id(board), session);
         }
 
         if(stored && (item.type() == BoardItemType.POST || item.type() == BoardItemType.COMMENT))
@@ -627,25 +630,30 @@ public final class BoardManager
         {
             // Decided again under the lock, because a ban, deletion or takedown may have come in between
             requireVotable(current(board), vote);
-            BoardVote stored = DatabaseConnection.queryOne("SELECT vote FROM board_votes WHERE board_id=? AND item_uuid=? AND voter=?", resultSet ->
-                    Codec.decode(Encoding.MSGPACK, resultSet.getBytes("vote"), BoardVote.class), SpaceIds.of("boards", board), vote.itemUuid(), vote.voter().toString());
+            BoardVote stored = DatabaseConnection.queryOne("SELECT vote FROM board_votes WHERE board_id=? AND item_uuid=? AND voter=?",
+                    resultSet -> Codec.decode(Encoding.MSGPACK, resultSet.getBytes("vote"), BoardVote.class), id(board), vote.itemUuid(), vote.voter());
             if(stored != null && stored.time() >= vote.time())
             {
                 return null;
             }
 
-            DatabaseConnection.update("INSERT INTO board_votes (board_id, item_uuid, voter, value, vote) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                    "value=VALUES(value), vote=VALUES(vote)", SpaceIds.of("boards", board), vote.itemUuid(), vote.voter().toString(), vote.value(),
-                    Codec.encode(Encoding.MSGPACK, vote));
+            DatabaseConnection.update("""
+                    INSERT INTO board_votes (board_id, item_uuid, voter, value, vote)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE value=VALUES(value), vote=VALUES(vote)
+                    """, id(board), vote.itemUuid(), vote.voter(), vote.value(), Codec.encode(Encoding.MSGPACK, vote));
             long modseq = nextModseq(board, 1) + 1;
             int old = stored == null ? 0 : stored.value();
             int up = (vote.value() == 1 ? 1 : 0) - (old == 1 ? 1 : 0);
             int down = (vote.value() == -1 ? 1 : 0) - (old == -1 ? 1 : 0);
-            DatabaseConnection.update("UPDATE board_items SET upvotes=upvotes+?, downvotes=downvotes+?, modseq=? WHERE board_id=? AND item_uuid=?",
-                    up, down, modseq, SpaceIds.of("boards", board), vote.itemUuid());
+            DatabaseConnection.update("""
+                    UPDATE board_items
+                    SET upvotes=upvotes+?, downvotes=downvotes+?, modseq=?
+                    WHERE board_id=? AND item_uuid=?
+                    """, up, down, modseq, id(board), vote.itemUuid());
             Row voted = getRow(board, vote.itemUuid());
             touch(board, voted == null || voted.root() == null ? vote.itemUuid() : voted.root(), vote.time());
-            DatabaseConnection.update("UPDATE boards SET modseq=? WHERE address=?", modseq, board.toString());
+            setModseq(board, modseq);
             return null;
         });
 
@@ -668,9 +676,8 @@ public final class BoardManager
             return new ArrayList<>();
         }
 
-        return DatabaseConnection.query("SELECT vote FROM board_votes WHERE board_id=? AND voter=? AND item_uuid IN (" + DatabaseConnection.placeholders(itemUuids.size()) + ")",
-                resultSet -> Codec.decode(Encoding.MSGPACK, resultSet.getBytes("vote"), BoardVote.class),
-                DatabaseConnection.parameters(List.of(SpaceIds.of("boards", board), voter.toString()), itemUuids));
+        return DatabaseConnection.query("SELECT vote FROM board_votes WHERE board_id=? AND voter=? AND item_uuid IN (?)",
+                resultSet -> Codec.decode(Encoding.MSGPACK, resultSet.getBytes("vote"), BoardVote.class), id(board), voter, itemUuids);
     }
 
     /**
@@ -693,8 +700,8 @@ public final class BoardManager
      */
     public static BoardInfo info(BoardAddress board, BoardState state)
     {
-        Long[] counts = DatabaseConnection.queryOne("SELECT posts, created FROM boards WHERE address=?", resultSet ->
-                new Long[]{resultSet.getLong("posts"), resultSet.getLong("created")}, board.toString());
+        Long[] counts = DatabaseConnection.queryOne("SELECT posts, created FROM boards WHERE address=?",
+                resultSet -> new Long[]{resultSet.getLong("posts"), resultSet.getLong("created")}, board);
         AccountLogHead head = state.getHead();
         return new BoardInfo(board, state.getType(), state.getSettings(), state.getOwner(), state.getAdmins().size(),
                 counts == null ? 0 : counts[0], head, counts == null ? 0 : counts[1], state.isDeleted());
@@ -713,9 +720,12 @@ public final class BoardManager
     {
         BoardState state = requireReader(board, viewer);
         boolean moderator = SpaceRoles.has(state, viewer, SpacePermission.MODERATE);
-        List<Row> rows = DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND deleted=0 AND item_uuid IN (SELECT item_uuid FROM container_refs " +
-                        "WHERE container=?) ORDER BY created DESC, item_uuid DESC LIMIT ? OFFSET ?", BoardManager::mapRow, SpaceIds.of("boards", board), board.container(), size + 1, (long) (page - 1) * size);
-        return visible(rows, state, viewer, moderator, page, size);
+        return visible(DatabaseConnection.queryPage("""
+                SELECT *
+                FROM board_items
+                WHERE board_id=? AND deleted=0 AND item_uuid IN (SELECT item_uuid FROM container_refs WHERE container=?)
+                ORDER BY created DESC, item_uuid DESC
+                """, BoardManager::mapRow, page, size, id(board), board.container()), state, viewer, moderator);
     }
 
     /**
@@ -734,8 +744,12 @@ public final class BoardManager
         boolean moderator = SpaceRoles.has(state, viewer, SpacePermission.MODERATE);
         if(sort == BoardSort.HOT)
         {
-            List<Row> recent = new ArrayList<>(DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND type=? AND deleted=0 ORDER BY created DESC LIMIT ?",
-                    BoardManager::mapRow, SpaceIds.of("boards", board), BoardItemType.POST.getName(), HOT_WINDOW));
+            List<Row> recent = new ArrayList<>(DatabaseConnection.query("""
+                    SELECT *
+                    FROM board_items
+                    WHERE board_id=? AND type=? AND deleted=0
+                    ORDER BY created DESC LIMIT ?
+                    """, BoardManager::mapRow, id(board), BoardItemType.POST.getName(), HOT_WINDOW));
             Set<String> seen = new HashSet<>();
             recent.forEach(row -> seen.add(row.item().itemUuid().toString()));
             for(String pinned : state.getPinned())
@@ -749,14 +763,14 @@ public final class BoardManager
 
             List<BoardItemView> views = recent.stream().map(row -> view(row, state, viewer)).filter(view -> moderator || !view.removed())
                     .sorted(BoardRules.order(BoardSort.HOT)).toList();
-            int from = Math.min(views.size(), (page - 1) * size);
+            int from = (int) Math.min(views.size(), DatabaseConnection.offset(page, size));
             return Page.of(views.subList(from, Math.min(views.size(), from + size + 1)), page, size);
         }
 
-        String order = sort == BoardSort.TOP ? "score DESC, created DESC, item_uuid DESC" : "created DESC, item_uuid DESC";
-        List<Row> rows = DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND type=? AND deleted=0 ORDER BY " + order + " LIMIT ? OFFSET ?",
-                BoardManager::mapRow, SpaceIds.of("boards", board), BoardItemType.POST.getName(), size + 1, (long) (page - 1) * size);
-        return visible(rows, state, viewer, moderator, page, size);
+        String sql = sort == BoardSort.TOP ?
+                "SELECT * FROM board_items WHERE board_id=? AND type=? AND deleted=0 ORDER BY score DESC, created DESC, item_uuid DESC" :
+                "SELECT * FROM board_items WHERE board_id=? AND type=? AND deleted=0 ORDER BY created DESC, item_uuid DESC";
+        return visible(DatabaseConnection.queryPage(sql, BoardManager::mapRow, page, size, id(board), BoardItemType.POST.getName()), state, viewer, moderator);
     }
 
     /**
@@ -767,14 +781,11 @@ public final class BoardManager
      * @param state The board's state.
      * @param viewer The reading account, null if anonymous.
      * @param moderator True if the viewer may see removed items.
-     * @param page The page, from 1.
-     * @param size The page size.
      * @return The page.
      */
-    private static Page<BoardItemView> visible(List<Row> rows, BoardState state, PeerAddress viewer, boolean moderator, int page, int size)
+    private static Page<BoardItemView> visible(Page<Row> rows, BoardState state, PeerAddress viewer, boolean moderator)
     {
-        return new Page<>(rows.stream().limit(size).map(row -> view(row, state, viewer)).filter(view -> moderator || !view.removed()).toList(), page,
-                rows.size() > size);
+        return new Page<>(rows.items().stream().map(row -> view(row, state, viewer)).filter(view -> moderator || !view.removed()).toList(), rows.page(), rows.more());
     }
 
     /**
@@ -792,17 +803,20 @@ public final class BoardManager
     {
         BoardState state = requireReader(board, viewer);
         // Without the last comment, those of the same time are left out, as a cursor of a time alone asks
-        String tie = afterUuid == null ? "" : " OR (created=? AND item_uuid>?)";
-        List<Object> values = new ArrayList<>(List.of(SpaceIds.of("boards", board), post, after));
-        if(afterUuid != null)
-        {
-            values.add(after);
-            values.add(afterUuid);
-        }
-
-        values.add(limit);
-        return DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND root_uuid=? AND (created>?" + tie + ") ORDER BY created, item_uuid LIMIT ?",
-                BoardManager::mapRow, values.toArray()).stream().map(row -> view(row, state, viewer)).toList();
+        List<Row> rows = afterUuid == null ?
+                DatabaseConnection.query("""
+                        SELECT *
+                        FROM board_items
+                        WHERE board_id=? AND root_uuid=? AND created>?
+                        ORDER BY created, item_uuid LIMIT ?
+                        """, BoardManager::mapRow, id(board), post, after, limit) :
+                DatabaseConnection.query("""
+                        SELECT *
+                        FROM board_items
+                        WHERE board_id=? AND root_uuid=? AND (created>? OR (created=? AND item_uuid>?))
+                        ORDER BY created, item_uuid LIMIT ?
+                        """, BoardManager::mapRow, id(board), post, after, after, afterUuid, limit);
+        return rows.stream().map(row -> view(row, state, viewer)).toList();
     }
 
     /**
@@ -838,7 +852,7 @@ public final class BoardManager
      */
     public static long modseq(BoardAddress board)
     {
-        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM boards WHERE address=?", resultSet -> resultSet.getLong("modseq"), board.toString());
+        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM boards WHERE address=?", resultSet -> resultSet.getLong("modseq"), board);
         return modseq == null ? 0 : modseq;
     }
 
@@ -946,11 +960,15 @@ public final class BoardManager
         List<ChangeRows> read = new ArrayList<>(1);
         DatabaseConnection.transaction(() ->
         {
-            List<Object[]> entries = DatabaseConnection.query("SELECT entry, modseq FROM space_log WHERE space_id=? AND modseq>? ORDER BY modseq LIMIT ?",
-                    resultSet -> new Object[]{Codec.decode(Encoding.MSGPACK, resultSet.getBytes("entry"), BoardEntry.class), resultSet.getLong("modseq")},
-                    SpaceIds.of("boards", board), after, limit + 1);
+            List<Object[]> entries = DatabaseConnection.query("""
+                    SELECT entry, modseq
+                    FROM space_log
+                    WHERE space_id=? AND modseq>?
+                    ORDER BY modseq LIMIT ?
+                    """, resultSet -> new Object[]{Codec.decode(Encoding.MSGPACK, resultSet.getBytes("entry"), BoardEntry.class), resultSet.getLong("modseq")},
+                    id(board), after, limit + 1);
             List<Row> rows = DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND modseq>? ORDER BY modseq LIMIT ?", BoardManager::mapRow,
-                    SpaceIds.of("boards", board), after, limit + 1);
+                    id(board), after, limit + 1);
             read.add(new ChangeRows(List.copyOf(entries), List.copyOf(rows)));
         });
         return read.getFirst();
@@ -973,7 +991,7 @@ public final class BoardManager
             Map<Long, Long> idAfters = new HashMap<>();
             afters.forEach((board, after) ->
             {
-                long id = SpaceIds.of("boards", board);
+                long id = id(board);
                 if(id != SpaceIds.NONE)
                 {
                     addresses.put(id, board);
@@ -1019,10 +1037,13 @@ public final class BoardManager
     public static Page<BoardInfo> directory(String query, int page, int size)
     {
         String like = Spaces.likePattern(query);
-        List<String> addresses = DatabaseConnection.query("SELECT address FROM boards WHERE listed=1 AND withheld=0 AND type=? AND (name LIKE ? OR LOWER(CAST(settings " +
-                        "AS CHAR)) LIKE ?) ORDER BY posts DESC, address LIMIT ? OFFSET ?", resultSet -> resultSet.getString("address"),
-                BoardType.COMMUNITY.getName(), like, like, size + 1, (long) (page - 1) * size);
-        return Page.of(addresses.stream().map(address -> info(BoardAddress.parse(address))).toList(), page, size);
+        Page<String> addresses = DatabaseConnection.queryPage("""
+                SELECT address
+                FROM boards
+                WHERE listed=1 AND withheld=0 AND type=? AND (name LIKE ? OR LOWER(CAST(settings AS CHAR)) LIKE ?)
+                ORDER BY posts DESC, address
+                """, resultSet -> resultSet.getString("address"), page, size, BoardType.COMMUNITY.getName(), like, like);
+        return new Page<>(addresses.items().stream().map(address -> info(BoardAddress.parse(address))).toList(), page, addresses.more());
     }
 
     /**
@@ -1033,7 +1054,7 @@ public final class BoardManager
      */
     public static boolean isWithheld(BoardAddress board)
     {
-        return !board.isPrivate() && DatabaseConnection.count("SELECT COUNT(*) FROM boards WHERE address=? AND withheld=1", board.toString()) > 0;
+        return !board.isPrivate() && DatabaseConnection.count("SELECT COUNT(*) FROM boards WHERE address=? AND withheld=1", board) > 0;
     }
 
     /**
@@ -1049,7 +1070,8 @@ public final class BoardManager
         require(board);
         int updated = DatabaseConnection.withBoardLock(board, () ->
         {
-            int count = DatabaseConnection.update("UPDATE boards SET withheld=1, listed=0 WHERE address=? AND type<>? AND withheld=0", board.toString(), BoardType.PRIVATE.getName());
+            int count = DatabaseConnection.update("UPDATE boards SET withheld=1, listed=0 WHERE address=? AND type<>? AND withheld=0", board,
+                    BoardType.PRIVATE.getName());
             PictureManager.clear(board.toString());
             DatabaseConnection.afterCommit(() -> STATES.invalidate(board.toString()));
             UpdateHub.changedAfterCommit(board.toString());
@@ -1084,11 +1106,14 @@ public final class BoardManager
             }
 
             long modseq = nextModseq(board, 1) + 1;
-            DatabaseConnection.update("UPDATE board_items SET content=NULL, edit=NULL, deleted=1, withheld=1, modseq=? WHERE board_id=? AND item_uuid=?",
-                    modseq, SpaceIds.of("boards", board), itemUuid);
+            DatabaseConnection.update("""
+                    UPDATE board_items
+                    SET content=NULL, edit=NULL, deleted=1, withheld=1, modseq=?
+                    WHERE board_id=? AND item_uuid=?
+                    """, modseq, id(board), itemUuid);
             if(row.item().type() == BoardItemType.POST)
             {
-                DatabaseConnection.update("UPDATE boards SET posts=GREATEST(0, posts-1) WHERE address=?", board.toString());
+                uncountPost(board);
             }
 
             ContainerRefs.release(board.container(), List.of(itemUuid));
@@ -1109,11 +1134,11 @@ public final class BoardManager
         removeContent(board);
         DatabaseConnection.withBoardLock(board, () ->
         {
-            DatabaseConnection.update("DELETE FROM space_log WHERE space_id=?", SpaceIds.of("boards", board));
-            DatabaseConnection.update("DELETE FROM space_signers WHERE space_id=?", SpaceIds.of("boards", board));
-            DatabaseConnection.update("DELETE FROM boards WHERE address=?", board.toString());
+            DatabaseConnection.update("DELETE FROM space_log WHERE space_id=?", id(board));
+            DatabaseConnection.update("DELETE FROM space_signers WHERE space_id=?", id(board));
+            DatabaseConnection.update("DELETE FROM boards WHERE address=?", board);
             PictureManager.clear(board.toString());
-            SpaceIds.forget("boards", board);
+            SpaceIds.forget(DatabaseTable.BOARDS, board);
             DatabaseConnection.afterCommit(() -> STATES.invalidate(board.toString()));
             UpdateHub.changedAfterCommit(board.toString());
             return null;
@@ -1130,13 +1155,12 @@ public final class BoardManager
      */
     public static Page<ManagementSpaceInfo> hosted(String query, int page, int size)
     {
-        List<ManagementSpaceInfo> rows = DatabaseConnection.query("SELECT address, owner, listed, posts, bytes, withheld, created FROM boards WHERE type<>? " +
-                        "AND name LIKE ? ORDER BY created DESC, address LIMIT ? OFFSET ?", resultSet ->
-                        new ManagementSpaceInfo(resultSet.getString("address"), false, resultSet.getString("owner") == null ? null :
-                                PeerAddress.parse(resultSet.getString("owner")), resultSet.getBoolean("listed"), resultSet.getLong("posts"),
-                                resultSet.getLong("bytes"), resultSet.getBoolean("withheld"), resultSet.getLong("created")),
-                BoardType.PRIVATE.getName(), Spaces.likePattern(query), size + 1, (long) (page - 1) * size);
-        return Page.of(rows, page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT address, owner, listed, posts, bytes, withheld, created
+                FROM boards
+                WHERE type<>? AND name LIKE ?
+                ORDER BY created DESC, address
+                """, BoardManager::mapHosted, page, size, BoardType.PRIVATE.getName(), Spaces.likePattern(query));
     }
 
     /**
@@ -1148,7 +1172,7 @@ public final class BoardManager
      */
     private static void requireOwnedBelowLimit(PeerAddress account)
     {
-        long owned = DatabaseConnection.count("SELECT COUNT(*) FROM boards WHERE type=? AND owner=?", BoardType.COMMUNITY.getName(), account.toString());
+        long owned = DatabaseConnection.count("SELECT COUNT(*) FROM boards WHERE type=? AND owner=?", BoardType.COMMUNITY.getName(), account);
         if(owned >= Configuration.getLimitsConfiguration().get(ServerLimit.BOARDS_MAX_OWNED))
         {
             throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The account owns as many boards as this server allows");
@@ -1169,7 +1193,7 @@ public final class BoardManager
         if(thread != null)
         {
             DatabaseConnection.update("UPDATE board_items SET last_activity=GREATEST(last_activity, created, ?) WHERE board_id=? AND item_uuid=?",
-                    Math.min(time, System.currentTimeMillis()), SpaceIds.of("boards", board), thread);
+                    Math.min(time, System.currentTimeMillis()), id(board), thread);
         }
     }
 
@@ -1184,9 +1208,12 @@ public final class BoardManager
     {
         long now = System.currentTimeMillis();
         int removed = 0;
-        List<String> addresses = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query(
-                "SELECT address FROM boards WHERE posts>0 AND type<>? AND address>? ORDER BY address LIMIT ?", resultSet -> resultSet.getString("address"),
-                BoardType.PRIVATE.getName(), after, CLEANUP_BATCH), address -> address);
+        List<String> addresses = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query("""
+                SELECT address
+                FROM boards
+                WHERE posts>0 AND type<>? AND address>?
+                ORDER BY address LIMIT ?
+                """, resultSet -> resultSet.getString("address"), BoardType.PRIVATE.getName(), after, CLEANUP_BATCH), address -> address);
         for(String address : addresses)
         {
             BoardAddress board;
@@ -1218,9 +1245,12 @@ public final class BoardManager
                 continue;
             }
 
-            List<UUID> threads = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND type=? AND " +
-                            "GREATEST(created, last_activity)<? ORDER BY created LIMIT 200", resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), SpaceIds.of("boards", address),
-                    BoardItemType.POST.getName(), now - cleanup);
+            List<UUID> threads = DatabaseConnection.query("""
+                    SELECT item_uuid
+                    FROM board_items
+                    WHERE board_id=? AND type=? AND GREATEST(created, last_activity)<?
+                    ORDER BY created LIMIT 200
+                    """, resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), id(address), BoardItemType.POST.getName(), now - cleanup);
             for(UUID thread : threads)
             {
                 if(!state.isPinned(thread))
@@ -1249,8 +1279,8 @@ public final class BoardManager
         {
             while(true)
             {
-                List<UUID> threads = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND root_uuid IS NULL LIMIT 200", resultSet ->
-                        DatabaseConnection.uuid(resultSet, "item_uuid"), SpaceIds.of("boards", board));
+                List<UUID> threads = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND root_uuid IS NULL LIMIT 200",
+                        resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), id(board));
                 if(threads.isEmpty() || !seen.addAll(threads))
                 {
                     return removed;
@@ -1278,23 +1308,22 @@ public final class BoardManager
      */
     private static void removeThread(BoardAddress board, UUID thread)
     {
-        List<UUID> items = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)", resultSet ->
-                DatabaseConnection.uuid(resultSet, "item_uuid"), SpaceIds.of("boards", board), thread, thread);
+        List<UUID> items = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)",
+                resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), id(board), thread, thread);
         DatabaseConnection.withBoardLock(board, () ->
         {
-            boolean post = DatabaseConnection.count("SELECT COUNT(*) FROM board_items WHERE board_id=? AND item_uuid=? AND type=? AND deleted=0",
-                    SpaceIds.of("boards", board), thread, BoardItemType.POST.getName()) > 0;
-            DatabaseConnection.update("DELETE FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)", SpaceIds.of("boards", board), thread, thread);
+            boolean post = DatabaseConnection.count("SELECT COUNT(*) FROM board_items WHERE board_id=? AND item_uuid=? AND type=? AND deleted=0", id(board),
+                    thread, BoardItemType.POST.getName()) > 0;
+            DatabaseConnection.update("DELETE FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)", id(board), thread, thread);
             if(!items.isEmpty())
             {
-                DatabaseConnection.update("DELETE FROM board_votes WHERE board_id=? AND item_uuid IN (" + DatabaseConnection.placeholders(items.size()) + ")",
-                        DatabaseConnection.parameters(List.of(SpaceIds.of("boards", board)), items));
+                DatabaseConnection.update("DELETE FROM board_votes WHERE board_id=? AND item_uuid IN (?)", id(board), items);
             }
 
-            DatabaseConnection.update("DELETE FROM board_watchers WHERE board_id=? AND post_uuid=?", SpaceIds.of("boards", board), thread);
+            DatabaseConnection.update("DELETE FROM board_watchers WHERE board_id=? AND post_uuid=?", id(board), thread);
             if(post)
             {
-                DatabaseConnection.update("UPDATE boards SET posts=GREATEST(0, posts-1) WHERE address=?", board.toString());
+                uncountPost(board);
             }
 
             return null;
@@ -1418,11 +1447,71 @@ public final class BoardManager
      */
     private static long nextModseq(BoardAddress board, int count)
     {
-        Long current = DatabaseConnection.queryOne("SELECT modseq FROM boards WHERE address=?", resultSet -> resultSet.getLong("modseq"), board.toString());
-        long base = current == null ? 0 : current;
-        DatabaseConnection.update("UPDATE boards SET modseq=? WHERE address=?", base + count, board.toString());
+        long base = DatabaseConnection.count("SELECT modseq FROM boards WHERE address=?", board);
+        setModseq(board, base + count);
         UpdateHub.changedAfterCommit(board.toString());
         return base;
+    }
+
+    /**
+     * Returns the id that a board's child rows key on.
+     *
+     * @param board The board or its address.
+     * @return The id, {@link SpaceIds#NONE} if there is no such board.
+     */
+    private static long id(Object board)
+    {
+        return SpaceIds.of(DatabaseTable.BOARDS, board);
+    }
+
+    /**
+     * Stores a board's row if it has none.
+     *
+     * @param board The board.
+     * @param type The board's type.
+     * @return True if the row is new.
+     */
+    private static boolean insertBoard(BoardAddress board, BoardType type)
+    {
+        return DatabaseConnection.update("""
+                INSERT IGNORE INTO boards (id, address, name, type, created)
+                VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, ?)
+                """, board, board.name(), type.getName(), System.currentTimeMillis()) > 0;
+    }
+
+    /**
+     * Stores a board's change position. Runs inside the board's lock.
+     *
+     * @param board The board.
+     * @param modseq The position.
+     */
+    private static void setModseq(BoardAddress board, long modseq)
+    {
+        DatabaseConnection.update("UPDATE boards SET modseq=? WHERE address=?", modseq, board);
+    }
+
+    /**
+     * Counts one post less on a board.
+     *
+     * @param board The board.
+     */
+    private static void uncountPost(BoardAddress board)
+    {
+        DatabaseConnection.update("UPDATE boards SET posts=GREATEST(0, posts-1) WHERE address=?", board);
+    }
+
+    /**
+     * Maps a row of {@code boards} to what administrators see of it.
+     *
+     * @param resultSet The row.
+     * @return The board.
+     * @throws SQLException If reading fails.
+     */
+    private static ManagementSpaceInfo mapHosted(ResultSet resultSet) throws SQLException
+    {
+        String owner = resultSet.getString("owner");
+        return new ManagementSpaceInfo(resultSet.getString("address"), false, owner == null ? null : PeerAddress.parse(owner), resultSet.getBoolean("listed"),
+                resultSet.getLong("posts"), resultSet.getLong("bytes"), resultSet.getBoolean("withheld"), resultSet.getLong("created"));
     }
 
     /**
@@ -1434,7 +1523,7 @@ public final class BoardManager
      */
     private static Row getRow(BoardAddress board, UUID itemUuid)
     {
-        return DatabaseConnection.queryOne("SELECT * FROM board_items WHERE board_id=? AND item_uuid=?", BoardManager::mapRow, SpaceIds.of("boards", board), itemUuid);
+        return DatabaseConnection.queryOne("SELECT * FROM board_items WHERE board_id=? AND item_uuid=?", BoardManager::mapRow, id(board), itemUuid);
     }
 
     /**
@@ -1544,8 +1633,7 @@ public final class BoardManager
 
     private static boolean hasWritten(BoardAddress board, PeerAddress account)
     {
-        return DatabaseConnection.queryOne("SELECT 1 FROM board_items WHERE board_id=? AND author=? LIMIT 1", resultSet -> true,
-                SpaceIds.of("boards", board), account.toString()) != null;
+        return DatabaseConnection.queryOne("SELECT 1 FROM board_items WHERE board_id=? AND author=? LIMIT 1", resultSet -> true, id(board), account) != null;
     }
 
     /**
@@ -1630,8 +1718,8 @@ public final class BoardManager
      */
     private static void watch(BoardAddress board, UUID postUuid, PeerAddress address)
     {
-        DatabaseConnection.update("INSERT IGNORE INTO board_watchers (board_id, post_uuid, address, since) VALUES (?, ?, ?, ?)", SpaceIds.of("boards", board), postUuid,
-                address.toString(), System.currentTimeMillis());
+        DatabaseConnection.update("INSERT IGNORE INTO board_watchers (board_id, post_uuid, address, since) VALUES (?, ?, ?, ?)", id(board), postUuid, address,
+                System.currentTimeMillis());
     }
 
     /**
@@ -1643,8 +1731,8 @@ public final class BoardManager
      */
     private static List<PeerAddress> watchers(BoardAddress board, UUID postUuid)
     {
-        return DatabaseConnection.query("SELECT address FROM board_watchers WHERE board_id=? AND post_uuid=? LIMIT 10000", resultSet ->
-                PeerAddress.parse(resultSet.getString("address")), SpaceIds.of("boards", board), postUuid);
+        return DatabaseConnection.query("SELECT address FROM board_watchers WHERE board_id=? AND post_uuid=? LIMIT 10000",
+                resultSet -> PeerAddress.parse(resultSet.getString("address")), id(board), postUuid);
     }
 
     /**
