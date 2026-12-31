@@ -34,7 +34,7 @@ public final class OtpManager
      */
     public static boolean hasOtp(UUID accountUuid)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid.toString()) > 0;
+        return DatabaseConnection.count("SELECT COUNT(*) FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid) > 0;
     }
 
     /**
@@ -47,8 +47,10 @@ public final class OtpManager
     public static boolean setSecret(UUID accountUuid, byte[] secret)
     {
         byte[] sealed = Cryptography.seal(ServerIdentity.getInternalKey(), secret, additionalData(accountUuid));
-        return DatabaseConnection.update("INSERT IGNORE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated) VALUES (?, 'otp', ?, 0, ?)",
-                accountUuid.toString(), Base64Url.encode(sealed), System.currentTimeMillis()) > 0;
+        return DatabaseConnection.update("""
+                INSERT IGNORE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated)
+                VALUES (?, 'otp', ?, 0, ?)
+                """, accountUuid, Base64Url.encode(sealed), System.currentTimeMillis()) > 0;
     }
 
     /**
@@ -61,7 +63,7 @@ public final class OtpManager
     public static boolean verify(UUID accountUuid, String code)
     {
         String stored = DatabaseConnection.queryOne("SELECT secret FROM authentication_factors WHERE account_uuid=? AND type='otp'",
-                resultSet -> resultSet.getString("secret"), accountUuid.toString());
+                resultSet -> resultSet.getString("secret"), accountUuid);
         if(stored == null)
         {
             return false;
@@ -69,8 +71,11 @@ public final class OtpManager
 
         byte[] secret = ServerIdentity.unseal(Base64Url.decode(stored), additionalData(accountUuid));
         long step = Totp.match(secret, code, System.currentTimeMillis() / 1000L);
-        return step >= 0 && DatabaseConnection.update("UPDATE authentication_factors SET last_used_step=? WHERE account_uuid=? AND type='otp' AND last_used_step < ?",
-                step, accountUuid.toString(), step) == 1;
+        return step >= 0 && DatabaseConnection.update("""
+                UPDATE authentication_factors
+                SET last_used_step=?
+                WHERE account_uuid=? AND type='otp' AND last_used_step < ?
+                """, step, accountUuid, step) == 1;
     }
 
     /**
@@ -80,7 +85,7 @@ public final class OtpManager
      */
     public static void deleteSecret(UUID accountUuid)
     {
-        DatabaseConnection.update("DELETE FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid.toString());
+        DatabaseConnection.update("DELETE FROM authentication_factors WHERE account_uuid=? AND type='otp'", accountUuid);
     }
 
     /**
