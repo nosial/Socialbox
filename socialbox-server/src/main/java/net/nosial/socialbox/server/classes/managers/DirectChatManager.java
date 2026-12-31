@@ -260,7 +260,7 @@ public final class DirectChatManager
         {
             requireUnique(account.uuid(), chatUuid, sender, aliasKey);
             if(aliasKey != null && DatabaseConnection.count("SELECT COUNT(*) FROM direct_chats WHERE account_uuid=? AND peer=? AND alias_key IS NOT NULL",
-                    account.uuid().toString(), sender.toString()) >= Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_BOT_ALIASES))
+                    account.uuid(), sender) >= Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_BOT_ALIASES))
             {
                 throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The bot has as many alias chats with the account as this server allows");
             }
@@ -283,9 +283,12 @@ public final class DirectChatManager
      */
     private static void requireUnique(UUID accountUuid, UUID chatUuid, PeerAddress peer, String aliasKey)
     {
-        UUID existing = DatabaseConnection.queryOne("SELECT chat_uuid FROM direct_chats WHERE account_uuid=? AND peer=? AND " +
-                (aliasKey == null ? "alias_key IS NULL" : "alias_key=?") + " ORDER BY created LIMIT 1", resultSet -> DatabaseConnection.uuid(resultSet,
-                "chat_uuid"), aliasKey == null ? new Object[]{accountUuid.toString(), peer.toString()} : new Object[]{accountUuid.toString(), peer.toString(), aliasKey});
+        UUID existing = DatabaseConnection.queryOne("""
+                SELECT chat_uuid
+                FROM direct_chats
+                WHERE account_uuid=? AND peer=? AND alias_key<=>?
+                ORDER BY created LIMIT 1
+                """, resultSet -> DatabaseConnection.uuid(resultSet, "chat_uuid"), accountUuid, peer, aliasKey);
         if(existing != null && !existing.equals(chatUuid))
         {
             throw new SocialboxException(StandardError.CONFLICT, "A chat with the peer is registered already", Map.of("chat_uuid", existing.toString()));
@@ -300,7 +303,7 @@ public final class DirectChatManager
      */
     private static void requireRoom(UUID accountUuid)
     {
-        if(DatabaseConnection.count("SELECT COUNT(*) FROM direct_chats WHERE account_uuid=?", accountUuid.toString()) >=
+        if(DatabaseConnection.count("SELECT COUNT(*) FROM direct_chats WHERE account_uuid=?", accountUuid) >=
                 Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_DIRECT))
         {
             throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The account has as many direct chats as this server allows");
@@ -320,8 +323,8 @@ public final class DirectChatManager
      */
     private static void register(UUID accountUuid, UUID chatUuid, PeerAddress peer, String aliasKey, boolean roomChecked)
     {
-        String existing = DatabaseConnection.queryOne("SELECT peer FROM direct_chats WHERE account_uuid=? AND chat_uuid=?", resultSet ->
-                resultSet.getString("peer"), accountUuid.toString(), chatUuid);
+        String existing = DatabaseConnection.queryOne("SELECT peer FROM direct_chats WHERE account_uuid=? AND chat_uuid=?",
+                resultSet -> resultSet.getString("peer"), accountUuid, chatUuid);
         if(existing != null)
         {
             if(!existing.equals(peer.toString()))
@@ -337,8 +340,10 @@ public final class DirectChatManager
             requireRoom(accountUuid);
         }
 
-        DatabaseConnection.update("INSERT IGNORE INTO direct_chats (account_uuid, chat_uuid, peer, alias_key, created) VALUES (?, ?, ?, ?, ?)",
-                accountUuid.toString(), chatUuid, peer.toString(), aliasKey, System.currentTimeMillis());
+        DatabaseConnection.update("""
+                INSERT IGNORE INTO direct_chats (account_uuid, chat_uuid, peer, alias_key, created)
+                VALUES (?, ?, ?, ?, ?)
+                """, accountUuid, chatUuid, peer, aliasKey, System.currentTimeMillis());
     }
 
     /**
@@ -350,7 +355,7 @@ public final class DirectChatManager
      */
     public static boolean close(UUID accountUuid, UUID chatUuid)
     {
-        return DatabaseConnection.update("DELETE FROM direct_chats WHERE account_uuid=? AND chat_uuid=?", accountUuid.toString(), chatUuid) > 0;
+        return DatabaseConnection.update("DELETE FROM direct_chats WHERE account_uuid=? AND chat_uuid=?", accountUuid, chatUuid) > 0;
     }
 
     /**
@@ -361,9 +366,14 @@ public final class DirectChatManager
      */
     public static List<DirectChatInfo> list(UUID accountUuid)
     {
-        return DatabaseConnection.query("SELECT chat_uuid, peer, created FROM direct_chats WHERE account_uuid=? ORDER BY created", resultSet ->
+        return DatabaseConnection.query("""
+                SELECT chat_uuid, peer, created
+                FROM direct_chats
+                WHERE account_uuid=?
+                ORDER BY created
+                """, resultSet ->
                 new DirectChatInfo(DatabaseConnection.uuid(resultSet, "chat_uuid"), PeerAddress.parse(resultSet.getString("peer")), resultSet.getLong("created")),
-                accountUuid.toString());
+                accountUuid);
     }
 
     /**
@@ -375,8 +385,8 @@ public final class DirectChatManager
      */
     public static PeerAddress peerOf(UUID accountUuid, UUID chatUuid)
     {
-        String peer = DatabaseConnection.queryOne("SELECT peer FROM direct_chats WHERE account_uuid=? AND chat_uuid=?", resultSet -> resultSet.getString("peer"),
-                accountUuid.toString(), chatUuid);
+        String peer = DatabaseConnection.queryOne("SELECT peer FROM direct_chats WHERE account_uuid=? AND chat_uuid=?",
+                resultSet -> resultSet.getString("peer"), accountUuid, chatUuid);
         return peer == null ? null : PeerAddress.parse(peer);
     }
 
