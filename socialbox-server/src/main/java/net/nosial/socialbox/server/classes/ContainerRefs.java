@@ -26,6 +26,7 @@ import net.nosial.socialbox.server.SocialboxServer;
 import net.nosial.socialbox.server.classes.managers.BoardManager;
 import net.nosial.socialbox.server.classes.managers.ChatManager;
 import net.nosial.socialbox.server.classes.managers.FileManager;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ContainerType;
 import net.nosial.socialbox.server.interfaces.FileContainerProviderInterface;
 import org.slf4j.Logger;
@@ -87,8 +88,7 @@ public final class ContainerRefs
         List<UUID> dropped = before.stream().filter(file -> !now.contains(file)).toList();
         if(!dropped.isEmpty())
         {
-            DatabaseConnection.update("DELETE FROM container_refs WHERE container=? AND item_uuid=? AND file_uuid IN (" + DatabaseConnection.placeholders(dropped.size()) + ")",
-                    DatabaseConnection.parameters(List.of(container, item), dropped));
+            DatabaseConnection.update("DELETE FROM container_refs WHERE container=? AND item_uuid=? AND file_uuid IN (?)", container, item, dropped);
             deleteLater(container, dropped);
         }
 
@@ -114,8 +114,7 @@ public final class ContainerRefs
         List<UUID> files = filesOf(container, items);
         if(!files.isEmpty())
         {
-            DatabaseConnection.update("DELETE FROM container_refs WHERE container=? AND item_uuid IN (" + DatabaseConnection.placeholders(items.size()) + ")",
-                    DatabaseConnection.parameters(List.of(container), items));
+            DatabaseConnection.update("DELETE FROM container_refs WHERE container=? AND item_uuid IN (?)", container, items);
             deleteLater(container, files);
         }
     }
@@ -125,9 +124,8 @@ public final class ContainerRefs
      */
     private static List<UUID> filesOf(String container, Collection<UUID> items)
     {
-        return DatabaseConnection.query("SELECT DISTINCT file_uuid FROM container_refs WHERE container=? AND item_uuid IN (" +
-                DatabaseConnection.placeholders(items.size()) + ")", resultSet -> DatabaseConnection.uuid(resultSet, "file_uuid"),
-                DatabaseConnection.parameters(List.of(container), items));
+        return DatabaseConnection.query("SELECT DISTINCT file_uuid FROM container_refs WHERE container=? AND item_uuid IN (?)",
+                resultSet -> DatabaseConnection.uuid(resultSet, "file_uuid"), container, items);
     }
 
     /**
@@ -156,8 +154,8 @@ public final class ContainerRefs
             return null;
         }
 
-        return DatabaseConnection.query("SELECT item_uuid FROM container_refs WHERE container=? AND file_uuid=? LIMIT 10", resultSet ->
-                DatabaseConnection.uuid(resultSet, "item_uuid"), container, file);
+        return DatabaseConnection.query("SELECT item_uuid FROM container_refs WHERE container=? AND file_uuid=? LIMIT 10",
+                resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), container, file);
     }
 
     /**
@@ -170,8 +168,11 @@ public final class ContainerRefs
      */
     public static long countUnattached(String container, PeerAddress owner, UUID session)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM files f WHERE f.container=? AND f.status<>? AND f." + (owner == null ? "owner_session" : "owner_address") +
-                "=? AND " + UNREFERENCED, container, FileStatus.DELETED.getName(), (owner == null ? session : owner).toString());
+        return owner == null ?
+                DatabaseConnection.count("SELECT COUNT(*) FROM files f WHERE f.container=? AND f.status<>? AND f.owner_session=? AND " + UNREFERENCED,
+                        container, FileStatus.DELETED.getName(), session) :
+                DatabaseConnection.count("SELECT COUNT(*) FROM files f WHERE f.container=? AND f.status<>? AND f.owner_address=? AND " + UNREFERENCED,
+                        container, FileStatus.DELETED.getName(), owner);
     }
 
     /**
@@ -182,8 +183,11 @@ public final class ContainerRefs
      */
     public static long unattachedBytes(String container)
     {
-        return DatabaseConnection.count("SELECT IFNULL(SUM(f.sealed_size), 0) FROM files f WHERE f.container=? AND f.status<>? AND f.owner_account_uuid IS NULL AND " +
-                UNREFERENCED, container, FileStatus.DELETED.getName());
+        return DatabaseConnection.count("""
+                SELECT IFNULL(SUM(f.sealed_size), 0)
+                FROM files f
+                WHERE f.container=? AND f.status<>? AND f.owner_account_uuid IS NULL AND %s
+                """.formatted(UNREFERENCED), container, FileStatus.DELETED.getName());
     }
 
     /**
@@ -194,8 +198,12 @@ public final class ContainerRefs
     public static int sweep()
     {
         long after = sweepAfter;
-        List<Object[]> candidates = DatabaseConnection.query("SELECT f.file_uuid, f.container, f.completed FROM files f WHERE f.container IS NOT NULL AND f.status=? " +
-                        "AND f.completed>? AND f.completed<? AND " + UNREFERENCED + " ORDER BY f.completed LIMIT 1000",
+        List<Object[]> candidates = DatabaseConnection.query("""
+                SELECT f.file_uuid, f.container, f.completed
+                FROM files f
+                WHERE f.container IS NOT NULL AND f.status=? AND f.completed>? AND f.completed<? AND %s
+                ORDER BY f.completed LIMIT 1000
+                """.formatted(UNREFERENCED),
                 resultSet -> new Object[]{DatabaseConnection.uuid(resultSet, "file_uuid"), resultSet.getString("container"), resultSet.getLong("completed")},
                 FileStatus.COMPLETE.getName(), Math.max(0, after), System.currentTimeMillis() - ORPHAN_AGE);
         sweepAfter = candidates.size() < 1000 ? 0 : (long) candidates.getLast()[2];
@@ -222,10 +230,13 @@ public final class ContainerRefs
      */
     public static List<UUID> unreferenced(UUID accountUuid, long completedBefore)
     {
-        return DatabaseConnection.query("SELECT f.file_uuid, f.container FROM files f WHERE f.owner_account_uuid=? AND f.container IS NOT NULL AND f.status=? AND " +
-                        "f.completed>0 AND f.completed<? AND " + UNREFERENCED + " LIMIT 1000",
-                resultSet -> isCounted(resultSet.getString("container")) ? DatabaseConnection.uuid(resultSet, "file_uuid") : null,
-                accountUuid.toString(), FileStatus.COMPLETE.getName(), completedBefore).stream().filter(Objects::nonNull).toList();
+        return DatabaseConnection.query("""
+                SELECT f.file_uuid, f.container
+                FROM files f
+                WHERE f.owner_account_uuid=? AND f.container IS NOT NULL AND f.status=? AND f.completed>0 AND f.completed<? AND %s
+                LIMIT 1000
+                """.formatted(UNREFERENCED), resultSet -> isCounted(resultSet.getString("container")) ? DatabaseConnection.uuid(resultSet, "file_uuid") : null,
+                accountUuid, FileStatus.COMPLETE.getName(), completedBefore).stream().filter(Objects::nonNull).toList();
     }
 
     /**
@@ -253,7 +264,8 @@ public final class ContainerRefs
     {
         if(container != null && isCounted(container))
         {
-            String table = ContainerName.isPrivateSpace(container) ? "spaces" : ContainerName.typeOf(container) == ContainerType.BOARD ? "boards" : "chats";
+            DatabaseTable table = ContainerName.isPrivateSpace(container) ? DatabaseTable.SPACES :
+                    ContainerName.typeOf(container) == ContainerType.BOARD ? DatabaseTable.BOARDS : DatabaseTable.CHATS;
             return DatabaseConnection.withRowLock(table, "address", container, work);
         }
 
@@ -291,9 +303,13 @@ public final class ContainerRefs
         }
 
         Map<String, Long> held = new HashMap<>();
-        DatabaseConnection.query("SELECT f.owner_address, SUM(f.sealed_size) AS bytes FROM files f WHERE f.container=? AND f.status=? AND f.owner_account_uuid IS NULL " +
-                "AND f.owner_address IS NOT NULL AND " + REFERENCED + " GROUP BY f.owner_address", resultSet ->
-                held.put(resultSet.getString("owner_address"), resultSet.getLong("bytes")), container, FileStatus.COMPLETE.getName());
+        DatabaseConnection.query("""
+                SELECT f.owner_address, SUM(f.sealed_size) AS bytes
+                FROM files f
+                WHERE f.container=? AND f.status=? AND f.owner_account_uuid IS NULL AND f.owner_address IS NOT NULL AND %s
+                GROUP BY f.owner_address
+                """.formatted(REFERENCED), resultSet -> held.put(resultSet.getString("owner_address"), resultSet.getLong("bytes")), container,
+                FileStatus.COMPLETE.getName());
         held.merge(uploader.toString(), upcoming, Long::sum);
         long needed = held.values().stream().mapToLong(Long::longValue).sum() - capacity;
         if(needed <= 0)
@@ -326,9 +342,13 @@ public final class ContainerRefs
     {
         Map<UUID, Long> files = new LinkedHashMap<>();
         Set<UUID> kept = new HashSet<>();
-        DatabaseConnection.query("SELECT f.file_uuid, f.sealed_size, r.item_uuid FROM files f JOIN container_refs r ON r.container=f.container AND " +
-                        "r.file_uuid=f.file_uuid WHERE f.container=? AND f.owner_address=? AND f.status=? AND f.owner_account_uuid IS NULL AND f.completed<? " +
-                        "ORDER BY f.completed, f.file_uuid LIMIT 1000", resultSet ->
+        DatabaseConnection.query("""
+                SELECT f.file_uuid, f.sealed_size, r.item_uuid
+                FROM files f
+                JOIN container_refs r ON r.container=f.container AND r.file_uuid=f.file_uuid
+                WHERE f.container=? AND f.owner_address=? AND f.status=? AND f.owner_account_uuid IS NULL AND f.completed<?
+                ORDER BY f.completed, f.file_uuid LIMIT 1000
+                """, resultSet ->
                 {
                     UUID file = DatabaseConnection.uuid(resultSet, "file_uuid");
                     files.put(file, resultSet.getLong("sealed_size"));
