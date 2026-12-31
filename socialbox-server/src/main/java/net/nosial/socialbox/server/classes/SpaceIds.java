@@ -15,6 +15,7 @@
 package net.nosial.socialbox.server.classes;
 
 import com.github.benmanes.caffeine.cache.Cache;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 
 public final class SpaceIds
 {
@@ -24,11 +25,11 @@ public final class SpaceIds
     /**
      * Returns a space's id.
      *
-     * @param table The space's table ({@code boards}, {@code chats} or {@code spaces}); never user input.
+     * @param table The space's table, one of boards, chats and spaces.
      * @param address The space's address.
      * @return The id, {@link #NONE} if the space does not exist.
      */
-    public static long of(String table, Object address)
+    public static long of(DatabaseTable table, Object address)
     {
         String key = table + ":" + address;
         Long cached = IDS.getIfPresent(key);
@@ -37,7 +38,7 @@ public final class SpaceIds
             return cached;
         }
 
-        Long id = DatabaseConnection.queryOne("SELECT id FROM " + table + " WHERE address=?", resultSet -> resultSet.getLong(1), address.toString());
+        Long id = DatabaseConnection.queryOne("SELECT id FROM " + table.getTableName() + " WHERE address=?", resultSet -> resultSet.getLong(1), address);
         if(id == null)
         {
             return NONE;
@@ -53,7 +54,7 @@ public final class SpaceIds
      * @param table The space's table.
      * @param address The space's address.
      */
-    public static void forget(String table, Object address)
+    public static void forget(DatabaseTable table, Object address)
     {
         DatabaseConnection.afterCommit(() -> IDS.invalidate(table + ":" + address));
     }
