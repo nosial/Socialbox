@@ -130,8 +130,11 @@ public final class PictureManager
 
             Picture picture = Pictures.describe(image, null);
             set(subject, picture, image);
-            DatabaseConnection.query("SELECT subject FROM (SELECT subject, SUM(size) OVER (ORDER BY updated DESC, subject) AS total FROM pictures " +
-                    "WHERE subject LIKE ?) AS kept WHERE total > ?", resultSet -> resultSet.getString("subject"), aliasPattern(bot.toString()),
+            DatabaseConnection.query("""
+                    SELECT subject
+                    FROM (SELECT subject, SUM(size) OVER (ORDER BY updated DESC, subject) AS total FROM pictures WHERE subject LIKE ?) AS kept
+                    WHERE total > ?
+                    """, resultSet -> resultSet.getString("subject"), aliasPattern(bot.toString()),
                     Configuration.getLimitsConfiguration().get(ServerLimit.BOTS_MAX_PICTURE_BYTES)).forEach(PictureManager::clear);
             return picture;
         });
@@ -145,8 +148,8 @@ public final class PictureManager
      */
     public static long[] aliasUsage(PeerAddress bot)
     {
-        return DatabaseConnection.queryOne("SELECT COUNT(*) AS pictures, IFNULL(SUM(size), 0) AS bytes FROM pictures WHERE subject LIKE ?", resultSet ->
-                new long[]{resultSet.getLong("pictures"), resultSet.getLong("bytes")}, aliasPattern(bot.toString()));
+        return DatabaseConnection.queryOne("SELECT COUNT(*) AS pictures, IFNULL(SUM(size), 0) AS bytes FROM pictures WHERE subject LIKE ?",
+                resultSet -> new long[]{resultSet.getLong("pictures"), resultSet.getLong("bytes")}, aliasPattern(bot.toString()));
     }
 
     /**
@@ -274,9 +277,12 @@ public final class PictureManager
                 throw new SocialboxException(StandardError.CONFLICT, "A new picture has a new identifier");
             }
 
-            DatabaseConnection.update("INSERT INTO pictures (subject, picture_uuid, hash, image, size, updated) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                            "picture_uuid=VALUES(picture_uuid), hash=VALUES(hash), image=VALUES(image), size=VALUES(size), updated=VALUES(updated)", subject, pictureUuid, hash, image,
-                    image.length, System.currentTimeMillis());
+            DatabaseConnection.update("""
+                    INSERT INTO pictures (subject, picture_uuid, hash, image, size, updated)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE picture_uuid=VALUES(picture_uuid), hash=VALUES(hash), image=VALUES(image), size=VALUES(size),
+                        updated=VALUES(updated)
+                    """, subject, pictureUuid, hash, image, image.length, System.currentTimeMillis());
             DatabaseConnection.afterCommit(() -> forget(subject));
         });
     }
@@ -367,9 +373,10 @@ public final class PictureManager
         {
             long changes = CHANGES.get();
             List<String> read = List.copyOf(missing);
-            List<Object[]> rows = DatabaseConnection.query("SELECT subject, picture_uuid, hash, size FROM pictures WHERE hash IS NOT NULL AND subject IN (" +
-                    DatabaseConnection.placeholders(missing.size()) + ")", resultSet -> new Object[]{resultSet.getString("subject"),
-                    new Picture(DatabaseConnection.uuid(resultSet, "picture_uuid"), resultSet.getBytes("hash"), resultSet.getLong("size"), null)}, missing.toArray());
+            List<Object[]> rows = DatabaseConnection.query("SELECT subject, picture_uuid, hash, size FROM pictures WHERE hash IS NOT NULL AND subject IN (?)",
+                    resultSet ->
+                    new Object[]{resultSet.getString("subject"), new Picture(DatabaseConnection.uuid(resultSet, "picture_uuid"), resultSet.getBytes("hash"),
+                            resultSet.getLong("size"), null)}, missing);
             for(Object[] row : rows)
             {
                 Picture picture = (Picture) row[1];
