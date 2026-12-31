@@ -69,6 +69,7 @@ import net.nosial.socialbox.server.classes.SpaceReads;
 import net.nosial.socialbox.server.classes.Spaces;
 import net.nosial.socialbox.server.classes.UpdateHub;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.SessionRow;
 import org.slf4j.Logger;
@@ -205,8 +206,13 @@ public final class ChatManager
      */
     public static List<String> joinedChats(PeerAddress account, int limit)
     {
-        return DatabaseConnection.query("SELECT c.address FROM chat_members m JOIN chats c ON c.id=m.chat_id WHERE m.address=? ORDER BY m.joined DESC LIMIT ?",
-                resultSet -> resultSet.getString("address"), account.toString(), limit);
+        return DatabaseConnection.query("""
+                SELECT c.address
+                FROM chat_members m
+                JOIN chats c ON c.id=m.chat_id
+                WHERE m.address=?
+                ORDER BY m.joined DESC LIMIT ?
+                """, resultSet -> resultSet.getString("address"), account, limit);
     }
 
     /**
@@ -223,8 +229,8 @@ public final class ChatManager
             return false;
         }
 
-        return ROSTER.get(chat + "|" + account, key -> DatabaseConnection.count("SELECT COUNT(*) FROM chat_members WHERE chat_id=? AND address=?",
-                SpaceIds.of("chats", chat), account.toString()) > 0);
+        return ROSTER.get(chat + "|" + account, key -> DatabaseConnection.count("SELECT COUNT(*) FROM chat_members WHERE chat_id=? AND address=?", id(chat),
+                account) > 0);
     }
 
     /**
@@ -247,8 +253,8 @@ public final class ChatManager
      */
     private static Long joinedAt(ChatAddress chat, PeerAddress account)
     {
-        return DatabaseConnection.queryOne("SELECT joined FROM chat_members WHERE chat_id=? AND address=?", resultSet -> resultSet.getLong("joined"),
-                SpaceIds.of("chats", chat), account.toString());
+        return DatabaseConnection.queryOne("SELECT joined FROM chat_members WHERE chat_id=? AND address=?", resultSet -> resultSet.getLong("joined"), id(chat),
+                account);
     }
 
     /**
@@ -323,22 +329,22 @@ public final class ChatManager
             long now = System.currentTimeMillis();
             DatabaseConnection.transaction(() ->
             {
-                int inserted = DatabaseConnection.update("INSERT IGNORE INTO chats (id, address, name, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?)", chat.toString(), chat.name(),
-                        now);
+                int inserted = DatabaseConnection.update("INSERT IGNORE INTO chats (id, address, name, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?)",
+                        chat, chat.name(), now);
                 if(inserted == 0)
                 {
                     throw new SocialboxException(StandardError.NAME_TAKEN, Spaces.ERROR_NAME_TAKEN);
                 }
 
                 store(chat, created, List.of(entry));
-                DatabaseConnection.update("INSERT INTO chat_members (chat_id, address, joined) VALUES (?, ?, ?)", SpaceIds.of("chats", chat), entry.actor().toString(), now);
-                DatabaseConnection.update("UPDATE chats SET members=1 WHERE address=?", chat.toString());
+                DatabaseConnection.update("INSERT INTO chat_members (chat_id, address, joined) VALUES (?, ?, ?)", id(chat), entry.actor(), now);
+                DatabaseConnection.update("UPDATE chats SET members=1 WHERE address=?", chat);
             });
             return null;
         }));
 
         ROSTER.put(chat + "|" + entry.actor(), true);
-        SpaceSigners.record(SpaceIds.of("chats", chat), session);
+        SpaceSigners.record(id(chat), session);
         return info(chat);
     }
 
@@ -359,7 +365,7 @@ public final class ChatManager
         SpacePictures.verifyNew(chat.toString(), before, session.getAddress(), entries.stream().filter(entry -> entry.type() == ChatEntryType.SETTINGS)
                 .map(ChatEntry::settings).filter(Objects::nonNull).toList(), picture);
 
-        Supplier<ChatState> change = () -> DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        Supplier<ChatState> change = () -> DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             ChatState state = current(chat);
             for(ChatEntry entry : entries)
@@ -431,7 +437,7 @@ public final class ChatManager
             return state;
         });
         ChatState result = entries.stream().anyMatch(entry -> entry.type() == ChatEntryType.TRANSFER) ? Spaces.claimOwnership(change) : change.get();
-        SpaceSigners.record(SpaceIds.of("chats", chat), session);
+        SpaceSigners.record(id(chat), session);
 
         SocialboxServer.EXECUTOR.execute(() -> entries.forEach(entry -> notifyEntry(chat, entry, result)));
         entries.forEach(entry -> JoinRequests.resolved(chat, switch(entry.type())
@@ -458,8 +464,8 @@ public final class ChatManager
      */
     public static List<ChatEntry> getLog(ChatAddress chat, long after, int limit)
     {
-        return DatabaseConnection.query("SELECT entry FROM space_log WHERE space_id=? AND seq>? ORDER BY seq LIMIT ?", resultSet ->
-                Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class), SpaceIds.of("chats", chat), after, limit);
+        return DatabaseConnection.query("SELECT entry FROM space_log WHERE space_id=? AND seq>? ORDER BY seq LIMIT ?",
+                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class), id(chat), after, limit);
     }
 
     /**
@@ -476,7 +482,7 @@ public final class ChatManager
         long modseq = nextModseq(chat, entries.size());
         for(ChatEntry entry : entries)
         {
-            DatabaseConnection.update("INSERT INTO space_log (space_id, seq, entry, modseq) VALUES (?, ?, ?, ?)", SpaceIds.of("chats", chat), entry.seq(),
+            DatabaseConnection.update("INSERT INTO space_log (space_id, seq, entry, modseq) VALUES (?, ?, ?, ?)", id(chat), entry.seq(),
                     Codec.encode(Encoding.MSGPACK, entry), ++modseq);
             if(ChatServiceMessage.isMadeBy(entry.type()))
             {
@@ -486,15 +492,15 @@ public final class ChatManager
             if(entry.messageUuid() != null)
             {
                 // Pins and removals change how the message is served
-                DatabaseConnection.update("UPDATE chat_messages SET modseq=? WHERE chat_id=? AND message_uuid=?", modseq, SpaceIds.of("chats", chat), entry.messageUuid());
+                setMessageModseq(chat, entry.messageUuid(), modseq);
             }
         }
 
         ChatSettings settings = state.getSettings();
         DatabaseConnection.update("UPDATE chats SET settings=?, owner=?, log_seq=?, log_hash=?, admins=?, listed=? WHERE address=?",
                 // A deleted chat has no owner here, so it no longer counts toward chats_max_owned
-                Codec.encode(Encoding.MSGPACK, settings), state.getOwner() == null || state.isDeleted() ? null : state.getOwner().toString(), state.getSeq(), state.getHash(),
-                state.getAdmins().size(), settings.listed() && !state.isDeleted(), chat.toString());
+                Codec.encode(Encoding.MSGPACK, settings), state.isDeleted() ? null : state.getOwner(), state.getSeq(), state.getHash(),
+                state.getAdmins().size(), settings.listed() && !state.isDeleted(), chat);
     }
 
     /**
@@ -513,9 +519,11 @@ public final class ChatManager
         byte[] encoded = Codec.encode(Encoding.MSGPACK, service);
         long size = roster ? 0 : encoded.length + 256L;
         long seq = counters(chat)[0] + 1;
-        DatabaseConnection.update("INSERT INTO chat_messages (chat_id, seq, author, service, roster, size, modseq, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                SpaceIds.of("chats", chat), seq, actor.toString(), encoded, roster, size, modseq, time);
-        DatabaseConnection.update("UPDATE chats SET seq=?, bytes=bytes+? WHERE address=?", seq, size, chat.toString());
+        DatabaseConnection.update("""
+                INSERT INTO chat_messages (chat_id, seq, author, service, roster, size, modseq, created)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, id(chat), seq, actor, encoded, roster, size, modseq, time);
+        DatabaseConnection.update("UPDATE chats SET seq=?, bytes=bytes+? WHERE address=?", seq, size, chat);
     }
 
     /**
@@ -527,7 +535,7 @@ public final class ChatManager
      */
     public static void storeRoster(ChatAddress chat, List<ChatRosterChange> changes)
     {
-        DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             ChatState state = current(chat);
             if(state == null || state.isDeleted())
@@ -538,11 +546,15 @@ public final class ChatManager
             long modseq = nextModseq(chat, 1) + 1;
             ChatRosterBatch batch = ChatRosterBatch.create(chat, modseq, changes, ServerIdentity.getHostKeyPair());
             storeService(chat, new ChatService(null, batch), PeerAddress.host(ServerIdentity.getDomain()), true, modseq, batch.time());
-            Long last = DatabaseConnection.queryOne("SELECT seq FROM chat_messages WHERE chat_id=? AND roster=1 ORDER BY seq DESC LIMIT 1 OFFSET ?",
-                    resultSet -> resultSet.getLong("seq"), SpaceIds.of("chats", chat), Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_ROSTER_MAX_BATCHES));
+            Long last = DatabaseConnection.queryOne("""
+                    SELECT seq
+                    FROM chat_messages
+                    WHERE chat_id=? AND roster=1
+                    ORDER BY seq DESC LIMIT 1 OFFSET ?
+                    """, resultSet -> resultSet.getLong("seq"), id(chat), Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_ROSTER_MAX_BATCHES));
             if(last != null)
             {
-                DatabaseConnection.update("DELETE FROM chat_messages WHERE chat_id=? AND roster=1 AND seq<=?", SpaceIds.of("chats", chat), last);
+                DatabaseConnection.update("DELETE FROM chat_messages WHERE chat_id=? AND roster=1 AND seq<=?", id(chat), last);
                 DatabaseConnection.afterCommit(() -> SpaceReads.forget(chat.toString(), TAIL_READ));
             }
 
@@ -562,7 +574,7 @@ public final class ChatManager
         PeerAddress account = requireRosterChange(session, change, ChatRosterEventType.JOIN);
         ChatAddress chat = change.chat();
         Spaces.requireCurrentHolder(require(chat), session);
-        DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             // Checked under the lock, so a ban committed meanwhile cannot leave the account on the roster
             String refusal = ChatRules.checkJoinRoster(require(chat), account);
@@ -578,7 +590,7 @@ public final class ChatManager
 
             return null;
         });
-        SpaceSigners.record(SpaceIds.of("chats", chat), session);
+        SpaceSigners.record(id(chat), session);
         JoinRequests.resolved(chat, account);
         return info(chat);
     }
@@ -620,11 +632,11 @@ public final class ChatManager
      */
     private static boolean joinRoster(ChatAddress chat, PeerAddress account)
     {
-        boolean added = DatabaseConnection.update("INSERT IGNORE INTO chat_members (chat_id, address, joined) VALUES (?, ?, ?)", SpaceIds.of("chats", chat),
-                account.toString(), System.currentTimeMillis()) > 0;
+        boolean added = DatabaseConnection.update("INSERT IGNORE INTO chat_members (chat_id, address, joined) VALUES (?, ?, ?)", id(chat), account,
+                System.currentTimeMillis()) > 0;
         if(added)
         {
-            DatabaseConnection.update("UPDATE chats SET members=members+1 WHERE address=?", chat.toString());
+            DatabaseConnection.update("UPDATE chats SET members=members+1 WHERE address=?", chat);
         }
 
         DatabaseConnection.afterCommit(() -> ROSTER.put(chat + "|" + account, true));
@@ -647,7 +659,7 @@ public final class ChatManager
             throw new SocialboxException(StandardError.FORBIDDEN, "The owner hands the chat on before leaving");
         }
 
-        DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             if(leaveRoster(chat, account))
             {
@@ -656,7 +668,7 @@ public final class ChatManager
 
             return null;
         });
-        SpaceSigners.record(SpaceIds.of("chats", chat), session);
+        SpaceSigners.record(id(chat), session);
         return info(chat);
     }
 
@@ -671,10 +683,10 @@ public final class ChatManager
      */
     private static boolean leaveRoster(ChatAddress chat, PeerAddress account)
     {
-        boolean removed = DatabaseConnection.update("DELETE FROM chat_members WHERE chat_id=? AND address=?", SpaceIds.of("chats", chat), account.toString()) > 0;
+        boolean removed = DatabaseConnection.update("DELETE FROM chat_members WHERE chat_id=? AND address=?", id(chat), account) > 0;
         if(removed)
         {
-            DatabaseConnection.update("UPDATE chats SET members=GREATEST(0, members-1) WHERE address=?", chat.toString());
+            DatabaseConnection.update("UPDATE chats SET members=GREATEST(0, members-1) WHERE address=?", chat);
         }
 
         DatabaseConnection.afterCommit(() -> ROSTER.put(chat + "|" + account, false));
@@ -764,7 +776,7 @@ public final class ChatManager
         }
 
         UUID shown = message.type() == ChatMessageType.MESSAGE ? message.messageUuid() : message.targetUuid();
-        boolean stored = DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        boolean stored = DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             // Decided again under the lock, because a ban, deletion or takedown may have come in between
             requireAllowed(current(chat), message, decoded, isJoined(chat, message.author()));
@@ -775,7 +787,7 @@ public final class ChatManager
             return view(getRow(chat, shown), state, session.getAddress());
         }
 
-        SpaceSigners.record(SpaceIds.of("chats", chat), session);
+        SpaceSigners.record(id(chat), session);
         Row row = getRow(chat, shown);
         if(message.type() == ChatMessageType.MESSAGE)
         {
@@ -818,10 +830,12 @@ public final class ChatManager
                 long seq = counters[0] + 1;
                 long modseq = counters[1] + 1;
                 int size = encoded.length + 256;
-                DatabaseConnection.update("INSERT INTO chat_messages (chat_id, seq, message_uuid, author, message, content, size, modseq, created) VALUES " +
-                                "(?, ?, ?, ?, ?, ?, ?, ?, ?)", SpaceIds.of("chats", chat), seq, message.messageUuid(), message.author().toString(),
-                        Codec.encode(Encoding.MSGPACK, message), encoded, size, modseq, message.time());
-                DatabaseConnection.update("UPDATE chats SET seq=?, modseq=?, bytes=bytes+? WHERE address=?", seq, modseq, size, chat.toString());
+                DatabaseConnection.update("""
+                        INSERT INTO chat_messages (chat_id, seq, message_uuid, author, message, content, size, modseq, created)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """, id(chat), seq, message.messageUuid(), message.author(), Codec.encode(Encoding.MSGPACK, message), encoded, size, modseq,
+                        message.time());
+                DatabaseConnection.update("UPDATE chats SET seq=?, modseq=?, bytes=bytes+? WHERE address=?", seq, modseq, size, chat);
                 UpdateHub.changedAfterCommit(chat.toString());
                 ContainerRefs.attach(chat.container(), message.messageUuid(), Spaces.fileUuids(chat, content == null ? null : content.files()), message.author());
             }
@@ -835,43 +849,44 @@ public final class ChatManager
 
                 long modseq = counters(chat)[1] + 1;
                 DatabaseConnection.update("UPDATE chat_messages SET content=?, edit=?, modseq=? WHERE chat_id=? AND message_uuid=?", encoded,
-                        Codec.encode(Encoding.MSGPACK, message), modseq, SpaceIds.of("chats", chat), message.targetUuid());
-                DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", modseq, chat.toString());
-                UpdateHub.changedAfterCommit(chat.toString());
+                        Codec.encode(Encoding.MSGPACK, message), modseq, id(chat), message.targetUuid());
+                setModseq(chat, modseq);
                 ContainerRefs.attach(chat.container(), message.targetUuid(), Spaces.fileUuids(chat, content == null ? null : content.files()), message.author());
             }
             case DELETE ->
             {
                 long modseq = counters(chat)[1] + 1;
-                long size = DatabaseConnection.queryOne("SELECT size FROM chat_messages WHERE chat_id=? AND message_uuid=?", resultSet -> resultSet.getLong("size"),
-                        SpaceIds.of("chats", chat), message.targetUuid());
-                DatabaseConnection.update("UPDATE chat_messages SET content=NULL, edit=?, deleted=1, size=?, modseq=? WHERE chat_id=? AND message_uuid=?",
-                        Codec.encode(Encoding.MSGPACK, message), Math.min(size, 256), modseq, SpaceIds.of("chats", chat), message.targetUuid());
+                long size = getMessageSize(chat, message.targetUuid());
+                DatabaseConnection.update("""
+                        UPDATE chat_messages
+                        SET content=NULL, edit=?, deleted=1, size=?, modseq=?
+                        WHERE chat_id=? AND message_uuid=?
+                        """, Codec.encode(Encoding.MSGPACK, message), Math.min(size, 256), modseq, id(chat), message.targetUuid());
                 releaseBytes(chat.toString(), Math.max(0, size - 256));
                 ContainerRefs.release(chat.container(), List.of(message.targetUuid()));
-                DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid=?", SpaceIds.of("chats", chat), message.targetUuid());
-                DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", modseq, chat.toString());
-                UpdateHub.changedAfterCommit(chat.toString());
+                deleteReactions(chat, List.of(message.targetUuid()));
+                setModseq(chat, modseq);
             }
             case REACTION ->
             {
                 String reaction = content == null ? null : content.reaction();
                 if(reaction == null || reaction.isEmpty())
                 {
-                    DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid=? AND reactor=?", SpaceIds.of("chats", chat), message.targetUuid(),
-                            message.author().toString());
+                    DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid=? AND reactor=?", id(chat), message.targetUuid(),
+                            message.author());
                 }
                 else
                 {
-                    DatabaseConnection.update("INSERT INTO chat_reactions (chat_id, message_uuid, reactor, reaction, item) VALUES (?, ?, ?, ?, ?) ON DUPLICATE " +
-                                    "KEY UPDATE reaction=VALUES(reaction), item=VALUES(item)", SpaceIds.of("chats", chat), message.targetUuid(), message.author().toString(),
-                            reaction, Codec.encode(Encoding.MSGPACK, message));
+                    DatabaseConnection.update("""
+                            INSERT INTO chat_reactions (chat_id, message_uuid, reactor, reaction, item)
+                            VALUES (?, ?, ?, ?, ?)
+                            ON DUPLICATE KEY UPDATE reaction=VALUES(reaction), item=VALUES(item)
+                            """, id(chat), message.targetUuid(), message.author(), reaction, Codec.encode(Encoding.MSGPACK, message));
                 }
 
                 long modseq = counters(chat)[1] + 1;
-                DatabaseConnection.update("UPDATE chat_messages SET modseq=? WHERE chat_id=? AND message_uuid=?", modseq, SpaceIds.of("chats", chat), message.targetUuid());
-                DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", modseq, chat.toString());
-                UpdateHub.changedAfterCommit(chat.toString());
+                setMessageModseq(chat, message.targetUuid(), modseq);
+                setModseq(chat, modseq);
             }
             default -> throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Not a message of a group chat");
         }
@@ -888,8 +903,8 @@ public final class ChatManager
     public static ChatInfo info(ChatAddress chat)
     {
         ChatState state = require(chat);
-        long[] row = DatabaseConnection.queryOne("SELECT members, seq, created FROM chats WHERE address=?", resultSet ->
-                new long[]{resultSet.getLong("members"), resultSet.getLong("seq"), resultSet.getLong("created")}, chat.toString());
+        long[] row = DatabaseConnection.queryOne("SELECT members, seq, created FROM chats WHERE address=?",
+                resultSet -> new long[]{resultSet.getLong("members"), resultSet.getLong("seq"), resultSet.getLong("created")}, chat);
         return new ChatInfo(chat, state.getSettings(), state.getOwner(), state.getAdmins().size(), row == null ? 0 : row[0], row == null ? 0 : row[1],
                 state.getHead(), row == null ? 0 : row[2], state.isDeleted());
     }
@@ -909,10 +924,10 @@ public final class ChatManager
     {
         ChatState state = requireReader(chat, viewer);
         List<Row> rows = before != null ?
-                DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND seq<? ORDER BY seq DESC LIMIT ?", ChatManager::mapRow,
-                        SpaceIds.of("chats", chat), before, limit) :
-                DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND seq>? ORDER BY seq LIMIT ?", ChatManager::mapRow,
-                        SpaceIds.of("chats", chat), after, limit);
+                DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND seq<? ORDER BY seq DESC LIMIT ?", ChatManager::mapRow, id(chat),
+                        before, limit) :
+                DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND seq>? ORDER BY seq LIMIT ?", ChatManager::mapRow, id(chat), after,
+                        limit);
         int fits = CursorPage.fitting(rows, rows.size(), ROW_BYTES, Configuration.getLimitsConfiguration().getPageBytes(), true);
         return views(chat, rows.subList(0, fits), state, viewer);
     }
@@ -933,8 +948,8 @@ public final class ChatManager
             return List.of();
         }
 
-        List<Row> rows = DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND message_uuid IN (" + DatabaseConnection.placeholders(
-                messageUuids.size()) + ")", ChatManager::mapRow, DatabaseConnection.parameters(List.of(SpaceIds.of("chats", chat)), messageUuids));
+        List<Row> rows = DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND message_uuid IN (?)", ChatManager::mapRow, id(chat),
+                messageUuids);
         return views(chat, rows, state, viewer);
     }
 
@@ -1097,11 +1112,16 @@ public final class ChatManager
         {
             // The chat's position first, so the snapshot starts here
             Long through = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat);
-            List<Object[]> entries = DatabaseConnection.query("SELECT entry, modseq FROM space_log WHERE space_id=? AND modseq>? ORDER BY modseq LIMIT ?",
+            List<Object[]> entries = DatabaseConnection.query("""
+                    SELECT entry, modseq
+                    FROM space_log
+                    WHERE space_id=? AND modseq>?
+                    ORDER BY modseq LIMIT ?
+                    """,
                     resultSet -> new Object[]{Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class), resultSet.getLong("modseq")},
-                    SpaceIds.of("chats", chat), after, limit + 1);
+                    id(chat), after, limit + 1);
             List<Row> rows = DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND modseq>? ORDER BY modseq LIMIT ?", ChatManager::mapRow,
-                    SpaceIds.of("chats", chat), after, limit + 1);
+                    id(chat), after, limit + 1);
             read.add(new ChangeRows(List.copyOf(entries), List.copyOf(rows), reactions(chat, rows), after,
                     through == null ? 0 : through));
         });
@@ -1124,16 +1144,15 @@ public final class ChatManager
             Map<String, Long> throughs = new HashMap<>();
             Map<Long, String> addresses = new HashMap<>();
             Map<Long, Long> idAfters = new HashMap<>();
-            DatabaseConnection.query("SELECT id, address, modseq FROM chats WHERE address IN (" + DatabaseConnection.placeholders(afters.size()) + ")",
-                    resultSet ->
-                    {
-                        String address = resultSet.getString("address");
-                        long id = resultSet.getLong("id");
-                        throughs.put(address, resultSet.getLong("modseq"));
-                        addresses.put(id, address);
-                        idAfters.put(id, afters.get(address));
-                        return null;
-                    }, DatabaseConnection.parameters(List.of(), afters.keySet()));
+            DatabaseConnection.query("SELECT id, address, modseq FROM chats WHERE address IN (?)", resultSet ->
+            {
+                String address = resultSet.getString("address");
+                long id = resultSet.getLong("id");
+                throughs.put(address, resultSet.getLong("modseq"));
+                addresses.put(id, address);
+                idAfters.put(id, afters.get(address));
+                return null;
+            }, afters.keySet());
             Map<String, List<Object[]>> entries = new HashMap<>();
             for(Object[] entry : DatabaseConnection.queryPages("SELECT space_id, entry, modseq FROM space_log", "space_id", idAfters, limit + 1,
                     resultSet -> new Object[]{addresses.get(resultSet.getLong("space_id")), Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"),
@@ -1181,8 +1200,10 @@ public final class ChatManager
         for(int from = 0; from < pairs.size(); from += 1000)
         {
             List<Object> chunk = pairs.subList(from, Math.min(pairs.size(), from + 1000));
-            DatabaseConnection.query("SELECT chat_id, message_uuid, reaction, COUNT(*) AS count FROM chat_reactions WHERE (chat_id, message_uuid) IN (" +
-                    String.join(", ", Collections.nCopies(chunk.size() / 2, "(?, ?)")) + ") GROUP BY chat_id, message_uuid, reaction", resultSet ->
+            // A collection expands to single values only, so the pairs are written out here
+            String placeholders = String.join(", ", Collections.nCopies(chunk.size() / 2, "(?, ?)"));
+            DatabaseConnection.query("SELECT chat_id, message_uuid, reaction, COUNT(*) AS count FROM chat_reactions " +
+                    "WHERE (chat_id, message_uuid) IN (" + placeholders + ") GROUP BY chat_id, message_uuid, reaction", resultSet ->
             {
                 reactions.computeIfAbsent(addresses.get(resultSet.getLong("chat_id")), key -> new HashMap<>())
                         .computeIfAbsent(String.valueOf(DatabaseConnection.uuid(resultSet, "message_uuid")), key -> new LinkedHashMap<>())
@@ -1208,11 +1229,11 @@ public final class ChatManager
         DatabaseConnection.transaction(() ->
         {
             Long through = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat);
-            List<Object[]> entries = new ArrayList<>(DatabaseConnection.query("SELECT entry, modseq FROM space_log WHERE space_id=? ORDER BY modseq DESC " +
-                    "LIMIT ?", resultSet -> new Object[]{Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class),
-                    resultSet.getLong("modseq")}, SpaceIds.of("chats", chat), TAIL));
+            List<Object[]> entries = new ArrayList<>(DatabaseConnection.query("SELECT entry, modseq FROM space_log WHERE space_id=? ORDER BY modseq DESC LIMIT ?",
+                    resultSet -> new Object[]{Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class),
+                    resultSet.getLong("modseq")}, id(chat), TAIL));
             List<Row> rows = new ArrayList<>(DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? ORDER BY modseq DESC LIMIT ?",
-                    ChatManager::mapRow, SpaceIds.of("chats", chat), TAIL));
+                    ChatManager::mapRow, id(chat), TAIL));
             long base = 0;
             base = Math.max(base, entries.size() < TAIL ? 0 : (long) entries.getLast()[1]);
             base = Math.max(base, rows.size() < TAIL ? 0 : rows.getLast().modseq());
@@ -1330,7 +1351,7 @@ public final class ChatManager
      */
     public static long modseq(ChatAddress chat)
     {
-        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat.toString());
+        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat);
         return modseq == null ? -1 : modseq;
     }
 
@@ -1346,12 +1367,8 @@ public final class ChatManager
         for(int from = 0; from < chats.size(); from += 500)
         {
             List<String> addresses = chats.subList(from, Math.min(chats.size(), from + 500)).stream().map(ChatAddress::toString).toList();
-            DatabaseConnection.query("SELECT address, modseq FROM chats WHERE address IN (" + DatabaseConnection.placeholders(addresses.size()) + ")",
-                    resultSet ->
-                    {
-                        modseqs.put(resultSet.getString("address"), resultSet.getLong("modseq"));
-                        return null;
-                    }, addresses.toArray());
+            DatabaseConnection.query("SELECT address, modseq FROM chats WHERE address IN (?)",
+                    resultSet -> modseqs.put(resultSet.getString("address"), resultSet.getLong("modseq")), addresses);
         }
 
         return modseqs;
@@ -1368,10 +1385,13 @@ public final class ChatManager
     public static Page<ChatInfo> directory(String query, int page, int size)
     {
         String like = Spaces.likePattern(query);
-        List<String> addresses = DatabaseConnection.query("SELECT address FROM chats WHERE listed=1 AND (name LIKE ? OR LOWER(CAST(settings AS CHAR)) " +
-                "LIKE ?) ORDER BY members DESC, address LIMIT ? OFFSET ?", resultSet -> resultSet.getString("address"), like, like, size + 1,
-                (long) (page - 1) * size);
-        return Page.of(addresses.stream().map(address -> info(ChatAddress.parse(address))).toList(), page, size);
+        Page<String> addresses = DatabaseConnection.queryPage("""
+                SELECT address
+                FROM chats
+                WHERE listed=1 AND (name LIKE ? OR LOWER(CAST(settings AS CHAR)) LIKE ?)
+                ORDER BY members DESC, address
+                """, resultSet -> resultSet.getString("address"), page, size, like, like);
+        return new Page<>(addresses.items().stream().map(address -> info(ChatAddress.parse(address))).toList(), page, addresses.more());
     }
 
     /**
@@ -1385,8 +1405,8 @@ public final class ChatManager
     public static Page<PeerAddress> members(ChatAddress chat, int page, int size)
     {
         require(chat);
-        return Page.of(DatabaseConnection.query("SELECT address FROM chat_members WHERE chat_id=? ORDER BY joined, address LIMIT ? OFFSET ?", resultSet ->
-                PeerAddress.parse(resultSet.getString("address")), SpaceIds.of("chats", chat), size + 1, (long) (page - 1) * size), page, size);
+        return DatabaseConnection.queryPage("SELECT address FROM chat_members WHERE chat_id=? ORDER BY joined, address",
+                resultSet -> PeerAddress.parse(resultSet.getString("address")), page, size, id(chat));
     }
 
     /**
@@ -1407,8 +1427,12 @@ public final class ChatManager
         // does not hold
         for(int scanned = 0; found.size() < limit && scanned < 20; scanned++)
         {
-            List<Row> rows = DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND seq<? AND deleted=0 AND service IS NULL ORDER BY seq DESC LIMIT 200",
-                    ChatManager::mapRow, SpaceIds.of("chats", chat), cursor);
+            List<Row> rows = DatabaseConnection.query("""
+                    SELECT *
+                    FROM chat_messages
+                    WHERE chat_id=? AND seq<? AND deleted=0 AND service IS NULL
+                    ORDER BY seq DESC LIMIT 200
+                    """, ChatManager::mapRow, id(chat), cursor);
             if(rows.isEmpty())
             {
                 break;
@@ -1436,8 +1460,8 @@ public final class ChatManager
     public static int prune()
     {
         long limit = Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_HISTORY_BYTES);
-        List<String> full = DatabaseConnection.query("SELECT address FROM chats WHERE bytes>? AND withheld=0 LIMIT 100", resultSet -> resultSet.getString("address"),
-                limit);
+        List<String> full = DatabaseConnection.query("SELECT address FROM chats WHERE bytes>? AND withheld=0 LIMIT 100",
+                resultSet -> resultSet.getString("address"), limit);
         int pruned = 0;
         for(String address : full)
         {
@@ -1446,7 +1470,12 @@ public final class ChatManager
             long bytes = DatabaseConnection.queryOne("SELECT bytes FROM chats WHERE address=?", resultSet -> resultSet.getLong("bytes"), address);
             long[] freed = {0};
             List<Stored> victims = new ArrayList<>();
-            DatabaseConnection.query("SELECT seq, message_uuid, size FROM chat_messages WHERE chat_id=? ORDER BY seq LIMIT 1000", resultSet ->
+            DatabaseConnection.query("""
+                    SELECT seq, message_uuid, size
+                    FROM chat_messages
+                    WHERE chat_id=?
+                    ORDER BY seq LIMIT 1000
+                    """, resultSet ->
             {
                 Stored stored = Stored.of(resultSet);
                 if(bytes - freed[0] > limit * 9 / 10 && !stored.isPinned(state))
@@ -1456,7 +1485,7 @@ public final class ChatManager
                 }
 
                 return null;
-            }, SpaceIds.of("chats", address));
+            }, id(address));
             pruned += removeMessages(chat, victims);
         }
 
@@ -1473,9 +1502,12 @@ public final class ChatManager
     {
         long now = System.currentTimeMillis();
         int removed = 0;
-        List<String> addresses = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query(
-                "SELECT address FROM chats WHERE seq>0 AND address>? ORDER BY address LIMIT ?", resultSet -> resultSet.getString("address"), after,
-                CLEANUP_BATCH), address -> address);
+        List<String> addresses = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query("""
+                SELECT address
+                FROM chats
+                WHERE seq>0 AND address>?
+                ORDER BY address LIMIT ?
+                """, resultSet -> resultSet.getString("address"), after, CLEANUP_BATCH), address -> address);
         for(String address : addresses)
         {
             ChatAddress chat;
@@ -1513,8 +1545,12 @@ public final class ChatManager
                 continue;
             }
 
-            List<Stored> old = DatabaseConnection.query("SELECT seq, message_uuid FROM chat_messages WHERE chat_id=? AND created<? ORDER BY seq LIMIT 1000",
-                    Stored::of, SpaceIds.of("chats", address), now - cleanup);
+            List<Stored> old = DatabaseConnection.query("""
+                    SELECT seq, message_uuid
+                    FROM chat_messages
+                    WHERE chat_id=? AND created<?
+                    ORDER BY seq LIMIT 1000
+                    """, Stored::of, id(address), now - cleanup);
             removed += removeMessages(chat, old.stream().filter(stored -> !stored.isPinned(state)).toList());
         }
 
@@ -1536,8 +1572,12 @@ public final class ChatManager
         {
             while(true)
             {
-                List<Stored> batch = DatabaseConnection.query("SELECT seq, message_uuid FROM chat_messages WHERE chat_id=? AND (service IS NULL OR roster=1 OR " +
-                        "modseq<(SELECT MAX(modseq) FROM space_log WHERE space_id=?)) LIMIT 1000", Stored::of, SpaceIds.of("chats", chat), SpaceIds.of("chats", chat));
+                List<Stored> batch = DatabaseConnection.query("""
+                        SELECT seq, message_uuid
+                        FROM chat_messages
+                        WHERE chat_id=? AND (service IS NULL OR roster=1 OR modseq<(SELECT MAX(modseq) FROM space_log WHERE space_id=?))
+                        LIMIT 1000
+                        """, Stored::of, id(chat), id(chat));
                 if(batch.isEmpty())
                 {
                     return removed;
@@ -1575,19 +1615,12 @@ public final class ChatManager
         }
 
         List<UUID> uuids = messages.stream().map(Stored::messageUuid).filter(Objects::nonNull).toList();
-        int deleted = DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        int deleted = DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
-            String in = DatabaseConnection.placeholders(messages.size());
-            Object[] parameters = DatabaseConnection.parameters(List.of(SpaceIds.of("chats", chat)), messages.stream().map(Stored::seq).toList());
-            long size = DatabaseConnection.queryOne("SELECT IFNULL(SUM(size), 0) AS size FROM chat_messages WHERE chat_id=? AND seq IN (" + in + ")",
-                    resultSet -> resultSet.getLong("size"), parameters);
-            if(!uuids.isEmpty())
-            {
-                DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid IN (" + DatabaseConnection.placeholders(uuids.size()) + ")",
-                        DatabaseConnection.parameters(List.of(SpaceIds.of("chats", chat)), uuids));
-            }
-
-            int count = DatabaseConnection.update("DELETE FROM chat_messages WHERE chat_id=? AND seq IN (" + in + ")", parameters);
+            List<Long> positions = messages.stream().map(Stored::seq).toList();
+            long size = DatabaseConnection.count("SELECT IFNULL(SUM(size), 0) FROM chat_messages WHERE chat_id=? AND seq IN (?)", id(chat), positions);
+            deleteReactions(chat, uuids);
+            int count = DatabaseConnection.update("DELETE FROM chat_messages WHERE chat_id=? AND seq IN (?)", id(chat), positions);
             releaseBytes(chat.toString(), size);
             return count;
         });
@@ -1614,7 +1647,7 @@ public final class ChatManager
      */
     public static boolean isWithheld(ChatAddress chat)
     {
-        return !chat.isPrivate() && DatabaseConnection.count("SELECT COUNT(*) FROM chats WHERE address=? AND withheld=1", chat.toString()) > 0;
+        return !chat.isPrivate() && DatabaseConnection.count("SELECT COUNT(*) FROM chats WHERE address=? AND withheld=1", chat) > 0;
     }
 
     /**
@@ -1628,9 +1661,9 @@ public final class ChatManager
     public static void withhold(ChatAddress chat)
     {
         require(chat);
-        DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
-            DatabaseConnection.update("UPDATE chats SET withheld=1, listed=0 WHERE address=?", chat.toString());
+            DatabaseConnection.update("UPDATE chats SET withheld=1, listed=0 WHERE address=?", chat);
             PictureManager.clear(chat.toString());
             DatabaseConnection.afterCommit(() -> STATES.invalidate(chat.toString()));
             UpdateHub.changedAfterCommit(chat.toString());
@@ -1651,7 +1684,7 @@ public final class ChatManager
     public static void withholdItem(ChatAddress chat, UUID messageUuid)
     {
         require(chat);
-        DatabaseConnection.withRowLock("chats", "address", chat.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
         {
             Row row = getRow(chat, messageUuid);
             if(row == null || row.deleted())
@@ -1660,14 +1693,15 @@ public final class ChatManager
             }
 
             long modseq = counters(chat)[1] + 1;
-            long size = DatabaseConnection.queryOne("SELECT size FROM chat_messages WHERE chat_id=? AND message_uuid=?", resultSet -> resultSet.getLong("size"),
-                    SpaceIds.of("chats", chat), messageUuid);
-            DatabaseConnection.update("UPDATE chat_messages SET content=NULL, edit=NULL, deleted=1, withheld=1, size=?, modseq=? WHERE chat_id=? AND message_uuid=?",
-                    Math.min(size, 256), modseq, SpaceIds.of("chats", chat), messageUuid);
+            long size = getMessageSize(chat, messageUuid);
+            DatabaseConnection.update("""
+                    UPDATE chat_messages
+                    SET content=NULL, edit=NULL, deleted=1, withheld=1, size=?, modseq=?
+                    WHERE chat_id=? AND message_uuid=?
+                    """, Math.min(size, 256), modseq, id(chat), messageUuid);
             releaseBytes(chat.toString(), Math.max(0, size - 256));
-            DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid=?", SpaceIds.of("chats", chat), messageUuid);
-            DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", modseq, chat.toString());
-            UpdateHub.changedAfterCommit(chat.toString());
+            deleteReactions(chat, List.of(messageUuid));
+            setModseq(chat, modseq);
             return null;
         });
 
@@ -1685,13 +1719,12 @@ public final class ChatManager
      */
     public static Page<ManagementSpaceInfo> hosted(String query, int page, int size)
     {
-        List<ManagementSpaceInfo> rows = DatabaseConnection.query("SELECT address, owner, listed, members, bytes, withheld, created FROM chats WHERE name LIKE ? " +
-                        "ORDER BY created DESC, address LIMIT ? OFFSET ?", resultSet ->
-                        new ManagementSpaceInfo(resultSet.getString("address"), false, resultSet.getString("owner") == null ? null :
-                                PeerAddress.parse(resultSet.getString("owner")), resultSet.getBoolean("listed"), resultSet.getLong("members"),
-                                resultSet.getLong("bytes"), resultSet.getBoolean("withheld"), resultSet.getLong("created")),
-                Spaces.likePattern(query), size + 1, (long) (page - 1) * size);
-        return Page.of(rows, page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT address, owner, listed, members, bytes, withheld, created
+                FROM chats
+                WHERE name LIKE ?
+                ORDER BY created DESC, address
+                """, ChatManager::mapHosted, page, size, Spaces.likePattern(query));
     }
 
     /**
@@ -1706,7 +1739,7 @@ public final class ChatManager
         // Files have their own room, so uploads never count toward the history that pruning trims. The tenth past the
         // limit is for uploads nothing carries yet
         long limit = Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_FILE_BYTES) / 10 * 11;
-        return DatabaseConnection.update("UPDATE chats SET file_bytes=file_bytes+? WHERE address=? AND file_bytes+?<=?", sealedSize, chat.toString(), sealedSize,
+        return DatabaseConnection.update("UPDATE chats SET file_bytes=file_bytes+? WHERE address=? AND file_bytes+?<=?", sealedSize, chat, sealedSize,
                 limit) > 0;
     }
 
@@ -1718,7 +1751,7 @@ public final class ChatManager
      */
     public static void release(ChatAddress chat, long sealedSize)
     {
-        DatabaseConnection.update("UPDATE chats SET file_bytes=GREATEST(0, file_bytes-?) WHERE address=?", sealedSize, chat.toString());
+        DatabaseConnection.update("UPDATE chats SET file_bytes=GREATEST(0, file_bytes-?) WHERE address=?", sealedSize, chat);
     }
 
     /**
@@ -1729,11 +1762,86 @@ public final class ChatManager
      */
     private static void requireOwnedBelowLimit(PeerAddress account)
     {
-        if(DatabaseConnection.count("SELECT COUNT(*) FROM chats WHERE owner=?", account.toString()) >=
+        if(DatabaseConnection.count("SELECT COUNT(*) FROM chats WHERE owner=?", account) >=
                 Configuration.getLimitsConfiguration().get(ServerLimit.CHATS_MAX_OWNED))
         {
             throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The account owns as many chats as this server allows");
         }
+    }
+
+    /**
+     * Returns the id that a chat's child rows key on.
+     *
+     * @param chat The chat or its address.
+     * @return The id, {@link SpaceIds#NONE} if there is no such chat.
+     */
+    private static long id(Object chat)
+    {
+        return SpaceIds.of(DatabaseTable.CHATS, chat);
+    }
+
+    /**
+     * Stores a chat's change position and tells its readers once the transaction commits. Runs inside the chat's lock.
+     *
+     * @param chat The chat.
+     * @param modseq The position.
+     */
+    private static void setModseq(ChatAddress chat, long modseq)
+    {
+        DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", modseq, chat);
+        UpdateHub.changedAfterCommit(chat.toString());
+    }
+
+    /**
+     * Stores the position of a message's last change.
+     *
+     * @param chat The chat.
+     * @param messageUuid The message.
+     * @param modseq The position.
+     */
+    private static void setMessageModseq(ChatAddress chat, UUID messageUuid, long modseq)
+    {
+        DatabaseConnection.update("UPDATE chat_messages SET modseq=? WHERE chat_id=? AND message_uuid=?", modseq, id(chat), messageUuid);
+    }
+
+    /**
+     * Returns the bytes a message counts against its chat's history.
+     *
+     * @param chat The chat.
+     * @param messageUuid The message.
+     * @return The bytes, 0 if there is no such message.
+     */
+    private static long getMessageSize(ChatAddress chat, UUID messageUuid)
+    {
+        return DatabaseConnection.count("SELECT size FROM chat_messages WHERE chat_id=? AND message_uuid=?", id(chat), messageUuid);
+    }
+
+    /**
+     * Deletes the reactions to messages.
+     *
+     * @param chat The chat.
+     * @param messageUuids The messages.
+     */
+    private static void deleteReactions(ChatAddress chat, List<UUID> messageUuids)
+    {
+        if(!messageUuids.isEmpty())
+        {
+            DatabaseConnection.update("DELETE FROM chat_reactions WHERE chat_id=? AND message_uuid IN (?)", id(chat), messageUuids);
+        }
+    }
+
+    /**
+     * Maps a row of {@code chats} to what administrators see of it.
+     *
+     * @param resultSet The row.
+     * @return The chat.
+     * @throws SQLException If reading fails.
+     */
+    private static ManagementSpaceInfo mapHosted(ResultSet resultSet) throws SQLException
+    {
+        String owner = resultSet.getString("owner");
+        return new ManagementSpaceInfo(resultSet.getString("address"), false, owner == null ? null : PeerAddress.parse(owner), resultSet.getBoolean("listed"),
+                resultSet.getLong("members"), resultSet.getLong("bytes"), resultSet.getBoolean("withheld"), resultSet.getLong("created"));
     }
 
     /**
@@ -1837,13 +1945,17 @@ public final class ChatManager
             return reactions;
         }
 
-        DatabaseConnection.query("SELECT message_uuid, reaction, COUNT(*) AS count FROM chat_reactions WHERE chat_id=? AND message_uuid IN (" +
-                DatabaseConnection.placeholders(ids.size()) + ") GROUP BY message_uuid, reaction", resultSet ->
+        DatabaseConnection.query("""
+                SELECT message_uuid, reaction, COUNT(*) AS count
+                FROM chat_reactions
+                WHERE chat_id=? AND message_uuid IN (?)
+                GROUP BY message_uuid, reaction
+                """, resultSet ->
         {
             reactions.computeIfAbsent(String.valueOf(DatabaseConnection.uuid(resultSet, "message_uuid")), key -> new LinkedHashMap<>())
                     .put(resultSet.getString("reaction"), resultSet.getLong("count"));
             return null;
-        }, DatabaseConnection.parameters(List.of(SpaceIds.of("chats", chat)), ids));
+        }, id(chat), ids);
         return reactions;
     }
 
@@ -1905,8 +2017,8 @@ public final class ChatManager
      */
     private static long[] counters(ChatAddress chat)
     {
-        long[] counters = DatabaseConnection.queryOne("SELECT seq, modseq FROM chats WHERE address=?", resultSet ->
-                new long[]{resultSet.getLong("seq"), resultSet.getLong("modseq")}, chat.toString());
+        long[] counters = DatabaseConnection.queryOne("SELECT seq, modseq FROM chats WHERE address=?",
+                resultSet -> new long[]{resultSet.getLong("seq"), resultSet.getLong("modseq")}, chat);
         return counters == null ? new long[]{0, 0} : counters;
     }
 
@@ -1920,7 +2032,7 @@ public final class ChatManager
     private static long nextModseq(ChatAddress chat, int count)
     {
         long base = counters(chat)[1];
-        DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", base + count, chat.toString());
+        DatabaseConnection.update("UPDATE chats SET modseq=? WHERE address=?", base + count, chat);
         UpdateHub.changedAfterCommit(chat.toString());
         return base;
     }
@@ -1935,7 +2047,7 @@ public final class ChatManager
     private static Row getRow(ChatAddress chat, UUID messageUuid)
     {
         return messageUuid == null ? null : DatabaseConnection.queryOne("SELECT * FROM chat_messages WHERE chat_id=? AND message_uuid=?", ChatManager::mapRow,
-                SpaceIds.of("chats", chat), messageUuid);
+                id(chat), messageUuid);
     }
 
     /**
