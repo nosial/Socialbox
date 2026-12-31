@@ -35,8 +35,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -134,29 +132,28 @@ public final class SyncManager
             long now = System.currentTimeMillis();
             long modseq = state.modseq();
             List<SyncChange> changes = new ArrayList<>(writes.size());
-            List<Object> values = new ArrayList<>(writes.size() * 8);
+            List<Object[]> rows = new ArrayList<>(writes.size());
             for(SyncWrite write : writes)
             {
                 modseq++;
                 long revision = write.expectedRevision() + 1;
-                values.addAll(Arrays.asList(accountUuid.toString(), write.recordId(), revision, write.value() == null ? 0 : write.generation(), write.value(),
-                        write.value() == null, modseq, now));
+                rows.add(new Object[]{accountUuid, write.recordId(), revision, write.value() == null ? 0L : write.generation(), write.value(), write.value() == null, modseq, now});
                 changes.add(new SyncChange(write.recordId(), revision, modseq));
             }
 
-            if(!writes.isEmpty())
-            {
-                DatabaseConnection.update("INSERT INTO sync_records (account_uuid, record_id, revision, generation, value, deleted, modseq, updated) VALUES " +
-                        String.join(", ", Collections.nCopies(writes.size(), "(?, ?, ?, ?, ?, ?, ?, ?)")) + " ON DUPLICATE KEY UPDATE " +
-                        "revision=VALUES(revision), generation=VALUES(generation), value=VALUES(value), deleted=VALUES(deleted), modseq=VALUES(modseq), " +
-                        "updated=VALUES(updated)", values.toArray());
-            }
-
+            DatabaseConnection.batch("""
+                    INSERT INTO sync_records (account_uuid, record_id, revision, generation, value, deleted, modseq, updated)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE revision=VALUES(revision), generation=VALUES(generation), value=VALUES(value), deleted=VALUES(deleted),
+                        modseq=VALUES(modseq), updated=VALUES(updated)
+                    """, rows);
             long tombstones = Math.max(0, state.tombstones() + tombstoneDelta);
-            DatabaseConnection.update("INSERT INTO account_state (account_uuid, sync_modseq, sync_records, sync_bytes, sync_tombstones) VALUES (?, ?, ?, ?, ?) " +
-                    "ON DUPLICATE KEY UPDATE sync_modseq=VALUES(sync_modseq), sync_records=VALUES(sync_records), sync_bytes=VALUES(sync_bytes), " +
-                    "sync_tombstones=VALUES(sync_tombstones)", accountUuid.toString(), modseq, state.records() + recordDelta, state.bytes() + byteDelta,
-                    tombstones);
+            DatabaseConnection.update("""
+                    INSERT INTO account_state (account_uuid, sync_modseq, sync_records, sync_bytes, sync_tombstones)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE sync_modseq=VALUES(sync_modseq), sync_records=VALUES(sync_records), sync_bytes=VALUES(sync_bytes),
+                        sync_tombstones=VALUES(sync_tombstones)
+                    """, accountUuid, modseq, state.records() + recordDelta, state.bytes() + byteDelta, tombstones);
             if(tombstoneDelta > 0 && tombstones > maxRecords)
             {
                 compactLocked(accountUuid, true);
@@ -180,11 +177,7 @@ public final class SyncManager
             return List.of();
         }
 
-        List<Object> parameters = new ArrayList<>(recordIds.size() + 1);
-        parameters.add(accountUuid.toString());
-        parameters.addAll(recordIds);
-        return DatabaseConnection.query("SELECT * FROM sync_records WHERE account_uuid=? AND record_id IN (" +
-                DatabaseConnection.placeholders(recordIds.size()) + ")", SyncManager::mapRecord, parameters.toArray());
+        return DatabaseConnection.query("SELECT * FROM sync_records WHERE account_uuid=? AND record_id IN (?)", SyncManager::mapRecord, accountUuid, recordIds);
     }
 
     /**
@@ -227,7 +220,7 @@ public final class SyncManager
         }
 
         List<SyncRecord> rows = DatabaseConnection.query("SELECT * FROM sync_records WHERE account_uuid=? AND modseq>? ORDER BY modseq LIMIT ?",
-                SyncManager::mapRecord, accountUuid.toString(), after, limit + 1);
+                SyncManager::mapRecord, accountUuid, after, limit + 1);
         return CursorPage.of(rows, after, limit, SyncRecord::modseq, record -> 256L + (record.value() == null ? 0 : record.value().length), Configuration.getLimitsConfiguration().getPageBytes());
     }
 
@@ -259,8 +252,13 @@ public final class SyncManager
     public static int purgeTombstones()
     {
         long cutoff = System.currentTimeMillis() - Configuration.getLimitsConfiguration().get(ServerProperty.SESSION_LIFETIME);
-        List<Object[]> due = DatabaseConnection.query("SELECT account_uuid, MAX(modseq) AS through FROM sync_records WHERE deleted=1 AND updated<? " +
-                "GROUP BY account_uuid LIMIT 500", resultSet -> new Object[]{DatabaseConnection.uuid(resultSet, "account_uuid"), resultSet.getLong("through")}, cutoff);
+        List<Object[]> due = DatabaseConnection.query("""
+                SELECT account_uuid, MAX(modseq) AS through
+                FROM sync_records
+                WHERE deleted=1 AND updated<?
+                GROUP BY account_uuid
+                LIMIT 500
+                """, resultSet -> new Object[]{DatabaseConnection.uuid(resultSet, "account_uuid"), resultSet.getLong("through")}, cutoff);
         int removed = 0;
         for(Object[] account : due)
         {
@@ -303,8 +301,12 @@ public final class SyncManager
         long left = getState(accountUuid).tombstones();
         if(force && left > keep)
         {
-            Long through = DatabaseConnection.queryOne("SELECT modseq FROM sync_records WHERE account_uuid=? AND deleted=1 ORDER BY modseq LIMIT 1 OFFSET ?",
-                    resultSet -> resultSet.getLong("modseq"), accountUuid.toString(), left - keep - 1);
+            Long through = DatabaseConnection.queryOne("""
+                    SELECT modseq
+                    FROM sync_records
+                    WHERE account_uuid=? AND deleted=1
+                    ORDER BY modseq LIMIT 1 OFFSET ?
+                    """, resultSet -> resultSet.getLong("modseq"), accountUuid, left - keep - 1);
             if(through != null)
             {
                 removed += purgeThrough(accountUuid, through);
@@ -328,8 +330,11 @@ public final class SyncManager
             return 0;
         }
 
-        long[] purged = DatabaseConnection.queryOne("SELECT COUNT(*) AS purged_count, IFNULL(MAX(modseq), 0) AS purged FROM sync_records WHERE account_uuid=? AND " +
-                "deleted=1 AND modseq<=?", resultSet -> new long[]{resultSet.getLong("purged_count"), resultSet.getLong("purged")}, accountUuid.toString(), through);
+        long[] purged = DatabaseConnection.queryOne("""
+                SELECT COUNT(*) AS purged_count, IFNULL(MAX(modseq), 0) AS purged
+                FROM sync_records
+                WHERE account_uuid=? AND deleted=1 AND modseq<=?
+                """, resultSet -> new long[]{resultSet.getLong("purged_count"), resultSet.getLong("purged")}, accountUuid, through);
         if(purged == null || purged[0] == 0)
         {
             return 0;
@@ -338,9 +343,12 @@ public final class SyncManager
         int[] removed = {0};
         DatabaseConnection.transaction(() ->
         {
-            DatabaseConnection.update("UPDATE account_state SET sync_purged_modseq=GREATEST(sync_purged_modseq, ?), sync_tombstones=GREATEST(0, " +
-                    "CAST(sync_tombstones AS SIGNED) - ?) WHERE account_uuid=?", purged[1], purged[0], accountUuid.toString());
-            removed[0] = DatabaseConnection.update("DELETE FROM sync_records WHERE account_uuid=? AND deleted=1 AND modseq<=?", accountUuid.toString(), purged[1]);
+            DatabaseConnection.update("""
+                    UPDATE account_state
+                    SET sync_purged_modseq=GREATEST(sync_purged_modseq, ?), sync_tombstones=GREATEST(0, CAST(sync_tombstones AS SIGNED) - ?)
+                    WHERE account_uuid=?
+                    """, purged[1], purged[0], accountUuid);
+            removed[0] = DatabaseConnection.update("DELETE FROM sync_records WHERE account_uuid=? AND deleted=1 AND modseq<=?", accountUuid, purged[1]);
         });
         return removed[0];
     }
@@ -371,9 +379,12 @@ public final class SyncManager
      */
     private static SyncState getState(UUID accountUuid)
     {
-        SyncState state = DatabaseConnection.queryOne("SELECT sync_modseq, sync_purged_modseq, sync_records, sync_bytes, sync_tombstones FROM account_state " +
-                "WHERE account_uuid=?", resultSet -> new SyncState(resultSet.getLong("sync_modseq"), resultSet.getLong("sync_purged_modseq"),
-                resultSet.getLong("sync_records"), resultSet.getLong("sync_bytes"), resultSet.getLong("sync_tombstones")), accountUuid.toString());
+        SyncState state = DatabaseConnection.queryOne("""
+                SELECT sync_modseq, sync_purged_modseq, sync_records, sync_bytes, sync_tombstones
+                FROM account_state
+                WHERE account_uuid=?
+                """, resultSet -> new SyncState(resultSet.getLong("sync_modseq"), resultSet.getLong("sync_purged_modseq"),
+                resultSet.getLong("sync_records"), resultSet.getLong("sync_bytes"), resultSet.getLong("sync_tombstones")), accountUuid);
         return state == null ? new SyncState(0, 0, 0, 0, 0) : state;
     }
 
