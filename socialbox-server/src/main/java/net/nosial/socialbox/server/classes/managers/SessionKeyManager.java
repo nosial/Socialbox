@@ -49,12 +49,14 @@ public final class SessionKeyManager
     public static void recordKeys(UUID accountUuid, Collection<TypedKey> added, Collection<TypedKey> removed)
     {
         long now = System.currentTimeMillis();
-        DatabaseConnection.batch("INSERT IGNORE INTO session_keys (account_uuid, recipient_hash, recipient, last_active) VALUES (?, ?, ?, ?)",
-                added.stream().map(key -> new Object[]{accountUuid.toString(), key.fingerprint(), key.toString(), now}).toList());
+        DatabaseConnection.batch("""
+                INSERT IGNORE INTO session_keys (account_uuid, recipient_hash, recipient, last_active)
+                VALUES (?, ?, ?, ?)
+                """, added.stream().map(key -> new Object[]{accountUuid.toString(), key.fingerprint(), key.toString(), now}).toList());
 
         for(TypedKey key : removed)
         {
-            DatabaseConnection.update("DELETE FROM session_keys WHERE account_uuid=? AND recipient_hash=?", accountUuid.toString(), key.fingerprint());
+            DatabaseConnection.update("DELETE FROM session_keys WHERE account_uuid=? AND recipient_hash=?", accountUuid, key.fingerprint());
             ACTIVITY.invalidate(cacheKey(accountUuid, key));
         }
     }
@@ -68,10 +70,13 @@ public final class SessionKeyManager
      */
     public static void storeBoxes(UUID accountUuid, List<KeyBox> boxes)
     {
-        DatabaseConnection.update("UPDATE session_keys SET key_box=NULL, generation=NULL WHERE account_uuid=?", accountUuid.toString());
+        DatabaseConnection.update("UPDATE session_keys SET key_box=NULL, generation=NULL WHERE account_uuid=?", accountUuid);
         long now = System.currentTimeMillis();
-        DatabaseConnection.batch("INSERT INTO session_keys (account_uuid, recipient_hash, recipient, generation, key_box, last_active) VALUES (?, ?, ?, ?, ?, ?) " +
-                            "ON DUPLICATE KEY UPDATE generation=VALUES(generation), key_box=VALUES(key_box)",
+        DatabaseConnection.batch("""
+                INSERT INTO session_keys (account_uuid, recipient_hash, recipient, generation, key_box, last_active)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE generation=VALUES(generation), key_box=VALUES(key_box)
+                """,
                 boxes.stream().map(box -> new Object[]{accountUuid.toString(), box.recipient().fingerprint(), box.recipient().toString(), box.generation(),
                         Codec.encode(Encoding.MSGPACK, box.box()), now}).toList());
     }
@@ -85,9 +90,13 @@ public final class SessionKeyManager
      */
     public static KeyBox getBox(UUID accountUuid, TypedKey recipient)
     {
-        return DatabaseConnection.queryOne("SELECT generation, key_box FROM session_keys WHERE account_uuid=? AND recipient_hash=? AND key_box IS NOT NULL",
-                resultSet -> new KeyBox(recipient, resultSet.getLong("generation"),
-                        Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("key_box"), SealedKey.class), AccountLogManager.getChain(accountUuid)), accountUuid.toString(), recipient.fingerprint());
+        return DatabaseConnection.queryOne("""
+                SELECT generation, key_box
+                FROM session_keys
+                WHERE account_uuid=? AND recipient_hash=? AND key_box IS NOT NULL
+                """, resultSet -> new KeyBox(recipient, resultSet.getLong("generation"),
+                        Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("key_box"), SealedKey.class), AccountLogManager.getChain(accountUuid)),
+                accountUuid, recipient.fingerprint());
     }
 
     /**
@@ -105,8 +114,8 @@ public final class SessionKeyManager
         if(now - activity.persisted >= PERSIST_INTERVAL)
         {
             activity.persisted = now;
-            WriteBehind.submit(accountUuid, () -> DatabaseConnection.update("UPDATE session_keys SET last_active=GREATEST(last_active, ?) " +
-                    "WHERE account_uuid=? AND recipient_hash=?", now, accountUuid.toString(), sessionKey.fingerprint()));
+            WriteBehind.submit(accountUuid, () -> DatabaseConnection.update("UPDATE session_keys SET last_active=GREATEST(last_active, ?) WHERE account_uuid=? AND recipient_hash=?",
+                    now, accountUuid, sessionKey.fingerprint()));
         }
     }
 
@@ -140,8 +149,12 @@ public final class SessionKeyManager
         int dropped;
         do
         {
-            dropped = DatabaseConnection.update("UPDATE session_keys SET key_box=NULL, generation=NULL WHERE last_active<? AND key_box IS NOT NULL AND " +
-                    "recipient LIKE ? LIMIT 1000", cutoff, Algorithm.ML_DSA_65.getName() + ":%");
+            dropped = DatabaseConnection.update("""
+                    UPDATE session_keys
+                    SET key_box=NULL, generation=NULL
+                    WHERE last_active<? AND key_box IS NOT NULL AND recipient LIKE ?
+                    LIMIT 1000
+                    """, cutoff, Algorithm.ML_DSA_65.getName() + ":%");
             total += dropped;
         }
         while(dropped == 1000);
@@ -159,15 +172,17 @@ public final class SessionKeyManager
     private static long loadLastActive(UUID accountUuid, TypedKey sessionKey)
     {
         Long stored = DatabaseConnection.queryOne("SELECT last_active FROM session_keys WHERE account_uuid=? AND recipient_hash=?",
-                resultSet -> resultSet.getLong("last_active"), accountUuid.toString(), sessionKey.fingerprint());
+                resultSet -> resultSet.getLong("last_active"), accountUuid, sessionKey.fingerprint());
         if(stored != null)
         {
             return stored;
         }
 
         long now = System.currentTimeMillis();
-        DatabaseConnection.update("INSERT IGNORE INTO session_keys (account_uuid, recipient_hash, recipient, last_active) VALUES (?, ?, ?, ?)",
-                accountUuid.toString(), sessionKey.fingerprint(), sessionKey.toString(), now);
+        DatabaseConnection.update("""
+                INSERT IGNORE INTO session_keys (account_uuid, recipient_hash, recipient, last_active)
+                VALUES (?, ?, ?, ?)
+                """, accountUuid, sessionKey.fingerprint(), sessionKey, now);
         return now;
     }
 
