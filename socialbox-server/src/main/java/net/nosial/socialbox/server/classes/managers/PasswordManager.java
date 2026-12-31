@@ -32,7 +32,7 @@ public final class PasswordManager
      */
     public static boolean hasPassword(UUID accountUuid)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM authentication_factors WHERE account_uuid=? AND type='password'", accountUuid.toString()) > 0;
+        return DatabaseConnection.count("SELECT COUNT(*) FROM authentication_factors WHERE account_uuid=? AND type='password'", accountUuid) > 0;
     }
 
     /**
@@ -44,8 +44,10 @@ public final class PasswordManager
      */
     public static boolean addPassword(UUID accountUuid, TypedKey key)
     {
-        return DatabaseConnection.update("INSERT IGNORE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated) VALUES (?, 'password', ?, 0, ?)",
-                accountUuid.toString(), key.toString(), System.currentTimeMillis()) > 0;
+        return DatabaseConnection.update("""
+                INSERT IGNORE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated)
+                VALUES (?, 'password', ?, 0, ?)
+                """, accountUuid, key, System.currentTimeMillis()) > 0;
     }
 
     /**
@@ -56,8 +58,10 @@ public final class PasswordManager
      */
     public static void setPassword(UUID accountUuid, TypedKey key)
     {
-        DatabaseConnection.update("REPLACE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated) VALUES (?, 'password', ?, 0, ?)",
-                accountUuid.toString(), key.toString(), System.currentTimeMillis());
+        DatabaseConnection.update("""
+                REPLACE INTO authentication_factors (account_uuid, type, secret, last_used_step, updated)
+                VALUES (?, 'password', ?, 0, ?)
+                """, accountUuid, key, System.currentTimeMillis());
     }
 
     /**
@@ -69,7 +73,7 @@ public final class PasswordManager
     public static TypedKey getKey(UUID accountUuid)
     {
         return DatabaseConnection.queryOne("SELECT secret FROM authentication_factors WHERE account_uuid=? AND type='password'",
-                resultSet -> TypedKey.parse(resultSet.getString("secret")), accountUuid.toString());
+                resultSet -> TypedKey.parse(resultSet.getString("secret")), accountUuid);
     }
 
     /**
@@ -79,7 +83,7 @@ public final class PasswordManager
      */
     public static void deletePassword(UUID accountUuid)
     {
-        DatabaseConnection.update("DELETE FROM authentication_factors WHERE account_uuid=? AND type='password'", accountUuid.toString());
+        DatabaseConnection.update("DELETE FROM authentication_factors WHERE account_uuid=? AND type='password'", accountUuid);
     }
 
     /**
