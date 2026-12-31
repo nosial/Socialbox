@@ -309,7 +309,7 @@ public final class Calls
                 }
             }
 
-            long cursor = page.isEmpty() ? (reset ? head : Math.max(after, from)) : ((P2pEnvelope) page.getLast()).position();
+            long cursor = page.isEmpty() ? head : ((P2pEnvelope) page.getLast()).position();
             return new UpdatePage(stream, after, page, cursor, cursor < head, reset, null, null);
         }
     }
