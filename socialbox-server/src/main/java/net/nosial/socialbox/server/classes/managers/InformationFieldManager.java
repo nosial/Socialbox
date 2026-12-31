@@ -41,7 +41,7 @@ public final class InformationFieldManager
         return DatabaseConnection.inTransaction(() ->
         {
             boolean added = DatabaseConnection.update("INSERT IGNORE INTO peer_information (account_uuid, name, value, privacy) VALUES (?, ?, ?, ?)",
-                    accountUuid.toString(), name, value, privacy) > 0;
+                    accountUuid, name, value, privacy) > 0;
             if(added)
             {
                 ProfileNotices.changed(accountUuid, privacy);
@@ -65,7 +65,7 @@ public final class InformationFieldManager
             InformationField field = lockField(accountUuid, name);
             if(field != null && !value.equals(field.value()))
             {
-                DatabaseConnection.update("UPDATE peer_information SET value=? WHERE account_uuid=? AND name=?", value, accountUuid.toString(), name);
+                DatabaseConnection.update("UPDATE peer_information SET value=? WHERE account_uuid=? AND name=?", value, accountUuid, name);
                 ProfileNotices.changed(accountUuid, field.privacy());
             }
         });
@@ -85,8 +85,7 @@ public final class InformationFieldManager
             InformationField field = lockField(accountUuid, name);
             if(field != null && field.privacy() != privacy)
             {
-                DatabaseConnection.update("UPDATE peer_information SET privacy=? WHERE account_uuid=? AND name=?", privacy, accountUuid.toString(), name);
-                // Whoever saw it before or sees it now, and the states are ordered from the widest
+                DatabaseConnection.update("UPDATE peer_information SET privacy=? WHERE account_uuid=? AND name=?", privacy, accountUuid, name);
                 ProfileNotices.changed(accountUuid, field.privacy().compareTo(privacy) < 0 ? field.privacy() : privacy);
             }
         });
@@ -109,7 +108,7 @@ public final class InformationFieldManager
                 return false;
             }
 
-            DatabaseConnection.update("DELETE FROM peer_information WHERE account_uuid=? AND name=?", accountUuid.toString(), name);
+            DatabaseConnection.update("DELETE FROM peer_information WHERE account_uuid=? AND name=?", accountUuid, name);
             ProfileNotices.changed(accountUuid, field.privacy());
             return true;
         });
@@ -124,7 +123,7 @@ public final class InformationFieldManager
      */
     private static InformationField lockField(UUID accountUuid, InformationFieldName name)
     {
-        return DatabaseConnection.queryOne("SELECT * FROM peer_information WHERE account_uuid=? AND name=? FOR UPDATE", InformationFieldManager::mapField, accountUuid.toString(), name);
+        return DatabaseConnection.queryOne("SELECT * FROM peer_information WHERE account_uuid=? AND name=? FOR UPDATE", InformationFieldManager::mapField, accountUuid, name);
     }
 
     /**
@@ -149,7 +148,7 @@ public final class InformationFieldManager
      */
     public static InformationField getField(UUID accountUuid, InformationFieldName name)
     {
-        return DatabaseConnection.queryOne("SELECT * FROM peer_information WHERE account_uuid=? AND name=?", InformationFieldManager::mapField, accountUuid.toString(), name);
+        return DatabaseConnection.queryOne("SELECT * FROM peer_information WHERE account_uuid=? AND name=?", InformationFieldManager::mapField, accountUuid, name);
     }
 
     /**
@@ -160,7 +159,7 @@ public final class InformationFieldManager
      */
     public static List<InformationField> getFields(UUID accountUuid)
     {
-        return DatabaseConnection.query("SELECT * FROM peer_information WHERE account_uuid=? ORDER BY name", InformationFieldManager::mapField, accountUuid.toString());
+        return DatabaseConnection.query("SELECT * FROM peer_information WHERE account_uuid=? ORDER BY name", InformationFieldManager::mapField, accountUuid);
     }
 
     /**
@@ -172,6 +171,6 @@ public final class InformationFieldManager
      */
     public static boolean fieldExists(UUID accountUuid, InformationFieldName name)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM peer_information WHERE account_uuid=? AND name=?", accountUuid.toString(), name) > 0;
+        return DatabaseConnection.count("SELECT COUNT(*) FROM peer_information WHERE account_uuid=? AND name=?", accountUuid, name) > 0;
     }
 }
