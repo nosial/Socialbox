@@ -108,8 +108,8 @@ public final class TransparencyHeads
      */
     private static TransparencyHead held(String domain)
     {
-        return DatabaseConnection.queryOne("SELECT head FROM transparency_heads WHERE domain=?", resultSet ->
-                Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("head"), TransparencyHead.class), domain);
+        return DatabaseConnection.queryOne("SELECT head FROM transparency_heads WHERE domain=?",
+                resultSet -> Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("head"), TransparencyHead.class), domain);
     }
 
     /**
