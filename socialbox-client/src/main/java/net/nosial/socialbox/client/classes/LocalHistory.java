@@ -25,6 +25,8 @@ import net.nosial.socialbox.client.SocialboxClient;
 import net.nosial.socialbox.client.interfaces.EventListenerInterface;
 import net.nosial.socialbox.enums.Encoding;
 import net.nosial.socialbox.enums.FunctionSet;
+import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.exceptions.VerificationException;
 import net.nosial.socialbox.client.methods.ChatsMethods;
 import net.nosial.socialbox.client.methods.InboxMethods;
@@ -772,7 +774,22 @@ public final class LocalHistory implements EventListenerInterface, Closeable
             try
             {
                 temporary = Files.createTempDirectory("socialbox-handoff");
-                this.client.files().download(reference, ArchiveSet.partPath(temporary, "handoff", 1));
+                try
+                {
+                    this.client.files().download(reference, ArchiveSet.partPath(temporary, "handoff", 1));
+                }
+                catch(SocialboxException e)
+                {
+                    if(!e.is(StandardError.NOT_FOUND))
+                    {
+                        throw e;
+                    }
+
+                    // The file is gone for good, and what is still missing is asked for again
+                    this.client.sync().delete(HANDOFF, record.getKey());
+                    continue;
+                }
+
                 ArchiveSet target = this.archive(String.valueOf(request.get("archive")));
                 Set<String> asked = request.get("keys") instanceof List<?> keys ? keys.stream().map(String::valueOf).collect(Collectors.toSet()) : Set.of();
                 try(ArchiveSet handoff = ArchiveSet.read(temporary, "handoff", header ->
