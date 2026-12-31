@@ -130,8 +130,12 @@ public final class TransparencyLog
             return;
         }
 
-        for(Object[] row : DatabaseConnection.query("SELECT a.username, l.entry FROM account_log l JOIN accounts a ON a.uuid=l.account_uuid WHERE l.seq=" +
-                "(SELECT MAX(m.seq) FROM account_log m WHERE m.account_uuid=l.account_uuid)", resultSet -> new Object[]{resultSet.getString("username"),
+        for(Object[] row : DatabaseConnection.query("""
+                SELECT a.username, l.entry
+                FROM account_log l
+                JOIN accounts a ON a.uuid=l.account_uuid
+                WHERE l.seq=(SELECT MAX(m.seq) FROM account_log m WHERE m.account_uuid=l.account_uuid)
+                """, resultSet -> new Object[]{resultSet.getString("username"),
                 Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), AccountLogEntry.class)}))
         {
             AccountLogEntry entry = (AccountLogEntry) row[1];
