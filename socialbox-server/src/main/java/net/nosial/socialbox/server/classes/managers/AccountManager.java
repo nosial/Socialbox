@@ -21,6 +21,7 @@ import net.nosial.socialbox.objects.contacts.ReachPass;
 import com.github.benmanes.caffeine.cache.Cache;
 import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.enums.PeerFlag;
 import net.nosial.socialbox.enums.PrivacyState;
@@ -62,9 +63,11 @@ public final class AccountManager
         UUID uuid = Uuids.generate();
         long now = System.currentTimeMillis();
         String flags = PeerAddress.isBotUsername(username) ? PeerFlag.BOT.name() : "";
-        DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key, block_salt) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), username, accountKey.toString(), registrationKey == null ? null : registrationKey.toString(),
-                AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username),
+        DatabaseConnection.update("""
+                INSERT INTO accounts (uuid, username, account_key, registration_key, status, flags, created, updated, discoverable, reach_key,
+                    block_salt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, uuid, username, accountKey, registrationKey, AccountStatus.PENDING, flags, now, now, PeerAddress.isBotUsername(username),
                 AccountRow.sealReachKey(uuid, Cryptography.randomBytes(ReachPass.LENGTH)),
                 RelationshipManager.sealSalt(uuid, Cryptography.randomBytes(Cryptography.KEY_LENGTH)));
         return getAccount(uuid);
@@ -81,7 +84,7 @@ public final class AccountManager
     public static boolean isRegistrationKey(UUID uuid, TypedKey sessionKey)
     {
         String stored = DatabaseConnection.queryOne("SELECT registration_key FROM accounts WHERE uuid=?", resultSet -> resultSet.getString("registration_key"),
-                uuid.toString());
+                uuid);
         return stored != null && sessionKey != null && TypedKey.parse(stored).equals(sessionKey);
     }
 
@@ -94,7 +97,7 @@ public final class AccountManager
     public static AccountRow getAccount(UUID uuid)
     {
         return CACHE.get(uuid, key -> Optional.ofNullable(DatabaseConnection.queryOne("SELECT * FROM accounts WHERE uuid=?", AccountRow::fromResultSet,
-                key.toString()))).orElse(null);
+                key))).orElse(null);
     }
 
     /**
@@ -137,7 +140,7 @@ public final class AccountManager
         {
             // Only a pending registration can be continued, so its key is dropped once the account leaves that state
             DatabaseConnection.update("UPDATE accounts SET status=?, registration_key=IF(?, registration_key, NULL), updated=? WHERE uuid=?", status,
-                    status == AccountStatus.PENDING, System.currentTimeMillis(), uuid.toString());
+                    status == AccountStatus.PENDING, System.currentTimeMillis(), uuid);
         }
         finally
         {
@@ -162,8 +165,11 @@ public final class AccountManager
     {
         try
         {
-            DatabaseConnection.update("UPDATE accounts SET reach_key=COALESCE(?, reach_key), discoverable=COALESCE(?, discoverable), updated=? WHERE uuid=?",
-                    AccountRow.sealReachKey(uuid, reachKey), discoverable, System.currentTimeMillis(), uuid.toString());
+            DatabaseConnection.update("""
+                    UPDATE accounts
+                    SET reach_key=COALESCE(?, reach_key), discoverable=COALESCE(?, discoverable), updated=?
+                    WHERE uuid=?
+                    """, AccountRow.sealReachKey(uuid, reachKey), discoverable, System.currentTimeMillis(), uuid);
         }
         finally
         {
@@ -193,7 +199,7 @@ public final class AccountManager
     {
         try
         {
-            DatabaseConnection.update("UPDATE accounts SET account_key=?, updated=? WHERE uuid=?", accountKey.toString(), System.currentTimeMillis(), uuid.toString());
+            DatabaseConnection.update("UPDATE accounts SET account_key=?, updated=? WHERE uuid=?", accountKey, System.currentTimeMillis(), uuid);
         }
         finally
         {
@@ -233,7 +239,7 @@ public final class AccountManager
         try
         {
             DatabaseConnection.update("UPDATE accounts SET flags=?, updated=? WHERE uuid=?", flags.stream().map(Enum::name).collect(Collectors.joining(",")),
-                    System.currentTimeMillis(), uuid.toString());
+                    System.currentTimeMillis(), uuid);
         }
         finally
         {
@@ -256,10 +262,12 @@ public final class AccountManager
     public static Page<AccountRow> list(String query, AccountStatus status, int page, int size)
     {
         String prefix = query == null ? "" : Spaces.escapeLike(query.strip().toLowerCase(Locale.ROOT));
-        List<AccountRow> rows = DatabaseConnection.query("SELECT * FROM accounts WHERE status<>? AND (? IS NULL OR status=?) AND username LIKE ? " +
-                        "ORDER BY created DESC, uuid LIMIT ? OFFSET ?", AccountRow::fromResultSet, AccountStatus.PENDING, status, status, prefix + "%",
-                size + 1, (long) (page - 1) * size);
-        return Page.of(rows, page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT *
+                FROM accounts
+                WHERE status<>? AND (? IS NULL OR status=?) AND username LIKE ?
+                ORDER BY created DESC, uuid
+                """, AccountRow::fromResultSet, page, size, AccountStatus.PENDING, status, status, prefix + "%");
     }
 
     /**
@@ -275,8 +283,8 @@ public final class AccountManager
             counts.put(status, 0L);
         }
 
-        DatabaseConnection.query("SELECT status, COUNT(*) AS accounts FROM accounts GROUP BY status", resultSet ->
-                counts.put(AccountStatus.valueOf(resultSet.getString("status")), resultSet.getLong("accounts")));
+        DatabaseConnection.query("SELECT status, COUNT(*) AS accounts FROM accounts GROUP BY status",
+                resultSet -> counts.put(AccountStatus.valueOf(resultSet.getString("status")), resultSet.getLong("accounts")));
         return counts;
     }
 
@@ -295,7 +303,7 @@ public final class AccountManager
                 PictureManager.clearAccount(account.getAddress());
             }
 
-            DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid.toString());
+            DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", uuid);
             if(account != null)
             {
                 // Out of the transparency map once gone, as a rebuild would leave it (core section 5.10)
@@ -345,12 +353,17 @@ public final class AccountManager
             {
                 // Two accounts never share a name, so the old row gives it up first; no username holds a space
                 DatabaseConnection.update("UPDATE accounts SET username=? WHERE uuid=?", " " + old.replace("-", "").substring(1), old);
-                DatabaseConnection.update("INSERT INTO accounts (uuid, username, account_key, status, flags, discoverable, reach_key, block_salt, created, updated) " +
-                        "SELECT ?, ?, account_key, status, flags, discoverable, ?, ?, created, updated FROM accounts WHERE uuid=?", fresh, account.username(),
-                        AccountRow.sealReachKey(freshUuid, account.reachKey()), RelationshipManager.sealSalt(freshUuid, RelationshipManager.salt(account.uuid())), old);
-                for(String table : List.of("account_log", "account_log_void", "account_receipts", "blocks", "grant_revocations"))
+                DatabaseConnection.update("""
+                        INSERT INTO accounts (uuid, username, account_key, status, flags, discoverable, reach_key, block_salt, created, updated)
+                        SELECT ?, ?, account_key, status, flags, discoverable, ?, ?, created, updated
+                        FROM accounts
+                        WHERE uuid=?
+                        """, fresh, account.username(), AccountRow.sealReachKey(freshUuid, account.reachKey()),
+                        RelationshipManager.sealSalt(freshUuid, RelationshipManager.salt(account.uuid())), old);
+                for(DatabaseTable table : List.of(DatabaseTable.ACCOUNT_LOG, DatabaseTable.ACCOUNT_LOG_VOID, DatabaseTable.ACCOUNT_RECEIPTS, DatabaseTable.BLOCKS,
+                        DatabaseTable.GRANT_REVOCATIONS))
                 {
-                    DatabaseConnection.update("UPDATE " + table + " SET account_uuid=? WHERE account_uuid=?", fresh, old);
+                    DatabaseConnection.update("UPDATE " + table.getTableName() + " SET account_uuid=? WHERE account_uuid=?", fresh, old);
                 }
 
                 DatabaseConnection.update("DELETE FROM accounts WHERE uuid=?", old);
