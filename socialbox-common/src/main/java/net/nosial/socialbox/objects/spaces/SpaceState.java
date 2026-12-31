@@ -238,7 +238,7 @@ public abstract class SpaceState<S extends SpaceSettingsInterface, E extends Spa
     /**
      * Returns when a private space's newest epoch started, by the entry that started it.
      *
-     * @return The time (ms), 0 for a public space.
+     * @return The time (ms), 0 for a public space, or if somebody who held its keys left since, so that a new one is due.
      */
     public long getRekeyed()
     {
