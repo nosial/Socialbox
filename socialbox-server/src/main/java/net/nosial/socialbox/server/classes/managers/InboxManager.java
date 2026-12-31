@@ -123,7 +123,7 @@ public final class InboxManager
     private static InboxSettings loadSettings(UUID accountUuid)
     {
         InboxSettings settings = DatabaseConnection.queryOne("SELECT inbox_accept, inbox_retention FROM account_state WHERE account_uuid=? AND inbox_accept IS NOT NULL",
-                resultSet -> InboxSettings.fromBits(resultSet.getInt("inbox_accept"), resultSet.getLong("inbox_retention")), accountUuid.toString());
+                resultSet -> InboxSettings.fromBits(resultSet.getInt("inbox_accept"), resultSet.getLong("inbox_retention")), accountUuid);
         return settings == null ? InboxSettings.DEFAULT : settings;
     }
 
@@ -139,8 +139,11 @@ public final class InboxManager
         long now = System.currentTimeMillis();
         long retention = settings.retention() <= 0 ? 0 : Math.clamp(settings.retention(), Configuration.getLimitsConfiguration().get(ServerLimit.CLEANUP_MIN),
                 ProtocolConstant.INBOX_MAX_RETENTION.getValue());
-        DatabaseConnection.update("INSERT INTO account_state (account_uuid, inbox_accept, inbox_retention, updated) VALUES (?, ?, ?, ?) ON DUPLICATE KEY " +
-                "UPDATE inbox_accept=VALUES(inbox_accept), inbox_retention=VALUES(inbox_retention), updated=VALUES(updated)", accountUuid.toString(), settings.toBits(), retention, now);
+        DatabaseConnection.update("""
+                INSERT INTO account_state (account_uuid, inbox_accept, inbox_retention, updated)
+                VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE inbox_accept=VALUES(inbox_accept), inbox_retention=VALUES(inbox_retention), updated=VALUES(updated)
+                """, accountUuid, settings.toBits(), retention, now);
         SETTINGS.invalidate(accountUuid);
         DatabaseConnection.afterCommit(() -> SETTINGS.invalidate(accountUuid));
         return new InboxSettings(settings.message(), settings.share(), settings.invitation(), settings.notification(), retention, settings.bots());
