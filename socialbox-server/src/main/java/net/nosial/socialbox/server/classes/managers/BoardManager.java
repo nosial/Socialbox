@@ -960,6 +960,8 @@ public final class BoardManager
         List<ChangeRows> read = new ArrayList<>(1);
         DatabaseConnection.transaction(() ->
         {
+            // The position first, since nothing committed after it may be half in what follows
+            long through = DatabaseConnection.count("SELECT modseq FROM boards WHERE address=?", board);
             List<Object[]> entries = DatabaseConnection.query("""
                     SELECT entry, modseq
                     FROM space_log
@@ -969,13 +971,13 @@ public final class BoardManager
                     id(board), after, limit + 1);
             List<Row> rows = DatabaseConnection.query("SELECT * FROM board_items WHERE board_id=? AND modseq>? ORDER BY modseq LIMIT ?", BoardManager::mapRow,
                     id(board), after, limit + 1);
-            read.add(new ChangeRows(List.copyOf(entries), List.copyOf(rows)));
+            read.add(new ChangeRows(SpaceReads.upTo(entries, entry -> (long) entry[1], through), SpaceReads.upTo(rows, Row::modseq, through)));
         });
         return read.getFirst();
     }
 
     /**
-     * Reads many boards' changes after their positions from one snapshot, as {@link #changeRows(String, long, int)}
+     * Reads many boards' changes after their positions, as {@link #changeRows(String, long, int)}
      * does for one, in a few statements for all of them.
      *
      * @param afters Each board's position.
@@ -998,6 +1000,9 @@ public final class BoardManager
                     idAfters.put(id, after);
                 }
             });
+            Map<String, Long> throughs = new HashMap<>();
+            DatabaseConnection.query("SELECT id, modseq FROM boards WHERE id IN (?)",
+                    resultSet -> throughs.put(addresses.get(resultSet.getLong("id")), resultSet.getLong("modseq")), idAfters.keySet());
             Map<String, List<Object[]>> entries = new HashMap<>();
             for(Object[] entry : DatabaseConnection.queryPages("SELECT space_id, entry, modseq FROM space_log", "space_id", idAfters, limit + 1,
                     resultSet -> new Object[]{addresses.get(resultSet.getLong("space_id")), Codec.decode(Encoding.MSGPACK, resultSet.getBytes("entry"), BoardEntry.class),
@@ -1015,11 +1020,12 @@ public final class BoardManager
 
             afters.keySet().forEach(board ->
             {
+                long through = throughs.getOrDefault(board, 0L);
                 List<Object[]> boardEntries = new ArrayList<>(entries.getOrDefault(board, List.of()));
                 boardEntries.sort(Comparator.comparingLong(entry -> (long) entry[1]));
                 List<Row> boardRows = new ArrayList<>(rows.getOrDefault(board, List.of()));
                 boardRows.sort(Comparator.comparingLong(Row::modseq));
-                read.put(board, new ChangeRows(List.copyOf(boardEntries), List.copyOf(boardRows)));
+                read.put(board, new ChangeRows(SpaceReads.upTo(boardEntries, entry -> (long) entry[1], through), SpaceReads.upTo(boardRows, Row::modseq, through)));
             });
         });
 
@@ -1211,7 +1217,7 @@ public final class BoardManager
         List<String> addresses = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query("""
                 SELECT address
                 FROM boards
-                WHERE posts>0 AND type<>? AND address>?
+                WHERE modseq>0 AND type<>? AND address>?
                 ORDER BY address LIMIT ?
                 """, resultSet -> resultSet.getString("address"), BoardType.PRIVATE.getName(), after, CLEANUP_BATCH), address -> address);
         for(String address : addresses)
@@ -1230,6 +1236,12 @@ public final class BoardManager
 
             if(state == null)
             {
+                if(isWithheld(board))
+                {
+                    // Usually gone already, unless the removal failed when it was withheld
+                    removed += removeContent(board);
+                }
+
                 continue;
             }
 
@@ -1308,10 +1320,10 @@ public final class BoardManager
      */
     private static void removeThread(BoardAddress board, UUID thread)
     {
-        List<UUID> items = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)",
-                resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), id(board), thread, thread);
         DatabaseConnection.withBoardLock(board, () ->
         {
+            List<UUID> items = DatabaseConnection.query("SELECT item_uuid FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)",
+                    resultSet -> DatabaseConnection.uuid(resultSet, "item_uuid"), id(board), thread, thread);
             boolean post = DatabaseConnection.count("SELECT COUNT(*) FROM board_items WHERE board_id=? AND item_uuid=? AND type=? AND deleted=0", id(board),
                     thread, BoardItemType.POST.getName()) > 0;
             DatabaseConnection.update("DELETE FROM board_items WHERE board_id=? AND (item_uuid=? OR root_uuid=?)", id(board), thread, thread);
@@ -1326,10 +1338,9 @@ public final class BoardManager
                 uncountPost(board);
             }
 
+            ContainerRefs.release(board.container(), items);
             return null;
         });
-
-        ContainerRefs.release(board.container(), items);
     }
 
     /**
