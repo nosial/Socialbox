@@ -74,9 +74,9 @@ public final class ProfileStream implements UpdateStreamProviderInterface
         Map<UUID, long[]> positions = new HashMap<>();
         if(!accounts.isEmpty())
         {
-            DatabaseConnection.query("SELECT account_uuid, profile_modseq, contact_modseq FROM account_state WHERE account_uuid IN (" +
-                    DatabaseConnection.placeholders(accounts.size()) + ")", resultSet -> positions.put(DatabaseConnection.uuid(resultSet, "account_uuid"),
-                    new long[]{resultSet.getLong("profile_modseq"), resultSet.getLong("contact_modseq")}), accounts.values().stream().map(UUID::toString).toArray());
+            DatabaseConnection.query("SELECT account_uuid, profile_modseq, contact_modseq FROM account_state WHERE account_uuid IN (?)", resultSet ->
+                    positions.put(DatabaseConnection.uuid(resultSet, "account_uuid"), new long[]{resultSet.getLong("profile_modseq"), resultSet.getLong("contact_modseq")}),
+                    accounts.values());
         }
 
         Map<String, Long> heads = new HashMap<>();
