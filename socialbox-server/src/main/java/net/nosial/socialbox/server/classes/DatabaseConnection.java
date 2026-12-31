@@ -393,20 +393,6 @@ public final class DatabaseConnection
     }
 
     /**
-     * Builds the parameter values of a statement that ends with an {@code IN (...)} list.
-     *
-     * @param leading The values before the list.
-     * @param values The values of the list; UUIDs and other objects are bound by their string form.
-     * @return The parameter values.
-     */
-    public static Object[] parameters(List<Object> leading, Collection<?> values)
-    {
-        List<Object> parameters = new ArrayList<>(leading);
-        values.forEach(value -> parameters.add(value instanceof byte[] ? value : value.toString()));
-        return parameters.toArray();
-    }
-
-    /**
      * Reads a UUID column.
      *
      * @param resultSet The row.
