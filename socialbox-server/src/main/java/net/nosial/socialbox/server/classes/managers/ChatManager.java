@@ -747,13 +747,16 @@ public final class ChatManager
             }
         }
 
+        String poster = chat + "|" + message.author();
+        long now = System.currentTimeMillis();
+        Long[] previous = {null};
         if(message.type() == ChatMessageType.MESSAGE)
         {
-            long now = System.currentTimeMillis();
             long window = ChatRules.isSlowed(state, message.author()) ? state.getSettings().slowMode() * 1000L : 0;
             boolean[] slowed = {false};
-            LAST_POST.asMap().compute(chat + "|" + message.author(), (key, last) ->
+            LAST_POST.asMap().compute(poster, (key, last) ->
             {
+                previous[0] = last;
                 slowed[0] = last != null && now - last < window;
                 return slowed[0] ? last : now;
             });
@@ -770,18 +773,29 @@ public final class ChatManager
             }
         }
 
-        if(message.replyToUuid() != null && getRow(chat, message.replyToUuid()) == null)
+        UUID shown = message.type() == ChatMessageType.MESSAGE ? message.messageUuid() : message.targetUuid();
+        boolean stored = false;
+        try
         {
-            throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "The answered message does not exist");
+            if(message.replyToUuid() != null && getRow(chat, message.replyToUuid()) == null)
+            {
+                throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "The answered message does not exist");
+            }
+
+            stored = DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
+            {
+                requireAllowed(current(chat), message, decoded, isJoined(chat, message.author()));
+                return store(chat, message, encoded, decoded);
+            });
+        }
+        finally
+        {
+            if(!stored && message.type() == ChatMessageType.MESSAGE)
+            {
+                LAST_POST.asMap().computeIfPresent(poster, (key, last) -> last == now ? previous[0] : last);
+            }
         }
 
-        UUID shown = message.type() == ChatMessageType.MESSAGE ? message.messageUuid() : message.targetUuid();
-        boolean stored = DatabaseConnection.withRowLock(DatabaseTable.CHATS, "address", chat.toString(), () ->
-        {
-            // Decided again under the lock, because a ban, deletion or takedown may have come in between
-            requireAllowed(current(chat), message, decoded, isJoined(chat, message.author()));
-            return store(chat, message, encoded, decoded);
-        });
         if(!stored)
         {
             return view(getRow(chat, shown), state, session.getAddress());
@@ -848,8 +862,11 @@ public final class ChatManager
                 }
 
                 long modseq = counters(chat)[1] + 1;
-                DatabaseConnection.update("UPDATE chat_messages SET content=?, edit=?, modseq=? WHERE chat_id=? AND message_uuid=?", encoded,
-                        Codec.encode(Encoding.MSGPACK, message), modseq, id(chat), message.targetUuid());
+                long before = getMessageSize(chat, message.targetUuid());
+                long size = encoded.length + 256;
+                DatabaseConnection.update("UPDATE chat_messages SET content=?, edit=?, size=?, modseq=? WHERE chat_id=? AND message_uuid=?", encoded,
+                        Codec.encode(Encoding.MSGPACK, message), size, modseq, id(chat), message.targetUuid());
+                releaseBytes(chat.toString(), before - size);
                 setModseq(chat, modseq);
                 ContainerRefs.attach(chat.container(), message.targetUuid(), Spaces.fileUuids(chat, content == null ? null : content.files()), message.author());
             }
@@ -1098,20 +1115,20 @@ public final class ChatManager
 
     /**
      * Reads the changed chat log entries, message rows, and related reactions for a chat after the
-     * specified modification sequence, using a single transaction to keep the returned snapshot consistent.
+     * specified modification sequence. Nothing past the position the chat had when the read
+     * began is included.
      *
      * @param chat The chat address whose changes are to be read.
      * @param after The exclusive modification sequence after which changes are returned.
      * @param limit The requested page size for each change stream; one additional row may be read to detect continuation.
-     * @return The collected change rows for the chat, including the snapshot boundary modification sequence.
+     * @return The collected change rows for the chat, including the position they reach.
      */
     private static ChangeRows changeRows(String chat, long after, int limit)
     {
         List<ChangeRows> read = new ArrayList<>(1);
         DatabaseConnection.transaction(() ->
         {
-            // The chat's position first, so the snapshot starts here
-            Long through = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat);
+            long through = DatabaseConnection.count("SELECT modseq FROM chats WHERE address=?", chat);
             List<Object[]> entries = DatabaseConnection.query("""
                     SELECT entry, modseq
                     FROM space_log
@@ -1122,14 +1139,14 @@ public final class ChatManager
                     id(chat), after, limit + 1);
             List<Row> rows = DatabaseConnection.query("SELECT * FROM chat_messages WHERE chat_id=? AND modseq>? ORDER BY modseq LIMIT ?", ChatManager::mapRow,
                     id(chat), after, limit + 1);
-            read.add(new ChangeRows(List.copyOf(entries), List.copyOf(rows), reactions(chat, rows), after,
-                    through == null ? 0 : through));
+            read.add(new ChangeRows(SpaceReads.upTo(entries, entry -> (long) entry[1], through), SpaceReads.upTo(rows, Row::modseq, through),
+                    reactions(chat, rows), after, through));
         });
         return read.getFirst();
     }
 
     /**
-     * Reads many chats' changes after their positions from one snapshot, as {@link #changeRows(String, long, int)}
+     * Reads many chats' changes after their positions, as {@link #changeRows(String, long, int)}
      * does for one, in a few statements for all of them.
      *
      * @param afters Each chat's position.
@@ -1176,7 +1193,7 @@ public final class ChatManager
                 chatEntries.sort(Comparator.comparingLong(entry -> (long) entry[1]));
                 List<Row> chatRows = new ArrayList<>(rows.getOrDefault(chat, List.of()));
                 chatRows.sort(Comparator.comparingLong(Row::modseq));
-                read.put(chat, new ChangeRows(List.copyOf(chatEntries), List.copyOf(chatRows),
+                read.put(chat, new ChangeRows(SpaceReads.upTo(chatEntries, entry -> (long) entry[1], through), SpaceReads.upTo(chatRows, Row::modseq, through),
                         reactions.getOrDefault(chat, new HashMap<>()), after, through));
             });
         });
@@ -1228,7 +1245,7 @@ public final class ChatManager
         List<ChangeRows> read = new ArrayList<>(1);
         DatabaseConnection.transaction(() ->
         {
-            Long through = DatabaseConnection.queryOne("SELECT modseq FROM chats WHERE address=?", resultSet -> resultSet.getLong("modseq"), chat);
+            long through = DatabaseConnection.count("SELECT modseq FROM chats WHERE address=?", chat);
             List<Object[]> entries = new ArrayList<>(DatabaseConnection.query("SELECT entry, modseq FROM space_log WHERE space_id=? ORDER BY modseq DESC LIMIT ?",
                     resultSet -> new Object[]{Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), ChatEntry.class),
                     resultSet.getLong("modseq")}, id(chat), TAIL));
@@ -1239,8 +1256,8 @@ public final class ChatManager
             base = Math.max(base, rows.size() < TAIL ? 0 : rows.getLast().modseq());
             Collections.reverse(entries);
             Collections.reverse(rows);
-            read.add(new ChangeRows(List.copyOf(entries), List.copyOf(rows), reactions(chat, rows), base,
-                    through == null ? 0 : through));
+            read.add(new ChangeRows(SpaceReads.upTo(entries, entry -> (long) entry[1], through), SpaceReads.upTo(rows, Row::modseq, through),
+                    reactions(chat, rows), base, through));
         });
         return read.getFirst();
     }
@@ -1423,16 +1440,14 @@ public final class ChatManager
         ChatState state = requireReader(chat, viewer);
         List<ChatMessageView> found = new ArrayList<>();
         long cursor = before == null ? Long.MAX_VALUE : before;
-        // Files are found by scanning newest first in pages, because the type is inside the content, which the index
-        // does not hold
         for(int scanned = 0; found.size() < limit && scanned < 20; scanned++)
         {
             List<Row> rows = DatabaseConnection.query("""
                     SELECT *
                     FROM chat_messages
-                    WHERE chat_id=? AND seq<? AND deleted=0 AND service IS NULL
+                    WHERE chat_id=? AND seq<? AND deleted=0 AND message_uuid IN (SELECT item_uuid FROM container_refs WHERE container=?)
                     ORDER BY seq DESC LIMIT 200
-                    """, ChatManager::mapRow, id(chat), cursor);
+                    """, ChatManager::mapRow, id(chat), cursor, chat.container());
             if(rows.isEmpty())
             {
                 break;
@@ -1529,7 +1544,11 @@ public final class ChatManager
 
             if(state == null)
             {
-                // Withheld, so its content is gone already
+                if(isWithheld(chat))
+                {
+                    removed += removeContent(chat);
+                }
+
                 continue;
             }
 
@@ -1622,17 +1641,13 @@ public final class ChatManager
             deleteReactions(chat, uuids);
             int count = DatabaseConnection.update("DELETE FROM chat_messages WHERE chat_id=? AND seq IN (?)", id(chat), positions);
             releaseBytes(chat.toString(), size);
+            ContainerRefs.release(chat.container(), uuids);
             return count;
         });
 
         if(deleted > 0)
         {
             DatabaseConnection.afterCommit(() -> SpaceReads.forget(chat.toString(), TAIL_READ));
-        }
-
-        if(!uuids.isEmpty())
-        {
-            ContainerRefs.release(chat.container(), uuids);
         }
 
         return deleted;
@@ -1702,10 +1717,10 @@ public final class ChatManager
             releaseBytes(chat.toString(), Math.max(0, size - 256));
             deleteReactions(chat, List.of(messageUuid));
             setModseq(chat, modseq);
+            ContainerRefs.release(chat.container(), List.of(messageUuid));
             return null;
         });
 
-        ContainerRefs.release(chat.container(), List.of(messageUuid));
         DatabaseConnection.afterCommit(() -> SpaceReads.forget(chat.toString(), TAIL_READ));
     }
 
