@@ -112,7 +112,8 @@ public final class AccountErasure
         DeviceAcks.erase(account.uuid());
         EventJournal.erase(account.uuid());
         Federation.forgetAddress(account.getAddress());
-        DatabaseConnection.update("UPDATE files SET status=?, owner_account_uuid=NULL WHERE owner_account_uuid=?", FileStatus.DELETED.getName(), account.uuid().toString());
+        DatabaseConnection.update("UPDATE files SET status=?, owner_account_uuid=NULL WHERE owner_account_uuid=?", FileStatus.DELETED.getName(),
+                account.uuid());
     }
 
     /**
@@ -123,8 +124,8 @@ public final class AccountErasure
     public static void scheduleMoved(UUID accountUuid)
     {
         long now = System.currentTimeMillis();
-        DatabaseConnection.update("REPLACE INTO account_erasures (account_uuid, erase_at, requested, session_uuid) VALUES (?, ?, ?, NULL)",
-                accountUuid.toString(), now + Configuration.getLimitsConfiguration().get(ServerLimit.MOVED_RETENTION), now);
+        DatabaseConnection.update("REPLACE INTO account_erasures (account_uuid, erase_at, requested, session_uuid) VALUES (?, ?, ?, NULL)", accountUuid,
+                now + Configuration.getLimitsConfiguration().get(ServerLimit.MOVED_RETENTION), now);
     }
 
     /**
@@ -134,7 +135,7 @@ public final class AccountErasure
      */
     public static void unscheduleMoved(UUID accountUuid)
     {
-        DatabaseConnection.update("DELETE FROM account_erasures WHERE account_uuid=?", accountUuid.toString());
+        DatabaseConnection.update("DELETE FROM account_erasures WHERE account_uuid=?", accountUuid);
     }
 
     /**
@@ -155,8 +156,8 @@ public final class AccountErasure
 
         long now = System.currentTimeMillis();
         long eraseAt = now + ProtocolConstant.ERASE_GRACE.getValue();
-        DatabaseConnection.update("INSERT INTO account_erasures (account_uuid, erase_at, requested, session_uuid) VALUES (?, ?, ?, ?)",
-                account.uuid().toString(), eraseAt, now, sessionUuid.toString());
+        DatabaseConnection.update("INSERT INTO account_erasures (account_uuid, erase_at, requested, session_uuid) VALUES (?, ?, ?, ?)", account.uuid(), eraseAt,
+                now, sessionUuid);
         EventJournal.publish(account.uuid(), EventType.SETTINGS_ERASE, Map.of("erase_at", eraseAt));
         // A host words nothing, so the category and erase_at say it and clients put it into words
         Notifications.notify(account.getAddress(), List.of(), TOPIC, NotificationCategory.ACCOUNT_ERASE, null, null, null, null,
@@ -173,7 +174,8 @@ public final class AccountErasure
      */
     public static boolean cancel(AccountRow account)
     {
-        boolean cancelled = DatabaseConnection.update("DELETE FROM account_erasures WHERE account_uuid=? AND erase_at>?", account.uuid().toString(), System.currentTimeMillis()) > 0;
+        boolean cancelled = DatabaseConnection.update("DELETE FROM account_erasures WHERE account_uuid=? AND erase_at>?", account.uuid(),
+                System.currentTimeMillis()) > 0;
         if(cancelled)
         {
             EventJournal.publish(account.uuid(), EventType.SETTINGS_ERASE, Map.of("erase_at", 0L));
@@ -192,7 +194,7 @@ public final class AccountErasure
     public static long pending(UUID accountUuid)
     {
         Long at = DatabaseConnection.queryOne("SELECT erase_at FROM account_erasures WHERE account_uuid=?", resultSet -> resultSet.getLong("erase_at"),
-                accountUuid.toString());
+                accountUuid);
         return at == null ? 0 : at;
     }
 

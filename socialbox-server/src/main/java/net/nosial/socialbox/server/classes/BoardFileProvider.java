@@ -100,7 +100,7 @@ public final class BoardFileProvider implements FileContainerProviderInterface
         }
 
         long limit = this.getCapacity(container) / 10 * 11;
-        return DatabaseConnection.update("UPDATE boards SET bytes=bytes+? WHERE address=? AND bytes+?<=?", sealedSize, board.toString(), sealedSize, limit) > 0;
+        return DatabaseConnection.update("UPDATE boards SET bytes=bytes+? WHERE address=? AND bytes+?<=?", sealedSize, board, sealedSize, limit) > 0;
     }
 
     @Override
@@ -126,7 +126,7 @@ public final class BoardFileProvider implements FileContainerProviderInterface
         }
         else if(board != null)
         {
-            DatabaseConnection.update("UPDATE boards SET bytes=GREATEST(0, bytes-?) WHERE address=?", sealedSize, board.toString());
+            DatabaseConnection.update("UPDATE boards SET bytes=GREATEST(0, bytes-?) WHERE address=?", sealedSize, board);
         }
     }
 }

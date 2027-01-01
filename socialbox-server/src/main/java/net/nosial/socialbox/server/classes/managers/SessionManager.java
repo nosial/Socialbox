@@ -87,16 +87,16 @@ public final class SessionManager
         session.setReservedClientSeq(Configuration.getLimitsConfiguration().get(ProtocolConstant.REPLAY_WINDOW));
         session.setReservedServerSeq(SERVER_SEQ_BLOCK);
         MISSING.invalidate(session.getUuid());
-        DatabaseConnection.update("INSERT INTO sessions (uuid, address, account_uuid, identity_key, identity_key_hash, client_name, client_version, session_keys, flags, authenticated, client_seq_reserved, server_seq_reserved, standing_expires, created, last_request, keys_created, device_uuid, previous_uuid, visit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                session.getUuid().toString(), session.getAddress() == null ? null : session.getAddress().toString(),
-                session.getAccountUuid() == null ? null : session.getAccountUuid().toString(),
-                session.getIdentityKey() == null ? null : session.getIdentityKey().toString(),
-                session.getIdentityKey() == null ? null : session.getIdentityKey().fingerprint(), session.getClientName(),
-                session.getClientVersion(), encryptKeys(session), session.serializeFlags(),
-                session.isAuthenticated(), session.getReservedClientSeq(), session.getReservedServerSeq(), session.getStandingExpires(),
-                session.getCreated(), session.getLastRequest(), session.getKeysCreated(),
-                session.getDeviceUuid().toString(), session.getPreviousUuid() == null ? null : session.getPreviousUuid().toString(),
-                session.getVisit() == null ? null : Codec.encode(Encoding.MSGPACK, session.getVisit()));
+        DatabaseConnection.update("""
+                INSERT INTO sessions (uuid, address, account_uuid, identity_key, identity_key_hash, client_name, client_version, session_keys,
+                    flags, authenticated, client_seq_reserved, server_seq_reserved, standing_expires, created, last_request, keys_created,
+                    device_uuid, previous_uuid, visit)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, session.getUuid(), session.getAddress(), session.getAccountUuid(), session.getIdentityKey(),
+                session.getIdentityKey() == null ? null : session.getIdentityKey().fingerprint(), session.getClientName(), session.getClientVersion(),
+                encryptKeys(session), session.serializeFlags(), session.isAuthenticated(), session.getReservedClientSeq(), session.getReservedServerSeq(),
+                session.getStandingExpires(), session.getCreated(), session.getLastRequest(), session.getKeysCreated(), session.getDeviceUuid(),
+                session.getPreviousUuid(), session.getVisit() == null ? null : Codec.encode(Encoding.MSGPACK, session.getVisit()));
         SESSIONS.put(session.getUuid(), session);
     }
 
@@ -125,7 +125,7 @@ public final class SessionManager
             return null;
         }
 
-        SessionRow session = SESSIONS.get(uuid, key -> DatabaseConnection.queryOne("SELECT * FROM sessions WHERE uuid=?", SessionManager::mapSession, key.toString()));
+        SessionRow session = SESSIONS.get(uuid, key -> DatabaseConnection.queryOne("SELECT * FROM sessions WHERE uuid=?", SessionManager::mapSession, key));
         if(session == null)
         {
             MISSING.put(uuid, Boolean.TRUE);
@@ -160,8 +160,8 @@ public final class SessionManager
      */
     private static List<SessionRow> successors(UUID uuid)
     {
-        return DatabaseConnection.query("SELECT uuid FROM sessions WHERE previous_uuid=? ORDER BY keys_created DESC", resultSet -> UUID.fromString(resultSet.getString("uuid")),
-                uuid.toString()).stream().map(SessionManager::getSession).filter(Objects::nonNull).toList();
+        return DatabaseConnection.query("SELECT uuid FROM sessions WHERE previous_uuid=? ORDER BY keys_created DESC",
+                resultSet -> UUID.fromString(resultSet.getString("uuid")), uuid).stream().map(SessionManager::getSession).filter(Objects::nonNull).toList();
     }
 
     /**
@@ -188,8 +188,12 @@ public final class SessionManager
             session.setUpdates(old.getUpdates());
             session.setVisit(old.getAccountUuid() == null ? handshake.finish().visit() : null);
             createSession(session);
-            DatabaseConnection.update("UPDATE sessions AS renewed JOIN sessions AS old ON old.uuid=renewed.previous_uuid SET renewed.push=old.push, renewed.updates=old.updates WHERE renewed.uuid=?",
-                    session.getUuid().toString());
+            DatabaseConnection.update("""
+                    UPDATE sessions AS renewed
+                    JOIN sessions AS old ON old.uuid=renewed.previous_uuid
+                    SET renewed.push=old.push, renewed.updates=old.updates
+                    WHERE renewed.uuid=?
+                    """, session.getUuid());
         }
 
         // Whoever closed the old session meanwhile did not find this one
@@ -270,9 +274,8 @@ public final class SessionManager
      */
     public static void updateSession(SessionRow session)
     {
-        DatabaseConnection.update("UPDATE sessions SET account_uuid=?, flags=?, authenticated=?, standing_expires=? WHERE uuid=?",
-                session.getAccountUuid() == null ? null : session.getAccountUuid().toString(), session.serializeFlags(),
-                session.isAuthenticated(), session.getStandingExpires(), session.getUuid().toString());
+        DatabaseConnection.update("UPDATE sessions SET account_uuid=?, flags=?, authenticated=?, standing_expires=? WHERE uuid=?", session.getAccountUuid(),
+                session.serializeFlags(), session.isAuthenticated(), session.getStandingExpires(), session.getUuid());
     }
 
     /**
@@ -299,8 +302,8 @@ public final class SessionManager
             }
 
             long reserved = seq + Configuration.getLimitsConfiguration().get(ProtocolConstant.REPLAY_WINDOW);
-            DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=GREATEST(client_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved, encryptKeys(session),
-                    session.getUuid().toString());
+            DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=GREATEST(client_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved,
+                    encryptKeys(session), session.getUuid());
             session.setReservedClientSeq(reserved);
         }
     }
@@ -323,8 +326,8 @@ public final class SessionManager
                 if(seq > session.getReservedServerSeq())
                 {
                     long reserved = seq + SERVER_SEQ_BLOCK;
-                    DatabaseConnection.update("UPDATE sessions SET server_seq_reserved=GREATEST(server_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved, encryptKeys(session),
-                            session.getUuid().toString());
+                    DatabaseConnection.update("UPDATE sessions SET server_seq_reserved=GREATEST(server_seq_reserved, ?), session_keys=? WHERE uuid=?", reserved,
+                            encryptKeys(session), session.getUuid());
                     session.setReservedServerSeq(reserved);
                 }
             }
@@ -349,8 +352,8 @@ public final class SessionManager
         }
 
         session.setPersistedLastRequest(now);
-        WriteBehind.submit(session.getUuid(), () -> DatabaseConnection.update("UPDATE sessions SET last_request=GREATEST(last_request, ?) WHERE uuid=?",
-                now, session.getUuid().toString()));
+        WriteBehind.submit(session.getUuid(), () -> DatabaseConnection.update("UPDATE sessions SET last_request=GREATEST(last_request, ?) WHERE uuid=?", now,
+                session.getUuid()));
     }
 
     /**
@@ -372,8 +375,12 @@ public final class SessionManager
             {
                 synchronized(session.getReservationLock())
                 {
-                    DatabaseConnection.update("UPDATE sessions SET client_seq_reserved=?, server_seq_reserved=?, session_keys=?, last_request=GREATEST(last_request, ?) WHERE uuid=?",
-                            session.getReplayWindow().getHighest(), session.getServerSeq(), encryptKeys(session), session.getLastRequest(), session.getUuid().toString());
+                    DatabaseConnection.update("""
+                            UPDATE sessions
+                            SET client_seq_reserved=?, server_seq_reserved=?, session_keys=?, last_request=GREATEST(last_request, ?)
+                            WHERE uuid=?
+                            """, session.getReplayWindow().getHighest(), session.getServerSeq(), encryptKeys(session), session.getLastRequest(),
+                            session.getUuid());
                 }
             }
             catch(RuntimeException e)
@@ -397,23 +404,23 @@ public final class SessionManager
                 now - Configuration.getLimitsConfiguration().get(ProtocolConstant.TRANSPORT_KEY_LIFETIME));
         Stream.concat(SESSIONS.asMap().values().stream(), ATTACHED.values().stream().map(Attachment::session)).filter(session -> !session.hasKeys())
                 .forEach(SessionRow::dropKeys);
-        return pruneWhere("last_request < ?", lifetimeCutoff) +
-                pruneWhere("last_request < ? AND account_uuid IS NULL", inactivityCutoff);
+        return deleteBatches("DELETE FROM sessions WHERE last_request<? LIMIT ?", lifetimeCutoff) +
+                deleteBatches("DELETE FROM sessions WHERE last_request<? AND account_uuid IS NULL LIMIT ?", inactivityCutoff);
     }
 
     /**
-     * Deletes sessions matching the given SQL condition in batches.
+     * Deletes old sessions in batches.
      *
-     * @param condition The SQL condition to append after the WHERE clause.
-     * @param parameters The parameters bound to the condition.
+     * @param sql The statement, whose last parameter is the most rows to delete.
+     * @param cutoff The time before which they are old (ms).
      * @return The total number of deleted sessions.
      */
-    private static int pruneWhere(String condition, Object... parameters)
+    private static int deleteBatches(String sql, long cutoff)
     {
         int total = 0;
         for(int batch = 0; batch < 1000; batch++)
         {
-            int deleted = DatabaseConnection.update("DELETE FROM sessions WHERE " + condition + " LIMIT 1000", parameters);
+            int deleted = DatabaseConnection.update(sql, cutoff, 1000);
             total += deleted;
             if(deleted < 1000)
             {
@@ -439,7 +446,7 @@ public final class SessionManager
     {
         session.close();
         // A closed session is deleted at once. Its closed copy in memory still answers late requests with SESSION_EXPIRED
-        DatabaseConnection.update("DELETE FROM sessions WHERE uuid=?", session.getUuid().toString());
+        DatabaseConnection.update("DELETE FROM sessions WHERE uuid=?", session.getUuid());
         UpdateHub.removeSession(session);
         SessionRpc.remove(session.getUuid());
         PushWakes.forget(session.getAccountUuid());
@@ -472,7 +479,7 @@ public final class SessionManager
      */
     public static void closeSessionsOfAccount(UUID accountUuid)
     {
-        DatabaseConnection.update("DELETE FROM sessions WHERE account_uuid=?", accountUuid.toString());
+        DatabaseConnection.update("DELETE FROM sessions WHERE account_uuid=?", accountUuid);
         // Only once the rows are gone for everyone, or a session could be loaded again in between
         DatabaseConnection.afterCommit(() -> endSessionsOfAccount(accountUuid));
     }
@@ -498,7 +505,8 @@ public final class SessionManager
      */
     public static void closeRemoteSessions(Predicate<PeerAddress> matches)
     {
-        DatabaseConnection.query("SELECT DISTINCT address FROM sessions WHERE account_uuid IS NULL AND address IS NOT NULL", resultSet -> resultSet.getString("address"))
+        DatabaseConnection.query("SELECT DISTINCT address FROM sessions WHERE account_uuid IS NULL AND address IS NOT NULL",
+                resultSet -> resultSet.getString("address"))
                 .stream().filter(address -> matches.test(PeerAddress.parse(address)))
                 .forEach(address -> DatabaseConnection.update("DELETE FROM sessions WHERE account_uuid IS NULL AND address=?", address));
         Predicate<SessionRow> remote = session -> session.getAccountUuid() == null && session.getAddress() != null && matches.test(session.getAddress());
@@ -519,7 +527,7 @@ public final class SessionManager
      */
     public static long countOpen(UUID accountUuid)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM sessions WHERE account_uuid=?", accountUuid.toString());
+        return DatabaseConnection.count("SELECT COUNT(*) FROM sessions WHERE account_uuid=?", accountUuid);
     }
 
     /**
@@ -695,7 +703,7 @@ public final class SessionManager
     public static void setUpdates(SessionRow session, UpdateSelection updates)
     {
         DatabaseConnection.update("UPDATE sessions SET updates=? WHERE uuid=?", updates == null ? null : Codec.encode(Encoding.MSGPACK, updates),
-                session.getUuid().toString());
+                session.getUuid());
         session.setUpdates(updates);
     }
 
@@ -708,8 +716,8 @@ public final class SessionManager
     public static void setPush(SessionRow session, String endpoint)
     {
         // Sealed, so a copy of the database does not tie devices to their push accounts
-        DatabaseConnection.update("UPDATE sessions SET push=? WHERE uuid=?", endpoint == null ? null : PushWakes.sealEndpoint(session.getDeviceUuid(), endpoint),
-                session.getUuid().toString());
+        DatabaseConnection.update("UPDATE sessions SET push=? WHERE uuid=?",
+                endpoint == null ? null : PushWakes.sealEndpoint(session.getDeviceUuid(), endpoint), session.getUuid());
         PushWakes.forget(session.getAccountUuid());
     }
 
@@ -742,8 +750,7 @@ public final class SessionManager
      */
     private static LpReader decryptKeys(UUID uuid, byte[] encrypted)
     {
-        return new LpReader(Cryptography.unseal(ServerIdentity.getInternalKey(), encrypted,
-                LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray()));
+        return new LpReader(ServerIdentity.unseal(encrypted, LpWriter.label(DomainLabel.SESSION_KEYS).uuid(uuid).toByteArray()));
     }
 
     /**

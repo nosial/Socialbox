@@ -73,6 +73,10 @@ public class BoardTest extends SocialboxTestCase
         assertEquals(1, posts.items().size());
         assertEquals(1, alice.client().boards().listComments(board, post.item().itemUuid()).size());
         assertTrue(john.client().boards().listPosts(board, BoardSort.HOT, 1).items().stream().allMatch(view -> john.client().boards().verify(view)));
+        for(BoardSort sort : BoardSort.values())
+        {
+            assertTrue(john.client().boards().listPosts(board, sort, Integer.MAX_VALUE).items().isEmpty(), sort.name());
+        }
     }
 
     @Test

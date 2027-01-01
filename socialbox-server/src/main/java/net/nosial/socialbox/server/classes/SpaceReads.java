@@ -18,11 +18,13 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 
 public final class SpaceReads
@@ -148,6 +150,22 @@ public final class SpaceReads
     public static void changed(String space)
     {
         version(space).set(STAMPS.incrementAndGet());
+    }
+
+    /**
+     * Returns the changes up to a position. A space's log and its items are read by separate statements, and what is committed
+     * between them is seen by the later one only. Whatever lies past the position read before both is left to the next read, so
+     * no reader moves past a change it was not given.
+     *
+     * @param changes The changes, in the order of their positions.
+     * @param position Returns a change's position.
+     * @param through The position.
+     * @param <T> The type of the changes.
+     * @return The changes at or before the position.
+     */
+    public static <T> List<T> upTo(List<T> changes, ToLongFunction<T> position, long through)
+    {
+        return changes.stream().takeWhile(change -> position.applyAsLong(change) <= through).toList();
     }
 
     /**

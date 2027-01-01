@@ -316,12 +316,19 @@ public final class TransparencyMethods extends AbstractMethods
                         continue;
                     }
 
-                    // Merged with what another device shared meanwhile, so neither overwrites a newer head
-                    this.client.sync().update(HEADS, domain, value ->
+                    try
                     {
-                        TransparencyHead current = value == null ? null : Codec.decode(Encoding.MSGPACK, value, TransparencyHead.class);
-                        return current != null && current.size() >= head.size() && this.client.getResolver().isTrustedKey(domain, current.hostKey()) ? value : Codec.encode(Encoding.MSGPACK, head);
-                    });
+                        this.client.sync().update(HEADS, domain, value ->
+                        {
+                            TransparencyHead current = value == null ? null : Codec.decode(Encoding.MSGPACK, value, TransparencyHead.class);
+                            return current != null && current.size() >= head.size() && this.client.getResolver().isTrustedKey(domain, current.hostKey()) ? value : Codec.encode(Encoding.MSGPACK, head);
+                        });
+                    }
+                    catch(RuntimeException e)
+                    {
+                        this.unshared.add(domain);
+                        throw e;
+                    }
                 }
 
                 this.shared = System.currentTimeMillis();

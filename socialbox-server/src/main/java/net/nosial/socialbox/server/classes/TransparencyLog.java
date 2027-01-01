@@ -79,7 +79,7 @@ public final class TransparencyLog
      */
     public static synchronized TransparencyProof prove(PeerAddress address, long knownSize)
     {
-        load();
+        settle();
         AccountLogHead logHead = HEADS.get(address);
         if(logHead == null)
         {
@@ -100,7 +100,7 @@ public final class TransparencyLog
      */
     public static synchronized List<byte[]> consistency(long from, long to)
     {
-        load();
+        settle();
         if(from < 1 || from > to || to > HISTORY.size())
         {
             throw new SocialboxException(StandardError.NOT_FOUND, "The transparency history has " + HISTORY.size() + " maps");
@@ -116,7 +116,7 @@ public final class TransparencyLog
      */
     public static synchronized TransparencyHead head()
     {
-        load();
+        settle();
         return head;
     }
 
@@ -130,8 +130,12 @@ public final class TransparencyLog
             return;
         }
 
-        for(Object[] row : DatabaseConnection.query("SELECT a.username, l.entry FROM account_log l JOIN accounts a ON a.uuid=l.account_uuid WHERE l.seq=" +
-                "(SELECT MAX(m.seq) FROM account_log m WHERE m.account_uuid=l.account_uuid)", resultSet -> new Object[]{resultSet.getString("username"),
+        for(Object[] row : DatabaseConnection.query("""
+                SELECT a.username, l.entry
+                FROM account_log l
+                JOIN accounts a ON a.uuid=l.account_uuid
+                WHERE l.seq=(SELECT MAX(m.seq) FROM account_log m WHERE m.account_uuid=l.account_uuid)
+                """, resultSet -> new Object[]{resultSet.getString("username"),
                 Codec.decodeStored(Encoding.MSGPACK, resultSet.getBytes("entry"), AccountLogEntry.class)}))
         {
             AccountLogEntry entry = (AccountLogEntry) row[1];
@@ -143,13 +147,21 @@ public final class TransparencyLog
         List<byte[]> roots = DatabaseConnection.query("SELECT map_root FROM transparency_epochs ORDER BY idx", resultSet -> resultSet.getBytes("map_root"));
         roots.forEach(root -> HISTORY.append(Transparency.epochLeaf(HISTORY.size(), root)));
         loaded = true;
-        if(roots.isEmpty() || !Arrays.equals(roots.getLast(), MAP.root()))
-        {
-            commit();
-        }
-        else
+        if(!roots.isEmpty() && Arrays.equals(roots.getLast(), MAP.root()))
         {
             head = TransparencyHead.create(ServerIdentity.getDomain(), HISTORY.size(), HISTORY.root(HISTORY.size()), MAP.root(), ServerIdentity.getHostKeyPair());
+        }
+    }
+
+    /**
+     * Loads the log and commits the map if the signed head does not cover it, as after a commit that failed.
+     */
+    private static void settle()
+    {
+        load();
+        if(head == null || !Arrays.equals(head.mapRoot(), MAP.root()))
+        {
+            commit();
         }
     }
 

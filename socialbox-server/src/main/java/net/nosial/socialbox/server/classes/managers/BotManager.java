@@ -112,7 +112,18 @@ public final class BotManager
         }
 
         // One at a time per owner and per name, so parallel calls neither pass the limit nor share a name with a space
-        return Locks.withLock("bots:" + (owner == null ? "host" : owner.uuid()), () -> Spaces.claimName(address.username(), () -> create(owner, address, displayName, configuration)));
+        return Locks.withLock(ownerLock(owner), () -> Spaces.claimName(address.username(), () -> create(owner, address, displayName, configuration)));
+    }
+
+    /**
+     * Returns the lock under which bots of an owner are counted and added.
+     *
+     * @param owner The owning account, null for the server itself.
+     * @return The lock's key.
+     */
+    private static String ownerLock(AccountRow owner)
+    {
+        return "bots:" + (owner == null ? "host" : owner.uuid());
     }
 
     /**
@@ -143,8 +154,10 @@ public final class BotManager
             }
 
             long now = System.currentTimeMillis();
-            DatabaseConnection.update("INSERT INTO bots (bot_account_uuid, owner_account_uuid, account_key, enabled, commands, created) VALUES (?, ?, ?, ?, ?, ?)",
-                    bot.uuid().toString(), uuidOf(owner), seal(bot.uuid(), identity.accountKeyPair()), names(configuration.features()),
+            DatabaseConnection.update("""
+                    INSERT INTO bots (bot_account_uuid, owner_account_uuid, account_key, enabled, commands, created)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, bot.uuid(), uuidOf(owner), seal(bot.uuid(), identity.accountKeyPair()), names(configuration.features()),
                     Codec.encode(Encoding.MSGPACK, List.of()), now);
             BotCreated created = new BotCreated(info(row(bot.uuid())), key(bot, session));
             log.info("Created bot {} ({}) for {}", address, bot.uuid(), name(owner));
@@ -201,8 +214,7 @@ public final class BotManager
     public static BotInfo setFeatures(AccountRow owner, PeerAddress bot, List<BotFeature> enabled)
     {
         Row row = owned(owner, bot);
-        DatabaseConnection.update("UPDATE bots SET enabled=? WHERE bot_account_uuid=?", names(enabled == null ? Set.of() : Set.copyOf(enabled)),
-                row.bot().toString());
+        DatabaseConnection.update("UPDATE bots SET enabled=? WHERE bot_account_uuid=?", names(enabled == null ? Set.of() : Set.copyOf(enabled)), row.bot());
         BotPolicy.invalidate(row.bot());
         ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
         return info(row(row.bot()));
@@ -226,7 +238,7 @@ public final class BotManager
             throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "At most 100 well formed commands, each named once");
         }
 
-        DatabaseConnection.update("UPDATE bots SET commands=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, list), row.bot().toString());
+        DatabaseConnection.update("UPDATE bots SET commands=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, list), row.bot());
         ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
         return profile(row.bot());
     }
@@ -247,7 +259,7 @@ public final class BotManager
             throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Requirements name known permissions and well formed scopes, each once");
         }
 
-        DatabaseConnection.update("UPDATE bots SET requirements=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, requirements), row.bot().toString());
+        DatabaseConnection.update("UPDATE bots SET requirements=? WHERE bot_account_uuid=?", Codec.encode(Encoding.MSGPACK, requirements), row.bot());
         ProfileNotices.changed(row.bot(), PrivacyState.PUBLIC);
         return profile(row.bot());
     }
@@ -349,7 +361,8 @@ public final class BotManager
      */
     public static void transfer(AccountRow bot, AccountRow owner, Runnable record)
     {
-        List<TypedKey> keys = Locks.withLock("bot:" + bot.uuid(), () -> replaceOwner(bot, owner, record));
+        // The new owner's lock comes first, so parallel transfers and creations never pass its limit together
+        List<TypedKey> keys = Locks.withLock(ownerLock(owner), () -> Locks.withLock("bot:" + bot.uuid(), () -> replaceOwner(bot, owner, record)));
         keys.forEach(SessionManager::closeSessionsOfIdentity);
     }
 
@@ -399,7 +412,7 @@ public final class BotManager
 
             startGeneration(bot, identity, entries, Set.copyOf(active), state);
             // Within the lock, so the previous owner cannot issue itself a key in between
-            DatabaseConnection.update("UPDATE bots SET owner_account_uuid=? WHERE bot_account_uuid=?", uuidOf(owner), bot.uuid().toString());
+            DatabaseConnection.update("UPDATE bots SET owner_account_uuid=? WHERE bot_account_uuid=?", uuidOf(owner), bot.uuid());
             record.run();
             log.info("Bot {} ({}) belongs to {} now", bot.getAddress(), bot.uuid(), name(owner));
             return active;
@@ -413,8 +426,8 @@ public final class BotManager
      */
     public static void deleteOwnedBy(UUID owner)
     {
-        for(UUID bot : DatabaseConnection.query("SELECT bot_account_uuid FROM bots WHERE owner_account_uuid=?", resultSet ->
-                DatabaseConnection.uuid(resultSet, "bot_account_uuid"), owner.toString()))
+        for(UUID bot : DatabaseConnection.query("SELECT bot_account_uuid FROM bots WHERE owner_account_uuid=?",
+                resultSet -> DatabaseConnection.uuid(resultSet, "bot_account_uuid"), owner))
         {
             erase(bot, owner);
         }
@@ -603,7 +616,7 @@ public final class BotManager
      */
     private static Row row(UUID bot)
     {
-        return DatabaseConnection.queryOne("SELECT * FROM bots WHERE bot_account_uuid=?", BotManager::mapRow, bot.toString());
+        return DatabaseConnection.queryOne("SELECT * FROM bots WHERE bot_account_uuid=?", BotManager::mapRow, bot);
     }
 
     /**

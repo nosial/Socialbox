@@ -25,8 +25,10 @@ import net.nosial.socialbox.exceptions.TransportException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -129,8 +131,14 @@ public final class Outbox
     public int resend()
     {
         int answered = 0;
+        Set<String> unreachable = new HashSet<>();
         for(Entry entry : this.entries())
         {
+            if(unreachable.contains(entry.domain()))
+            {
+                continue;
+            }
+
             try
             {
                 @SuppressWarnings("unchecked")
@@ -139,7 +147,8 @@ public final class Outbox
             }
             catch(TransportException e)
             {
-                return answered;
+                unreachable.add(entry.domain());
+                continue;
             }
             catch(SocialboxException e)
             {

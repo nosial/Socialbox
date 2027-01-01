@@ -16,6 +16,7 @@ package net.nosial.socialbox.server.classes;
 
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.enums.StandardError;
+import net.nosial.socialbox.objects.Page;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.server.classes.configuration.DatabaseConfiguration;
 import net.nosial.socialbox.server.enums.DatabaseTable;
@@ -34,6 +35,7 @@ import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -97,8 +99,8 @@ public final class DatabaseConnection
     /**
      * Executes an insert, update or delete statement.
      *
-     * @param sql The statement with '?' placeholders.
-     * @param parameters The parameter values.
+     * @param sql The statement with '?' placeholders. The one of a collection stands for all its values, as in {@code IN (?)}.
+     * @param parameters The parameter values, bound as {@link #prepare} describes, so callers pass objects as they are.
      * @return The number of affected rows.
      * @throws SocialboxException If the statement fails.
      */
@@ -279,7 +281,7 @@ public final class DatabaseConnection
      */
     public static <T> T withPeerLock(UUID accountUuid, Supplier<T> work)
     {
-        return withRowLock("accounts", "uuid", accountUuid.toString(), work);
+        return withRowLock(DatabaseTable.ACCOUNTS, "uuid", accountUuid.toString(), work);
     }
 
     /**
@@ -293,21 +295,21 @@ public final class DatabaseConnection
      */
     public static <T> T withBoardLock(BoardAddress board, Supplier<T> work)
     {
-        return withRowLock("boards", "address", board.toString(), work);
+        return withRowLock(DatabaseTable.BOARDS, "address", board.toString(), work);
     }
 
     /**
      * Runs work inside a transaction that holds the row lock of a row identified by a key in a table, so changes of
      * one space (a private space, a group chat) are serialized while different ones proceed in parallel.
      *
-     * @param table The table ({@code spaces}, {@code chats}); never user input.
-     * @param key The key column ({@code address}).
+     * @param table The table.
+     * @param key The key column ({@code address}); never user input.
      * @param value The row's key.
      * @param work The work.
      * @param <T> The result type.
      * @return The work's result, may be null.
      */
-    public static <T> T withRowLock(String table, String key, String value, Supplier<T> work)
+    public static <T> T withRowLock(DatabaseTable table, String key, String value, Supplier<T> work)
     {
         if(TRANSACTION.isBound())
         {
@@ -318,30 +320,79 @@ public final class DatabaseConnection
 
         // Waiters queue here, without a connection; the row lock below is then taken without contention from this
         // server, so a hot row (a busy chat) never ties up more than one pooled connection
-        return Locks.withLock(table + ":" + value, () -> lockedWork(table, key, value, work));
+        return Locks.withLock(table.getTableName() + ":" + value, () -> lockedWork(table, key, value, work));
     }
 
-    private static <T> T lockedWork(String table, String key, String value, Supplier<T> work)
+    private static <T> T lockedWork(DatabaseTable table, String key, String value, Supplier<T> work)
     {
         List<T> result = new ArrayList<>(1);
         transaction(() ->
         {
-            query("SELECT " + key + " FROM " + table + " WHERE " + key + "=? FOR UPDATE", resultSet -> resultSet.getString(1), value);
+            query("SELECT " + key + " FROM " + table.getTableName() + " WHERE " + key + "=? FOR UPDATE", resultSet -> resultSet.getString(1), value);
             result.add(work.get());
         });
         return result.getFirst();
     }
 
     /**
-     * Returns the placeholders of an {@code IN (...)} list, so a statement can act on many rows at once instead of
-     * running once per row.
+     * Gives every collection among the parameters one placeholder per value, so a statement writes {@code IN (?)} and
+     * takes the collection as one parameter. An empty collection keeps its one placeholder, which is bound to NULL and
+     * matches nothing.
      *
-     * @param count The number of values, at least 1.
-     * @return The placeholders, e.g. {@code "?, ?, ?"}.
+     * @param sql The statement, whose only question marks are placeholders.
+     * @param parameters The parameter values.
+     * @return The statement to prepare.
      */
-    public static String placeholders(int count)
+    static String expand(String sql, Object... parameters)
     {
-        return String.join(", ", Collections.nCopies(Math.max(1, count), "?"));
+        if(Arrays.stream(parameters).noneMatch(Collection.class::isInstance))
+        {
+            return sql;
+        }
+
+        StringBuilder expanded = new StringBuilder(sql.length() + 64);
+        int parameter = 0;
+        for(char character : sql.toCharArray())
+        {
+            if(character == '?' && parameters[parameter++] instanceof Collection<?> values)
+            {
+                expanded.append(String.join(", ", Collections.nCopies(Math.max(1, values.size()), "?")));
+            }
+            else
+            {
+                expanded.append(character);
+            }
+        }
+
+        return expanded.toString();
+    }
+
+    /**
+     * Returns the values to bind to a statement of {@link #expand}, with each collection replaced by its values.
+     *
+     * @param parameters The parameter values.
+     * @return The values, one per placeholder.
+     */
+    static Object[] flatten(Object... parameters)
+    {
+        List<Object> values = new ArrayList<>(parameters.length);
+        for(Object parameter : parameters)
+        {
+            if(!(parameter instanceof Collection<?> collection))
+            {
+                values.add(parameter);
+            }
+            else if(collection.isEmpty())
+            {
+                values.add(null);
+            }
+            else
+            {
+                values.addAll(collection);
+            }
+        }
+
+        return values.toArray();
     }
 
     /**
@@ -393,20 +444,6 @@ public final class DatabaseConnection
     }
 
     /**
-     * Builds the parameter values of a statement that ends with an {@code IN (...)} list.
-     *
-     * @param leading The values before the list.
-     * @param values The values of the list; UUIDs and other objects are bound by their string form.
-     * @return The parameter values.
-     */
-    public static Object[] parameters(List<Object> leading, Collection<?> values)
-    {
-        List<Object> parameters = new ArrayList<>(leading);
-        values.forEach(value -> parameters.add(value instanceof byte[] ? value : value.toString()));
-        return parameters.toArray();
-    }
-
-    /**
      * Reads a UUID column.
      *
      * @param resultSet The row.
@@ -423,9 +460,9 @@ public final class DatabaseConnection
     /**
      * Executes a query and maps every row.
      *
-     * @param sql The query with '?' placeholders.
+     * @param sql The query with '?' placeholders. The one of a collection stands for all its values, as in {@code IN (?)}.
      * @param mapper Maps a row to a value.
-     * @param parameters The parameter values.
+     * @param parameters The parameter values, bound as {@link #prepare} describes, so callers pass objects as they are.
      * @param <T> The value type.
      * @return The mapped rows.
      * @throws SocialboxException If the query fails.
@@ -465,6 +502,38 @@ public final class DatabaseConnection
     {
         List<T> results = query(sql, mapper, parameters);
         return results.isEmpty() ? null : results.getFirst();
+    }
+
+    /**
+     * Executes a query for one page of rows. One row more than the page is read, which tells whether more follow.
+     *
+     * @param sql The query with '?' placeholders, ending with its order and without a limit.
+     * @param mapper Maps a row to a value.
+     * @param page The page, from 1.
+     * @param size The page size.
+     * @param parameters The parameter values of the query.
+     * @param <T> The value type.
+     * @return The page.
+     * @throws SocialboxException If the query fails.
+     */
+    public static <T> Page<T> queryPage(String sql, RowMapper<T> mapper, int page, int size, Object... parameters)
+    {
+        Object[] values = Arrays.copyOf(parameters, parameters.length + 2);
+        values[parameters.length] = size + 1L;
+        values[parameters.length + 1] = offset(page, size);
+        return Page.of(query(sql + " LIMIT ? OFFSET ?", mapper, values), page, size);
+    }
+
+    /**
+     * Returns how many rows come before a page.
+     *
+     * @param page The page, from 1.
+     * @param size The page size.
+     * @return The number of rows, which may be past what an int holds.
+     */
+    public static long offset(int page, int size)
+    {
+        return (page - 1L) * size;
     }
 
     /**
@@ -739,7 +808,7 @@ public final class DatabaseConnection
 
     /**
      * Prepares a statement and binds its parameters. Enums are bound by name, other objects by their string form
-     * unless JDBC supports them natively.
+     * unless JDBC supports them natively. Collections are bound value by value.
      *
      * @param connection The connection.
      * @param sql The statement.
@@ -749,8 +818,8 @@ public final class DatabaseConnection
      */
     private static PreparedStatement prepare(Connection connection, String sql, Object... parameters) throws SQLException
     {
-        PreparedStatement statement = connection.prepareStatement(sql);
-        bind(statement, parameters);
+        PreparedStatement statement = connection.prepareStatement(expand(sql, parameters));
+        bind(statement, flatten(parameters));
         return statement;
     }
 
@@ -775,6 +844,7 @@ public final class DatabaseConnection
                 case Integer number -> statement.setInt(i + 1, number);
                 case Boolean bool -> statement.setBoolean(i + 1, bool);
                 case byte[] bytes -> statement.setBytes(i + 1, bytes);
+                case Collection<?> ignored -> throw new IllegalArgumentException("A batch takes no collections");
                 default -> statement.setString(i + 1, value.toString());
             }
         }

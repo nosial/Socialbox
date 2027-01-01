@@ -118,7 +118,7 @@ public final class EventJournal
             items.add(new Event(entry.seq(), entry.value().type(), entry.value().data(), entry.value().created()));
         }
 
-        long cursor = more ? entries.get(limit - 1).seq() : latest;
+        long cursor = more ? entries.get(limit - 1).seq() : entries.isEmpty() ? latest : Math.max(latest, entries.getLast().seq());
         return new UpdatePage(UpdateStreams.ACCOUNT, after, items, cursor, more, false, null, null);
     }
 

@@ -121,6 +121,23 @@ public class ArchiveTest
     }
 
     @Test
+    public void testScanAcrossAFlush() throws IOException
+    {
+        try(ArchiveSet archive = ArchiveSet.open(this.directory, "scan", ArchiveOptions.of("test", List.of(KEY)), KEY))
+        {
+            archive.append(ArchiveRecord.of(key(0), "n", 0, Map.of()));
+            archive.flush();
+            archive.append(ArchiveRecord.of(key(1), "n", 1, Map.of()));
+            Iterable<ArchiveRecord> before = archive.getParts().getFirst().scan();
+            assertEquals(List.of(key(0), key(1)), keys(before));
+
+            archive.flush();
+            assertEquals(List.of(key(0), key(1)), keys(before));
+            assertEquals(List.of(key(0), key(1)), keys(archive.scan()));
+        }
+    }
+
+    @Test
     public void testPartsAndKeyRotation() throws IOException
     {
         FileKey second = FileKey.secret("archive:2", Cryptography.randomBytes(32));
@@ -345,9 +362,15 @@ public class ArchiveTest
      * @param i the numeric index to include in the key
      * @return the formatted key string
      */
+    private static List<String> keys(Iterable<ArchiveRecord> records)
+    {
+        List<String> keys = new ArrayList<>();
+        records.forEach(record -> keys.add(record.key()));
+        return keys;
+    }
+
     private static String key(int i)
     {
         return String.format("key-%08d", i);
     }
-
 }

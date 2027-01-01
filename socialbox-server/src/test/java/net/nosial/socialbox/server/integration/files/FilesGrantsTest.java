@@ -5,6 +5,7 @@ import net.nosial.socialbox.client.abstracts.AbstractMethods;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
 import net.nosial.socialbox.objects.chats.ChatSettings;
@@ -23,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,6 +49,29 @@ public class FilesGrantsTest extends SocialboxTestCase
         alice.client().files().revoke(file, List.of(bob.address()));
         alice.client().files().revoke(file, List.of(bob.address()));
         assertTrue(alice.client().files().listGrants(file).isEmpty());
+    }
+
+    @Test
+    public void testParallelGrantsShareOneLimit() throws IOException
+    {
+        TestUser alice = this.register("alice", this.home);
+        UUID file = this.upload(alice).reference().fileUuid();
+        // Either half fits files_max_grants (1000), both together do not
+        List<Boolean> granted = parallel(2, index ->
+        {
+            List<PeerAddress> peers = Stream.generate(() -> randomAddress("peer", this.remote)).limit(600).toList();
+            try
+            {
+                return alice.client().files().grant(file, peers);
+            }
+            catch(SocialboxException e)
+            {
+                assertEquals(StandardError.LIMIT_EXCEEDED, e.getError());
+                return false;
+            }
+        });
+        assertEquals(1, granted.stream().filter(done -> done).count());
+        assertEquals(600, alice.client().files().listGrants(file).size());
     }
 
     @Test

@@ -60,6 +60,7 @@ import net.nosial.socialbox.server.classes.SpaceReads;
 import java.sql.SQLException;
 import java.sql.ResultSet;
 import net.nosial.socialbox.server.classes.configuration.LimitsConfiguration;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.ServerLimit;
 import net.nosial.socialbox.server.objects.SessionRow;
 
@@ -113,15 +114,17 @@ public final class PrivateSpaceManager
         long now = System.currentTimeMillis();
         DatabaseConnection.transaction(() ->
         {
-            int inserted = DatabaseConnection.update("INSERT IGNORE INTO spaces (id, address, type, nonce, epoch, owner_key, created) VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, 1, ?, ?)",
-                    space.toString(), space.spaceType().name().toLowerCase(Locale.ROOT), nonce, ownerKey.toString(), now);
+            int inserted = DatabaseConnection.update("""
+                    INSERT IGNORE INTO spaces (id, address, type, nonce, epoch, owner_key, created)
+                    VALUES (NEXT VALUE FOR space_ids, ?, ?, ?, 1, ?, ?)
+                    """, space, space.spaceType().name().toLowerCase(Locale.ROOT), nonce, ownerKey, now);
             if(inserted == 0)
             {
                 throw new SocialboxException(StandardError.CONFLICT, "The space exists");
             }
 
-            DatabaseConnection.update("INSERT INTO space_epochs (space_id, epoch, access_key, admin_key, created) VALUES (?, 1, ?, ?, ?)", SpaceIds.of("spaces", space),
-                    accessKey.toString(), adminKey.toString(), now);
+            DatabaseConnection.update("INSERT INTO space_epochs (space_id, epoch, access_key, admin_key, created) VALUES (?, 1, ?, ?, ?)", id(space), accessKey,
+                    adminKey, now);
         });
     }
 
@@ -220,7 +223,7 @@ public final class PrivateSpaceManager
             throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Space keys are ml-dsa-65 keys");
         }
 
-        int updated = DatabaseConnection.update("UPDATE spaces SET owner_key=? WHERE address=? AND owner_key=?", ownerKey.toString(), space.toString(), previous.toString());
+        int updated = DatabaseConnection.update("UPDATE spaces SET owner_key=? WHERE address=? AND owner_key=?", ownerKey, space, previous);
         KEYS.invalidate(space.toString());
         if(updated == 0)
         {
@@ -248,7 +251,7 @@ public final class PrivateSpaceManager
         ContainerRefs.locked(space.container(), () ->
         {
             requireLive(space);
-            DatabaseConnection.update("UPDATE spaces SET cleanup=? WHERE address=?", cleanup, space.toString());
+            DatabaseConnection.update("UPDATE spaces SET cleanup=? WHERE address=?", cleanup, space);
             if(pictureUuid == null)
             {
                 PictureManager.clear(space.toString());
@@ -276,29 +279,42 @@ public final class PrivateSpaceManager
     public static int cleanup()
     {
         long now = System.currentTimeMillis();
-        List<Object[]> spaces = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query(
-                "SELECT address, cleanup, type FROM spaces WHERE cleanup>0 AND address>? ORDER BY address LIMIT ?", resultSet -> new Object[]{
+        List<Object[]> spaces = Spaces.nextCleanupBatch(CLEANUP_CURSOR, CLEANUP_BATCH, after -> DatabaseConnection.query("""
+                SELECT address, cleanup, type
+                FROM spaces
+                WHERE cleanup>0 AND address>?
+                ORDER BY address LIMIT ?
+                """, resultSet -> new Object[]{
                         resultSet.getString("address"), resultSet.getLong("cleanup"), resultSet.getString("type")}, after, CLEANUP_BATCH), row -> (String) row[0]);
         int removed = 0;
         for(Object[] space : spaces)
         {
             String address = (String) space[0];
             long cutoff = now - (Long) space[1];
-            removed += DatabaseConnection.withRowLock("spaces", "address", address, () ->
+            removed += DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", address, () ->
             {
                 long[] size = {0};
-                List<UUID> records = DatabaseConnection.query("SELECT record_uuid, LENGTH(sealed) AS size FROM space_records WHERE space_id=? AND " +
-                        "class='content' AND created>0 AND created<? ORDER BY modseq LIMIT 5000", resultSet ->
+                List<UUID> records = DatabaseConnection.query("""
+                        SELECT record_uuid, LENGTH(sealed) AS size
+                        FROM space_records
+                        WHERE space_id=? AND class='content' AND created>0 AND created<?
+                        ORDER BY modseq LIMIT 5000
+                        """, resultSet ->
                 {
                     size[0] += resultSet.getLong("size");
                     return DatabaseConnection.uuid(resultSet, "record_uuid");
-                }, SpaceIds.of("spaces", address), cutoff);
+                }, id(address), cutoff);
                 return records.isEmpty() ? 0 : removeRecords(address, records, size[0]);
             });
         }
 
-        for(String address : DatabaseConnection.query("SELECT DISTINCT s.address FROM spaces s JOIN files f ON f.container=s.address WHERE " +
-                "s.deleted>0 AND f.status=? LIMIT 100", resultSet -> resultSet.getString("address"), FileStatus.COMPLETE.getName()))
+        for(String address : DatabaseConnection.query("""
+                SELECT DISTINCT s.address
+                FROM spaces s
+                JOIN files f ON f.container=s.address
+                WHERE s.deleted>0 AND f.status=?
+                LIMIT 100
+                """, resultSet -> resultSet.getString("address"), FileStatus.COMPLETE.getName()))
         {
             removeFiles(address);
         }
@@ -339,10 +355,10 @@ public final class PrivateSpaceManager
         LimitsConfiguration limits = Configuration.getLimitsConfiguration();
         Keys keys = requireLive(space);
         long total = requireRecords(records, keys.epoch());
-        return DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        return DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
             Long[] state = DatabaseConnection.queryOne("SELECT modseq, bytes, epoch, deleted FROM spaces WHERE address=?", resultSet ->
-                    new Long[]{resultSet.getLong("modseq"), resultSet.getLong("bytes"), resultSet.getLong("epoch"), resultSet.getLong("deleted")}, space.toString());
+                    new Long[]{resultSet.getLong("modseq"), resultSet.getLong("bytes"), resultSet.getLong("epoch"), resultSet.getLong("deleted")}, space);
             if(state[3] > 0)
             {
                 throw new SocialboxException(StandardError.FORBIDDEN, "The space was deleted");
@@ -362,7 +378,7 @@ public final class PrivateSpaceManager
             // Records name no member, so one writer session fills at most its share of the space a day
             long share = limit / 100 * limits.get(ServerLimit.SPACES_MAX_WRITER_SHARE);
             long written = DatabaseConnection.count("SELECT COALESCE(SUM(LENGTH(sealed)), 0) FROM space_records WHERE space_id=? AND writer=? AND created>?",
-                    SpaceIds.of("spaces", space), writer, System.currentTimeMillis() - DAY);
+                    id(space), writer, System.currentTimeMillis() - DAY);
             if(written + total > share)
             {
                 throw new SocialboxException(StandardError.RATE_LIMITED, "This session wrote its share of the space today",
@@ -429,9 +445,10 @@ public final class PrivateSpaceManager
         for(SealedRecord record : records)
         {
             RecordClass recordClass = record.recordClass() == RecordClass.LOG ? RecordClass.LOG : RecordClass.CONTENT;
-            int inserted = DatabaseConnection.update("INSERT IGNORE INTO space_records (space_id, record_uuid, epoch, class, created, sealed, modseq, writer) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", SpaceIds.of("spaces", space), record.recordUuid(), record.epoch(), recordClass.getName(),
-                    now, record.sealed(), modseq + 1, writer);
+            int inserted = DatabaseConnection.update("""
+                    INSERT IGNORE INTO space_records (space_id, record_uuid, epoch, class, created, sealed, modseq, writer)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, id(space), record.recordUuid(), record.epoch(), recordClass.getName(), now, record.sealed(), modseq + 1, writer);
             if(inserted > 0)
             {
                 ContainerRefs.attach(space.container(), record.recordUuid(), record.files(), null);
@@ -441,7 +458,7 @@ public final class PrivateSpaceManager
             }
         }
 
-        DatabaseConnection.update("UPDATE spaces SET modseq=?, bytes=GREATEST(0, bytes+?) WHERE address=?", modseq, added, space.toString());
+        DatabaseConnection.update("UPDATE spaces SET modseq=?, bytes=GREATEST(0, bytes+?) WHERE address=?", modseq, added, space);
         UpdateHub.changedAfterCommit(space.toString());
         return stored;
     }
@@ -464,10 +481,10 @@ public final class PrivateSpaceManager
         }
 
         requireLive(space);
-        DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
-            Long[] state = DatabaseConnection.queryOne("SELECT epoch, bytes FROM spaces WHERE address=?", resultSet ->
-                    new Long[]{resultSet.getLong("epoch"), resultSet.getLong("bytes")}, space.toString());
+            Long[] state = DatabaseConnection.queryOne("SELECT epoch, bytes FROM spaces WHERE address=?",
+                    resultSet -> new Long[]{resultSet.getLong("epoch"), resultSet.getLong("bytes")}, space);
             requireNext(epoch, state[0]);
             long total = (long) slots.size() * SpaceKeySlot.size();
             long limit = Configuration.getLimitsConfiguration().get(privateBytesLimit(space));
@@ -480,12 +497,13 @@ public final class PrivateSpaceManager
             int added = 0;
             for(SpaceKeySlot slot : slots)
             {
-                added += DatabaseConnection.update("INSERT IGNORE INTO space_slots (space_id, epoch, keys_uuid, tag, encapsulation, wrapped_key, base, created) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", SpaceIds.of("spaces", space), epoch, keysUuid, slot.tag(), slot.encapsulation(),
-                        slot.wrappedKey(), base, now);
+                added += DatabaseConnection.update("""
+                        INSERT IGNORE INTO space_slots (space_id, epoch, keys_uuid, tag, encapsulation, wrapped_key, base, created)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, id(space), epoch, keysUuid, slot.tag(), slot.encapsulation(), slot.wrappedKey(), base, now);
             }
 
-            DatabaseConnection.update("UPDATE spaces SET bytes=bytes+? WHERE address=?", (long) added * SpaceKeySlot.size(), space.toString());
+            DatabaseConnection.update("UPDATE spaces SET bytes=bytes+? WHERE address=?", (long) added * SpaceKeySlot.size(), space);
             return null;
         });
     }
@@ -504,9 +522,9 @@ public final class PrivateSpaceManager
     public static SpaceKeys getKeys(SessionRow session, SpaceAddressInterface space, long epoch, List<byte[]> tags, SpaceProof proof)
     {
         Keys current = keys(space);
-        long spaceId = SpaceIds.of("spaces", space);
-        TypedKey access = DatabaseConnection.queryOne("SELECT access_key FROM space_epochs WHERE space_id=? AND epoch=?", resultSet ->
-                TypedKey.parse(resultSet.getString("access_key")), spaceId, epoch);
+        long spaceId = id(space);
+        TypedKey access = DatabaseConnection.queryOne("SELECT access_key FROM space_epochs WHERE space_id=? AND epoch=?",
+                resultSet -> TypedKey.parse(resultSet.getString("access_key")), spaceId, epoch);
         if(access == null || proof == null || proof.admin() || proof.owner())
         {
             throw new SocialboxException(StandardError.ACCESS_INVALID, ERROR_ACCESS);
@@ -515,11 +533,13 @@ public final class PrivateSpaceManager
         verify(new Keys(epoch, access, null, null, current.deleted(), false), space, session, "spacesGetKeys", SpaceCryptography.digestGetKeys(epoch, tags), proof, false);
         if(!tags.isEmpty())
         {
-            Object[] parameters = DatabaseConnection.parameters(List.of(spaceId, epoch), tags);
-            List<SlotRow> rows = DatabaseConnection.query("SELECT s.epoch, s.base, s.tag, s.encapsulation, s.wrapped_key FROM space_slots s JOIN space_epochs e " +
-                    "ON e.space_id=s.space_id AND e.epoch=s.epoch AND e.keys_uuid=s.keys_uuid WHERE s.space_id=? AND s.epoch>? AND s.tag IN (" +
-                    DatabaseConnection.placeholders(tags.size()) + ") ORDER BY s.epoch", resultSet -> new SlotRow(resultSet.getLong("epoch"), resultSet.getLong("base"),
-                    new SpaceKeySlot(resultSet.getBytes("tag"), resultSet.getBytes("encapsulation"), resultSet.getBytes("wrapped_key"))), parameters);
+            List<SlotRow> rows = DatabaseConnection.query("""
+                    SELECT s.epoch, s.base, s.tag, s.encapsulation, s.wrapped_key
+                    FROM space_slots s
+                    JOIN space_epochs e ON e.space_id=s.space_id AND e.epoch=s.epoch AND e.keys_uuid=s.keys_uuid
+                    WHERE s.space_id=? AND s.epoch>? AND s.tag IN (?)
+                    ORDER BY s.epoch
+                    """, PrivateSpaceManager::mapSlot, spaceId, epoch, tags);
             if(!rows.isEmpty())
             {
                 SlotRow first = rows.getFirst();
@@ -528,8 +548,12 @@ public final class PrivateSpaceManager
             }
         }
 
-        return DatabaseConnection.queryOne("SELECT epoch, base FROM space_epochs WHERE space_id=? AND epoch>=? ORDER BY epoch=? , epoch LIMIT 1", resultSet ->
-                new SpaceKeys(resultSet.getLong("epoch"), resultSet.getLong("base"), current.epoch(), List.of()), spaceId, epoch, epoch);
+        return DatabaseConnection.queryOne("""
+                SELECT epoch, base
+                FROM space_epochs
+                WHERE space_id=? AND epoch>=?
+                ORDER BY epoch=? , epoch LIMIT 1
+                """, resultSet -> new SpaceKeys(resultSet.getLong("epoch"), resultSet.getLong("base"), current.epoch(), List.of()), spaceId, epoch, epoch);
     }
 
     /**
@@ -552,16 +576,24 @@ public final class PrivateSpaceManager
     {
         long now = System.currentTimeMillis();
         int removed = 0;
-        for(String address : DatabaseConnection.query("SELECT DISTINCT b.address FROM space_slots s JOIN spaces b ON b.id=s.space_id LEFT JOIN space_epochs e ON " +
-                "e.space_id=s.space_id AND e.epoch=s.epoch AND e.keys_uuid=s.keys_uuid WHERE s.created<? AND (s.created<? OR e.epoch IS NULL) LIMIT " + CLEANUP_BATCH,
-                resultSet -> resultSet.getString("address"), now - DAY, now - ProtocolConstant.SPACE_KEYS_RETENTION.getValue()))
+        for(String address : DatabaseConnection.query("""
+                SELECT DISTINCT b.address
+                FROM space_slots s
+                JOIN spaces b ON b.id=s.space_id
+                LEFT JOIN space_epochs e ON e.space_id=s.space_id AND e.epoch=s.epoch AND e.keys_uuid=s.keys_uuid
+                WHERE s.created<? AND (s.created<? OR e.epoch IS NULL)
+                LIMIT %s
+                """.formatted(CLEANUP_BATCH), resultSet -> resultSet.getString("address"), now - DAY, now - ProtocolConstant.SPACE_KEYS_RETENTION.getValue()))
         {
-            removed += DatabaseConnection.withRowLock("spaces", "address", address, () ->
+            removed += DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", address, () ->
             {
-                long spaceId = SpaceIds.of("spaces", address);
-                int count = DatabaseConnection.update("DELETE s FROM space_slots s LEFT JOIN space_epochs e ON e.space_id=s.space_id AND e.epoch=s.epoch AND " +
-                        "e.keys_uuid=s.keys_uuid WHERE s.space_id=? AND s.created<? AND (s.created<? OR e.epoch IS NULL)", spaceId, now - DAY,
-                        now - ProtocolConstant.SPACE_KEYS_RETENTION.getValue());
+                long spaceId = id(address);
+                int count = DatabaseConnection.update("""
+                        DELETE s
+                        FROM space_slots s
+                        LEFT JOIN space_epochs e ON e.space_id=s.space_id AND e.epoch=s.epoch AND e.keys_uuid=s.keys_uuid
+                        WHERE s.space_id=? AND s.created<? AND (s.created<? OR e.epoch IS NULL)
+                        """, spaceId, now - DAY, now - ProtocolConstant.SPACE_KEYS_RETENTION.getValue());
                 releaseBytes(address, (long) count * SpaceKeySlot.size());
                 return count;
             });
@@ -598,22 +630,30 @@ public final class PrivateSpaceManager
     {
         long[] freed = {0};
         List<UUID> victims = new ArrayList<>();
-        long spaceId = SpaceIds.of("spaces", space);
-        UUID busiest = DatabaseConnection.queryOne("SELECT writer FROM space_records WHERE space_id=? AND class='content' AND writer IS NOT NULL " +
-                "GROUP BY writer ORDER BY SUM(LENGTH(sealed)) DESC LIMIT 1", resultSet -> DatabaseConnection.uuid(resultSet, "writer"), spaceId);
-        Object[] parameters = busiest == null ? new Object[]{spaceId} : new Object[]{spaceId, busiest};
-        DatabaseConnection.query("SELECT record_uuid, LENGTH(sealed) AS size FROM space_records WHERE space_id=? AND class='content'" +
-                (busiest == null ? " ORDER BY modseq" : " ORDER BY writer<=>? DESC, modseq") + " LIMIT 5000",
-                resultSet ->
-                {
-                    if(freed[0] < needed)
-                    {
-                        freed[0] += resultSet.getLong("size");
-                        victims.add(DatabaseConnection.uuid(resultSet, "record_uuid"));
-                    }
+        long spaceId = id(space);
+        UUID busiest = DatabaseConnection.queryOne("""
+                SELECT writer
+                FROM space_records
+                WHERE space_id=? AND class='content' AND writer IS NOT NULL
+                GROUP BY writer
+                ORDER BY SUM(LENGTH(sealed)) DESC LIMIT 1
+                """, resultSet -> DatabaseConnection.uuid(resultSet, "writer"), spaceId);
+        // Without a busiest writer no record names one, so all of them compare equal and only the age counts
+        DatabaseConnection.query("""
+                SELECT record_uuid, LENGTH(sealed) AS size
+                FROM space_records
+                WHERE space_id=? AND class='content'
+                ORDER BY writer<=>? DESC, modseq LIMIT 5000
+                """, resultSet ->
+        {
+            if(freed[0] < needed)
+            {
+                freed[0] += resultSet.getLong("size");
+                victims.add(DatabaseConnection.uuid(resultSet, "record_uuid"));
+            }
 
-                    return null;
-                }, parameters);
+            return null;
+        }, spaceId, busiest);
         if(victims.isEmpty())
         {
             return 0;
@@ -631,7 +671,7 @@ public final class PrivateSpaceManager
      */
     public static long head(SpaceAddressInterface space)
     {
-        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM spaces WHERE address=?", resultSet -> resultSet.getLong("modseq"), space.toString());
+        Long modseq = DatabaseConnection.queryOne("SELECT modseq FROM spaces WHERE address=?", resultSet -> resultSet.getLong("modseq"), space);
         return modseq == null ? 0 : modseq;
     }
 
@@ -647,8 +687,12 @@ public final class PrivateSpaceManager
     {
         keys(space);
         String topic = space.toString();
-        Tail tail = SpaceReads.read(topic, "tail", () -> new Tail(DatabaseConnection.query("SELECT record_uuid, epoch, class, created, sealed, modseq " +
-                "FROM space_records WHERE space_id=? ORDER BY modseq DESC LIMIT ?", PrivateSpaceManager::mapRecord, SpaceIds.of("spaces", topic), TAIL).reversed()));
+        Tail tail = SpaceReads.read(topic, "tail", () -> new Tail(DatabaseConnection.query("""
+                SELECT record_uuid, epoch, class, created, sealed, modseq
+                FROM space_records
+                WHERE space_id=?
+                ORDER BY modseq DESC LIMIT ?
+                """, PrivateSpaceManager::mapRecord, id(topic), TAIL).reversed()));
         if(after >= tail.base())
         {
             int from = 0;
@@ -660,8 +704,12 @@ public final class PrivateSpaceManager
             return CursorPage.of(tail.records().subList(from, Math.min(tail.records().size(), from + limit + 1)), after, limit, SealedRecord::modseq, RECORD_BYTES, Configuration.getLimitsConfiguration().getPageBytes());
         }
 
-        List<SealedRecord> rows = DatabaseConnection.query("SELECT record_uuid, epoch, class, created, sealed, modseq FROM space_records WHERE space_id=? AND " +
-                "modseq>? ORDER BY modseq LIMIT ?", PrivateSpaceManager::mapRecord, SpaceIds.of("spaces", topic), after, limit + 1);
+        List<SealedRecord> rows = DatabaseConnection.query("""
+                SELECT record_uuid, epoch, class, created, sealed, modseq
+                FROM space_records
+                WHERE space_id=? AND modseq>?
+                ORDER BY modseq LIMIT ?
+                """, PrivateSpaceManager::mapRecord, id(topic), after, limit + 1);
         return CursorPage.of(rows, after, limit, SealedRecord::modseq, RECORD_BYTES, Configuration.getLimitsConfiguration().getPageBytes());
     }
 
@@ -723,11 +771,11 @@ public final class PrivateSpaceManager
 
         long total = requireRecords(rekey.records(), rekey.epoch());
         requireLive(space);
-        DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
-            long spaceId = SpaceIds.of("spaces", space);
+            long spaceId = id(space);
             Long[] state = DatabaseConnection.queryOne("SELECT epoch, modseq, bytes, deleted FROM spaces WHERE address=?", resultSet ->
-                    new Long[]{resultSet.getLong("epoch"), resultSet.getLong("modseq"), resultSet.getLong("bytes"), resultSet.getLong("deleted")}, space.toString());
+                    new Long[]{resultSet.getLong("epoch"), resultSet.getLong("modseq"), resultSet.getLong("bytes"), resultSet.getLong("deleted")}, space);
             if(state[3] > 0)
             {
                 throw new SocialboxException(StandardError.FORBIDDEN, "The space was deleted");
@@ -739,8 +787,8 @@ public final class PrivateSpaceManager
                 throw new SocialboxException(StandardError.CONFLICT, "The space's log went on meanwhile");
             }
 
-            Long base = DatabaseConnection.queryOne("SELECT base FROM space_slots WHERE space_id=? AND epoch=? AND keys_uuid=? LIMIT 1", resultSet ->
-                    resultSet.getLong("base"), spaceId, rekey.epoch(), rekey.keysUuid());
+            Long base = DatabaseConnection.queryOne("SELECT base FROM space_slots WHERE space_id=? AND epoch=? AND keys_uuid=? LIMIT 1",
+                    resultSet -> resultSet.getLong("base"), spaceId, rekey.epoch(), rekey.keysUuid());
             if(base == null)
             {
                 throw new SocialboxException(StandardError.NOT_FOUND, "No key slots were stored for this rekey");
@@ -752,9 +800,11 @@ public final class PrivateSpaceManager
                 throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The space is full of records that are kept");
             }
 
-            DatabaseConnection.update("INSERT INTO space_epochs (space_id, epoch, access_key, admin_key, keys_uuid, base, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    spaceId, rekey.epoch(), rekey.accessKey().toString(), rekey.adminKey().toString(), rekey.keysUuid(), base, System.currentTimeMillis());
-            DatabaseConnection.update("UPDATE spaces SET epoch=? WHERE address=?", rekey.epoch(), space.toString());
+            DatabaseConnection.update("""
+                    INSERT INTO space_epochs (space_id, epoch, access_key, admin_key, keys_uuid, base, created)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, spaceId, rekey.epoch(), rekey.accessKey(), rekey.adminKey(), rekey.keysUuid(), base, System.currentTimeMillis());
+            DatabaseConnection.update("UPDATE spaces SET epoch=? WHERE address=?", rekey.epoch(), space);
             store(space, rekey.records(), state[1], writer);
             return null;
         });
@@ -779,19 +829,17 @@ public final class PrivateSpaceManager
             return 0;
         }
 
-        return DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        return DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
-            String in = DatabaseConnection.placeholders(recordUuids.size());
-            Object[] parameters = DatabaseConnection.parameters(List.of(SpaceIds.of("spaces", space)), recordUuids);
-            if(DatabaseConnection.queryOne("SELECT COUNT(*) AS logs FROM space_records WHERE space_id=? AND record_uuid IN (" + in + ") AND class='log'",
-                    resultSet -> resultSet.getLong("logs"), parameters) > 0)
+            if(DatabaseConnection.count("SELECT COUNT(*) FROM space_records WHERE space_id=? AND record_uuid IN (?) AND class='log'", id(space),
+                    recordUuids) > 0)
             {
                 // Members chain what they read of the log, so none of it may go
                 throw new SocialboxException(StandardError.RPC_INVALID_ARGUMENTS, "Records of the log are kept for good");
             }
 
-            long freed = DatabaseConnection.queryOne("SELECT IFNULL(SUM(LENGTH(sealed)), 0) AS size FROM space_records WHERE space_id=? AND record_uuid IN (" + in + ")",
-                    resultSet -> resultSet.getLong("size"), parameters);
+            long freed = DatabaseConnection.count("SELECT IFNULL(SUM(LENGTH(sealed)), 0) FROM space_records WHERE space_id=? AND record_uuid IN (?)", id(space),
+                    recordUuids);
             return removeRecords(space.toString(), recordUuids, freed);
         });
     }
@@ -806,9 +854,9 @@ public final class PrivateSpaceManager
      */
     public static boolean delete(SpaceAddressInterface space)
     {
-        boolean deleted = DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        boolean deleted = DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
-            if(DatabaseConnection.update("UPDATE spaces SET deleted=? WHERE address=? AND deleted=0", System.currentTimeMillis(), space.toString()) == 0)
+            if(DatabaseConnection.update("UPDATE spaces SET deleted=? WHERE address=? AND deleted=0", System.currentTimeMillis(), space) == 0)
             {
                 return false;
             }
@@ -834,10 +882,9 @@ public final class PrivateSpaceManager
     public static void withhold(SpaceAddressInterface space)
     {
         keys(space);
-        DatabaseConnection.withRowLock("spaces", "address", space.toString(), () ->
+        DatabaseConnection.withRowLock(DatabaseTable.SPACES, "address", space.toString(), () ->
         {
-            DatabaseConnection.update("UPDATE spaces SET withheld=1, deleted=IF(deleted=0, ?, deleted) WHERE address=?", System.currentTimeMillis(),
-                    space.toString());
+            DatabaseConnection.update("UPDATE spaces SET withheld=1, deleted=IF(deleted=0, ?, deleted) WHERE address=?", System.currentTimeMillis(), space);
             removeContent(space.toString());
             PictureManager.clear(space.toString());
             UpdateHub.changedAfterCommit(space.toString());
@@ -861,10 +908,38 @@ public final class PrivateSpaceManager
      */
     public static Page<ManagementSpaceInfo> hosted(String type, int page, int size)
     {
-        List<ManagementSpaceInfo> rows = DatabaseConnection.query("SELECT address, bytes, withheld, created FROM spaces WHERE type=? ORDER BY created DESC, " +
-                "address LIMIT ? OFFSET ?", resultSet -> new ManagementSpaceInfo(resultSet.getString("address"), true, null, false, 0,
-                resultSet.getLong("bytes"), resultSet.getBoolean("withheld"), resultSet.getLong("created")), type, size + 1, (long) (page - 1) * size);
-        return Page.of(rows, page, size);
+        return DatabaseConnection.queryPage("""
+                SELECT address, bytes, withheld, created
+                FROM spaces
+                WHERE type=?
+                ORDER BY created DESC, address
+                """, resultSet ->
+                new ManagementSpaceInfo(resultSet.getString("address"), true, null, false, 0, resultSet.getLong("bytes"), resultSet.getBoolean("withheld"),
+                        resultSet.getLong("created")), page, size, type);
+    }
+
+    /**
+     * Returns the id that a space's child rows key on.
+     *
+     * @param space The space or its address.
+     * @return The id, {@link SpaceIds#NONE} if there is no such space.
+     */
+    private static long id(Object space)
+    {
+        return SpaceIds.of(DatabaseTable.SPACES, space);
+    }
+
+    /**
+     * Maps a row of {@code space_slots}.
+     *
+     * @param resultSet The row.
+     * @return The slot.
+     * @throws SQLException If reading fails.
+     */
+    private static SlotRow mapSlot(ResultSet resultSet) throws SQLException
+    {
+        return new SlotRow(resultSet.getLong("epoch"), resultSet.getLong("base"), new SpaceKeySlot(resultSet.getBytes("tag"), resultSet.getBytes("encapsulation"),
+                resultSet.getBytes("wrapped_key")));
     }
 
     /**
@@ -893,11 +968,9 @@ public final class PrivateSpaceManager
      */
     private static int removeContent(String address)
     {
-        long size = DatabaseConnection.queryOne("SELECT IFNULL(SUM(LENGTH(sealed)), 0) AS size FROM space_records WHERE space_id=? AND class='content'",
-                resultSet -> resultSet.getLong("size"), SpaceIds.of("spaces", address));
-        int count = DatabaseConnection.update("DELETE FROM space_records WHERE space_id=? AND class='content'", SpaceIds.of("spaces", address));
-        size += (long) SpaceKeySlot.size() * DatabaseConnection.update("DELETE FROM space_slots WHERE space_id=?", SpaceIds.of("spaces", address));
-        // The space's files are removed at once after this, whatever carried them
+        long size = DatabaseConnection.count("SELECT IFNULL(SUM(LENGTH(sealed)), 0) FROM space_records WHERE space_id=? AND class='content'", id(address));
+        int count = DatabaseConnection.update("DELETE FROM space_records WHERE space_id=? AND class='content'", id(address));
+        size += (long) SpaceKeySlot.size() * DatabaseConnection.update("DELETE FROM space_slots WHERE space_id=?", id(address));
         DatabaseConnection.update("DELETE FROM container_refs WHERE container=?", address);
         forgetReads(address);
         releaseBytes(address, size);
@@ -915,8 +988,7 @@ public final class PrivateSpaceManager
      */
     private static int removeRecords(String address, List<UUID> records, long size)
     {
-        int count = DatabaseConnection.update("DELETE FROM space_records WHERE space_id=? AND record_uuid IN (" + DatabaseConnection.placeholders(records.size()) + ")",
-                DatabaseConnection.parameters(List.of(SpaceIds.of("spaces", address)), records));
+        int count = DatabaseConnection.update("DELETE FROM space_records WHERE space_id=? AND record_uuid IN (?)", id(address), records);
         ContainerRefs.release(address, records);
         // The cached newest records would otherwise serve the removed ones until the next write
         forgetReads(address);
@@ -941,8 +1013,8 @@ public final class PrivateSpaceManager
      */
     private static void removeFiles(String container)
     {
-        for(UUID file : DatabaseConnection.query("SELECT file_uuid FROM files WHERE container=? AND status=? AND completed>0 LIMIT 500", resultSet -> DatabaseConnection.uuid(resultSet, "file_uuid"), container,
-                FileStatus.COMPLETE.getName()))
+        for(UUID file : DatabaseConnection.query("SELECT file_uuid FROM files WHERE container=? AND status=? AND completed>0 LIMIT 500",
+                resultSet -> DatabaseConnection.uuid(resultSet, "file_uuid"), container, FileStatus.COMPLETE.getName()))
         {
             FileInfo information = FileManager.get(file);
             if(information != null)
@@ -969,8 +1041,11 @@ public final class PrivateSpaceManager
         }
 
         long limit = Configuration.getLimitsConfiguration().get(privateBytesLimit(space));
-        return DatabaseConnection.update("UPDATE spaces SET bytes=bytes+?, file_bytes=file_bytes+? WHERE address=? AND bytes+?<=? AND file_bytes+?<=?", sealedSize,
-                sealedSize, space.toString(), sealedSize, limit, sealedSize, limit / 2) > 0;
+        return DatabaseConnection.update("""
+                UPDATE spaces
+                SET bytes=bytes+?, file_bytes=file_bytes+?
+                WHERE address=? AND bytes+?<=? AND file_bytes+?<=?
+                """, sealedSize, sealedSize, space, sealedSize, limit, sealedSize, limit / 2) > 0;
     }
 
     /**
@@ -982,7 +1057,7 @@ public final class PrivateSpaceManager
     public static void release(SpaceAddressInterface space, long sealedSize)
     {
         DatabaseConnection.update("UPDATE spaces SET bytes=GREATEST(0, bytes-?), file_bytes=GREATEST(0, file_bytes-?) WHERE address=?", sealedSize, sealedSize,
-                space.toString());
+                space);
     }
 
     /**
@@ -1037,14 +1112,18 @@ public final class PrivateSpaceManager
             return null;
         }
 
-        return DatabaseConnection.queryOne("SELECT e.epoch, e.access_key, e.admin_key, b.owner_key, b.deleted, b.withheld FROM spaces b JOIN space_epochs e ON " +
-                "e.space_id=b.id AND e.epoch=b.epoch WHERE b.address=?", resultSet ->
+        return DatabaseConnection.queryOne("""
+                SELECT e.epoch, e.access_key, e.admin_key, b.owner_key, b.deleted, b.withheld
+                FROM spaces b
+                JOIN space_epochs e ON e.space_id=b.id AND e.epoch=b.epoch
+                WHERE b.address=?
+                """, resultSet ->
         {
             String ownerKey = resultSet.getString("owner_key");
             return new Keys(resultSet.getLong("epoch"), TypedKey.parse(resultSet.getString("access_key")), TypedKey.parse(resultSet.getString(
                     "admin_key")), ownerKey == null ? null : TypedKey.parse(ownerKey), resultSet.getLong("deleted"),
                     resultSet.getBoolean("withheld"));
-        }, space.toString());
+        }, space);
     }
 
     /**

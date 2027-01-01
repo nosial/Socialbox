@@ -15,9 +15,11 @@ import io.netty.channel.local.LocalAddress;
 import io.netty.channel.local.LocalChannel;
 import io.netty.channel.local.LocalServerChannel;
 import io.netty.handler.codec.http.DefaultFullHttpRequest;
+import io.netty.handler.codec.http.DefaultHttpHeaders;
 import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpVersion;
 import net.nosial.socialbox.Protocol;
@@ -32,9 +34,12 @@ import net.nosial.socialbox.server.classes.Configuration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
@@ -87,6 +92,30 @@ public class HttpRequestHandlerTest
         FullHttpResponse missing = exchange(channel, request(HttpMethod.GET, "/nothing", null, new byte[0]));
         assertEquals(404, missing.status().code());
         assertEquals(Integer.toString(StandardError.TRANSPORT_DISABLED.getCode()), missing.headers().get(HttpHeader.ERROR.getName()));
+    }
+
+    @Test
+    public void testForwardedAddress(@TempDir Path directory) throws IOException
+    {
+        Path file = directory.resolve("socialbox.yml");
+        Files.writeString(file, "transport:\n  trusted_proxies: [ \"10.0.0.0/8\" ]\n");
+        Configuration.initialize(file);
+        try
+        {
+            InetAddress proxy = InetAddress.ofLiteral("10.0.0.1");
+            InetAddress stranger = InetAddress.ofLiteral("198.51.100.7");
+            HttpHeaders headers = new DefaultHttpHeaders();
+            assertEquals(proxy, HttpRequestHandler.clientAddress(proxy, headers));
+
+            headers.add("X-Forwarded-For", "192.0.2.1");
+            headers.add("X-Forwarded-For", "192.0.2.2, 203.0.113.9");
+            assertEquals(InetAddress.ofLiteral("203.0.113.9"), HttpRequestHandler.clientAddress(proxy, headers));
+            assertEquals(stranger, HttpRequestHandler.clientAddress(stranger, headers));
+        }
+        finally
+        {
+            Configuration.initialize(Path.of("/nonexistent/socialbox.yml"));
+        }
     }
 
     @Test

@@ -43,8 +43,11 @@ public final class ProfileNotices
         if(privacy != PrivacyState.PRIVATE)
         {
             int isPublic = privacy == PrivacyState.PUBLIC ? 1 : 0;
-            DatabaseConnection.update("INSERT INTO account_state (account_uuid, profile_modseq, contact_modseq) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE " +
-                    "profile_modseq=profile_modseq+VALUES(profile_modseq), contact_modseq=contact_modseq+1", accountUuid.toString(), isPublic);
+            DatabaseConnection.update("""
+                    INSERT INTO account_state (account_uuid, profile_modseq, contact_modseq)
+                    VALUES (?, ?, 1)
+                    ON DUPLICATE KEY UPDATE profile_modseq=profile_modseq+VALUES(profile_modseq), contact_modseq=contact_modseq+1
+                    """, accountUuid, isPublic);
             UpdateHub.changedAfterCommit(topic(UpdateStreams.CONTACT_PREFIX, account.getAddress()));
             if(privacy == PrivacyState.PUBLIC)
             {

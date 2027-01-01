@@ -216,14 +216,13 @@ public final class Notifications
         {
             if(muted)
             {
-                DatabaseConnection.update("INSERT IGNORE INTO notification_mutes (address, thread_uuid, created) VALUES (?, ?, ?)", address.toString(),
-                        threadUuid, now);
+                DatabaseConnection.update("INSERT IGNORE INTO notification_mutes (address, thread_uuid, created) VALUES (?, ?, ?)", address, threadUuid, now);
                 MUTES.put(address + "|" + threadUuid, Boolean.TRUE);
                 update(address, threadUuid, thread -> thread != null && isUnsubscribable(thread.category()) ? null : thread);
             }
             else
             {
-                DatabaseConnection.update("DELETE FROM notification_mutes WHERE address=? AND thread_uuid=?", address.toString(), threadUuid);
+                DatabaseConnection.update("DELETE FROM notification_mutes WHERE address=? AND thread_uuid=?", address, threadUuid);
                 MUTES.put(address + "|" + threadUuid, Boolean.FALSE);
             }
         }
@@ -231,10 +230,10 @@ public final class Notifications
         if(muted)
         {
             long max = Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_MAX_MUTES);
-            long excess = DatabaseConnection.count("SELECT COUNT(*) FROM notification_mutes WHERE address=?", address.toString()) - max;
+            long excess = DatabaseConnection.count("SELECT COUNT(*) FROM notification_mutes WHERE address=?", address) - max;
             if(excess > 0)
             {
-                DatabaseConnection.update("DELETE FROM notification_mutes WHERE address=? ORDER BY created, thread_uuid LIMIT ?", address.toString(), excess);
+                DatabaseConnection.update("DELETE FROM notification_mutes WHERE address=? ORDER BY created, thread_uuid LIMIT ?", address, excess);
                 String prefix = address + "|";
                 MUTES.asMap().keySet().removeIf(key -> key.startsWith(prefix));
             }
@@ -294,8 +293,8 @@ public final class Notifications
      */
     public static boolean isMuted(PeerAddress address, UUID threadUuid)
     {
-        return MUTES.get(address + "|" + threadUuid, ignored -> DatabaseConnection.count("SELECT COUNT(*) FROM notification_mutes WHERE address=? AND " +
-                "thread_uuid=?", address.toString(), threadUuid) > 0);
+        return MUTES.get(address + "|" + threadUuid, ignored -> DatabaseConnection.count("SELECT COUNT(*) FROM notification_mutes WHERE address=? AND thread_uuid=?",
+                address, threadUuid) > 0);
     }
 
     /**
@@ -325,9 +324,8 @@ public final class Notifications
         for(int from = 0; from < missing.size(); from += 1000)
         {
             List<String> batch = missing.subList(from, Math.min(missing.size(), from + 1000));
-            Set<String> muted = new HashSet<>(DatabaseConnection.query("SELECT address FROM notification_mutes WHERE thread_uuid=? AND address IN (" +
-                    DatabaseConnection.placeholders(batch.size()) + ")", resultSet -> resultSet.getString("address"),
-                    DatabaseConnection.parameters(List.of(threadUuid), batch)));
+            Set<String> muted = new HashSet<>(DatabaseConnection.query("SELECT address FROM notification_mutes WHERE thread_uuid=? AND address IN (?)",
+                    resultSet -> resultSet.getString("address"), threadUuid, batch));
             batch.forEach(address -> MUTES.asMap().putIfAbsent(address + "|" + threadUuid, muted.contains(address)));
         }
     }

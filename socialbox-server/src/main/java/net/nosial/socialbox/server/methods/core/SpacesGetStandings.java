@@ -23,6 +23,7 @@ import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.methods.CoreMethods;
 import net.nosial.socialbox.server.annotations.RpcMethod;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.classes.SpaceIds;
 import net.nosial.socialbox.server.classes.SpaceSigners;
 import net.nosial.socialbox.server.classes.Spaces;
@@ -48,10 +49,10 @@ public final class SpacesGetStandings implements MethodInterface<CoreMethods.Spa
         if(space instanceof BoardAddress board)
         {
             BoardManager.require(board);
-            return SpaceSigners.list(SpaceIds.of("boards", board), parameters.signers());
+            return SpaceSigners.list(SpaceIds.of(DatabaseTable.BOARDS, board), parameters.signers());
         }
 
         ChatManager.require((ChatAddress) space);
-        return SpaceSigners.list(SpaceIds.of("chats", space), parameters.signers());
+        return SpaceSigners.list(SpaceIds.of(DatabaseTable.CHATS, space), parameters.signers());
     }
 }

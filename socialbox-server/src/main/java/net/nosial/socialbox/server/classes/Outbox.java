@@ -272,7 +272,7 @@ public final class Outbox
             {
                 this.pass.run();
             }
-            catch(RuntimeException e)
+            catch(Throwable e)
             {
                 log.error("{} failed to claim deliveries", this.name, e);
             }

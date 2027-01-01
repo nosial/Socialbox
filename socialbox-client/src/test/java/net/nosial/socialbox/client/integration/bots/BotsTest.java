@@ -175,6 +175,30 @@ public class BotsTest extends ChatTestSupport
     }
 
     @Test
+    public void testGroupMessages()
+    {
+        TestUser owner = this.register("owner", this.home);
+        TestUser alice = this.register("alice", this.home);
+        BotCreated created = owner.client().bots().create(uniqueName("Group") + "Bot", "Groups");
+        owner.client().bots().update(created.bot().address(), List.of(BotFeature.INBOX, BotFeature.GROUPS, BotFeature.ADMIN));
+        ChatAddress chat = alice.client().chats().create(uniqueName("groups"), ChatSettings.group("Groups", null)).chat();
+        alice.client().chats().invite(chat, created.bot().address(), SpaceRole.ADMIN, List.of(SpacePermission.PIN));
+        List<String> heard = new CopyOnWriteArrayList<>();
+        try(SocialboxBot bot = SocialboxBot.builder(created.key()).onChatMessage(message -> heard.add(message.text()))
+                .onCommand("echo", command -> command.reply(command.arguments())).build())
+        {
+            bot.start();
+            eventually(() -> bot.accessTo(chat), current -> current.role() == SpaceRole.ADMIN);
+            bot.refresh();
+            alice.client().chats().send(chat, ChatContent.text("Hello"), null);
+            alice.client().chats().send(chat, ChatContent.text("/echo hi"), null);
+            eventually(() -> heard, received -> received.contains("Hello"));
+            eventually(() -> alice.client().chats().listHistory(chat, null, 10), messages -> messages.stream().anyMatch(message -> message.message() != null &&
+                    created.bot().address().equals(message.message().author()) && "hi".equals(message.content().text())));
+        }
+    }
+
+    @Test
     public void testBridgeSeesWhereToRelay()
     {
         TestUser owner = this.register("owner", this.home);

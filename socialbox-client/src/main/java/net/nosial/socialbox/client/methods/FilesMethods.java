@@ -511,24 +511,42 @@ public final class FilesMethods extends AbstractMethods
             while(!missing.isEmpty())
             {
                 List<Future<?>> futures = new ArrayList<>();
+                AtomicBoolean failed = new AtomicBoolean();
                 Semaphore slots = new Semaphore(data.maxTransfers());
                 for(long index : missing)
                 {
                     slots.acquireUninterruptibly();
+                    if(failed.get())
+                    {
+                        break;
+                    }
+
                     futures.add(executor.submit(() ->
                     {
                         data.acquire();
+                        boolean done = false;
                         try
                         {
+                            if(failed.get())
+                            {
+                                return null;
+                            }
+
                             boolean isLast = index == chunkCount - 1;
                             int plaintextSize = plaintextSize(reference, index, chunkCount);
                             byte[] plaintext = isLast ? last : FileFormat.readFully(channel, index * reference.chunkSize(), plaintextSize).array();
                             byte[] sealed = FileCryptography.sealChunk(reference.key(), reference.fileUuid(), index, isLast, reference.chunkSize(), plaintext);
                             this.withRetries(transfer, () -> this.getUpload(reference.fileUuid()).transfer(),
                                     current -> progress.attempt(plaintextSize, sealed.length, sent -> data.put(current, index, sealed, sent)));
+                            done = true;
                         }
                         finally
                         {
+                            if(!done)
+                            {
+                                failed.set(true);
+                            }
+
                             data.release();
                             slots.release();
                         }
@@ -1066,21 +1084,39 @@ public final class FilesMethods extends AbstractMethods
             byte[] last = this.fetchLast(host, reference, download.file(), transfer, data, chunkCount, proof, progress);
             FileFormat.writeFully(channel, (chunkCount - 1) * reference.chunkSize(), FileCryptography.tail(last, reference.size(), reference.chunkSize()));
             List<Future<?>> futures = new ArrayList<>();
+            AtomicBoolean failed = new AtomicBoolean();
             Semaphore slots = new Semaphore(data.maxTransfers());
             for(long chunk = 0; chunk < chunkCount - 1; chunk++)
             {
                 long index = chunk;
                 slots.acquireUninterruptibly();
+                if(failed.get())
+                {
+                    break;
+                }
+
                 futures.add(executor.submit(() ->
                 {
                     data.acquire();
+                    boolean done = false;
                     try
                     {
+                        if(failed.get())
+                        {
+                            return null;
+                        }
+
                         byte[] plaintext = this.fetchChunk(host, reference, download.file(), transfer, data, index, chunkCount, proof, progress, last);
                         FileFormat.writeFully(channel, index * reference.chunkSize(), plaintext);
+                        done = true;
                     }
                     finally
                     {
+                        if(!done)
+                        {
+                            failed.set(true);
+                        }
+
                         data.release();
                         slots.release();
                     }

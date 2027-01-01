@@ -7,6 +7,7 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.enums.StandardError;
 import net.nosial.socialbox.enums.StandardMethod;
 import net.nosial.socialbox.enums.TransportType;
+import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.addresses.BoardAddress;
 import net.nosial.socialbox.objects.addresses.ChatAddress;
 import net.nosial.socialbox.objects.addresses.PeerAddress;
@@ -99,6 +100,38 @@ public class ManagementActionsTest extends SocialboxTestCase
         assertError(StandardError.NOT_FOUND, () -> alice.client().bots().issueKey(bot));
         assertError(StandardError.NOT_FOUND, () -> alice.client().bots().delete(bot));
         assertEquals(bot, this.track(SocialboxClient.builder().bot(bob.client().bots().issueKey(bot)).connect()).getSelf().address());
+    }
+
+    @Test
+    public void testParallelTransfersShareOneLimit()
+    {
+        SocialboxClient operator = this.track(TestServers.operator(this.home));
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        // One less than bots.max_per_account, so only one of the two transfers fits
+        for(int i = 0; i < 9; i++)
+        {
+            bob.client().bots().create(uniqueName("own") + "bot", null);
+        }
+
+        List<PeerAddress> moved = List.of(alice.client().bots().create(uniqueName("first") + "bot", null).bot().address(),
+                alice.client().bots().create(uniqueName("second") + "bot", null).bot().address());
+        List<Boolean> transferred = parallel(2, index ->
+        {
+            try
+            {
+                operator.management().transferBot(moved.get(index), bob.address());
+                return true;
+            }
+            catch(SocialboxException e)
+            {
+                assertEquals(StandardError.BOT_LIMIT_REACHED, e.getError());
+                return false;
+            }
+        });
+        assertEquals(1, transferred.stream().filter(done -> done).count());
+        assertEquals(10, bob.client().bots().list().size());
+        assertEquals(1, alice.client().bots().list().size());
     }
 
     @Test

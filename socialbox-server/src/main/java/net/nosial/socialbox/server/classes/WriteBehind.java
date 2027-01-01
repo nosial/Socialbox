@@ -111,7 +111,7 @@ public final class WriteBehind
         {
             work.run();
         }
-        catch(RuntimeException e)
+        catch(Throwable e)
         {
             log.error("Deferred write failed", e);
         }

@@ -35,6 +35,7 @@ import net.nosial.socialbox.server.classes.Administrators;
 import net.nosial.socialbox.server.classes.Configuration;
 import net.nosial.socialbox.server.classes.DatabaseConnection;
 import net.nosial.socialbox.server.classes.Spaces;
+import net.nosial.socialbox.server.enums.DatabaseTable;
 import net.nosial.socialbox.server.enums.AccountStatus;
 import net.nosial.socialbox.server.enums.InvitationPolicy;
 import net.nosial.socialbox.server.enums.ServerLimit;
@@ -117,8 +118,10 @@ public final class InvitationManager
                 throw new SocialboxException(StandardError.LIMIT_EXCEEDED, "The account invited as many people as it may for now", Map.of("limit", admittedLimit));
             }
 
-            return DatabaseConnection.update("INSERT INTO invitations (uuid, account_uuid, code_hash, max_uses, expires, created) VALUES (?, ?, ?, ?, ?, ?)",
-                    invitation.invitationUuid().toString(), owner, hash(code), uses, until, now);
+            return DatabaseConnection.update("""
+                    INSERT INTO invitations (uuid, account_uuid, code_hash, max_uses, expires, created)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, invitation.invitationUuid(), owner, hash(code), uses, until, now);
         };
         if(creator == null)
         {
@@ -143,7 +146,8 @@ public final class InvitationManager
     {
         long now = System.currentTimeMillis();
         boolean may = Configuration.getRegistrationConfiguration().invited() && mayCreate(session, creator);
-        long open = DatabaseConnection.count("SELECT COUNT(*) FROM invitations WHERE account_uuid<=>? AND " + OPEN, creator == null ? null : creator.uuid(), now);
+        long open = DatabaseConnection.count("SELECT COUNT(*) FROM invitations WHERE account_uuid<=>? AND " + OPEN, creator == null ? null : creator.uuid(),
+                now);
         if(isExempt(session))
         {
             return new InvitationAllowance(may, 0, open, 0, 0, null, 0);
@@ -153,8 +157,8 @@ public final class InvitationManager
         long available = availableFrom(creator);
         long maxOpen = limits.get(ServerLimit.INVITATIONS_MAX_OPEN);
         Long remaining = remaining(creator.uuid(), now);
-        Long started = DatabaseConnection.queryOne("SELECT started FROM invitation_counts WHERE account_uuid=? AND started>?", resultSet -> resultSet.getLong("started"),
-                creator.uuid().toString(), now - PERIOD);
+        Long started = DatabaseConnection.queryOne("SELECT started FROM invitation_counts WHERE account_uuid=? AND started>?",
+                resultSet -> resultSet.getLong("started"), creator.uuid(), now - PERIOD);
         return new InvitationAllowance(may && available <= now && open < maxOpen && (remaining == null || remaining > 0), available, open, maxOpen,
                 limits.get(ServerLimit.INVITATIONS_MAX_USES), remaining, started == null ? 0 : started + PERIOD);
     }
@@ -204,8 +208,8 @@ public final class InvitationManager
      */
     public static long admitted(UUID accountUuid)
     {
-        Long admitted = DatabaseConnection.queryOne("SELECT admitted FROM invitation_counts WHERE account_uuid=? AND started>?", resultSet -> resultSet.getLong("admitted"),
-                accountUuid.toString(), System.currentTimeMillis() - PERIOD);
+        Long admitted = DatabaseConnection.queryOne("SELECT admitted FROM invitation_counts WHERE account_uuid=? AND started>?",
+                resultSet -> resultSet.getLong("admitted"), accountUuid, System.currentTimeMillis() - PERIOD);
         return admitted == null ? 0 : admitted;
     }
 
@@ -224,8 +228,11 @@ public final class InvitationManager
             return null;
         }
 
-        long promised = DatabaseConnection.queryOne("SELECT IFNULL(SUM(GREATEST(max_uses-uses, 0)), 0) AS promised FROM invitations WHERE account_uuid=? AND " + OPEN,
-                resultSet -> resultSet.getLong("promised"), accountUuid.toString(), now);
+        long promised = DatabaseConnection.queryOne("""
+                SELECT IFNULL(SUM(GREATEST(max_uses-uses, 0)), 0) AS promised
+                FROM invitations
+                WHERE account_uuid=? AND %s
+                """.formatted(OPEN), resultSet -> resultSet.getLong("promised"), accountUuid, now);
         return Math.max(0, limit - admitted(accountUuid) - promised);
     }
 
@@ -264,11 +271,15 @@ public final class InvitationManager
      */
     public static Page<ManagementInvitationEntry> listAll(int page, int size)
     {
-        return Page.of(DatabaseConnection.query("SELECT invitations.*, accounts.username FROM invitations LEFT JOIN accounts ON accounts.uuid=invitations.account_uuid " +
-                "WHERE " + OPEN + " ORDER BY invitations.created DESC, invitations.uuid LIMIT ? OFFSET ?", resultSet ->
+        return DatabaseConnection.queryPage("""
+                SELECT invitations.*, accounts.username
+                FROM invitations
+                LEFT JOIN accounts ON accounts.uuid=invitations.account_uuid
+                WHERE %s
+                ORDER BY invitations.created DESC, invitations.uuid
+                """.formatted(OPEN), resultSet ->
                 new ManagementInvitationEntry(map(resultSet), resultSet.getString("username") == null ? null :
-                        new PeerAddress(resultSet.getString("username"), ServerIdentity.getDomain())),
-                System.currentTimeMillis(), size + 1, (long) (page - 1) * size), page, size);
+                        new PeerAddress(resultSet.getString("username"), ServerIdentity.getDomain())), page, size, System.currentTimeMillis());
     }
 
     /**
@@ -279,10 +290,14 @@ public final class InvitationManager
      */
     public static PeerAddress deleteAny(UUID invitationUuid)
     {
-        PeerAddress creator = DatabaseConnection.queryOne("SELECT accounts.username FROM invitations LEFT JOIN accounts ON accounts.uuid=invitations.account_uuid " +
-                "WHERE invitations.uuid=?", resultSet -> resultSet.getString("username") == null ? PeerAddress.host(ServerIdentity.getDomain()) :
-                new PeerAddress(resultSet.getString("username"), ServerIdentity.getDomain()), invitationUuid.toString());
-        return creator != null && DatabaseConnection.update("DELETE FROM invitations WHERE uuid=?", invitationUuid.toString()) > 0 ? creator : null;
+        PeerAddress creator = DatabaseConnection.queryOne("""
+                SELECT accounts.username
+                FROM invitations
+                LEFT JOIN accounts ON accounts.uuid=invitations.account_uuid
+                WHERE invitations.uuid=?
+                """, resultSet -> resultSet.getString("username") == null ? PeerAddress.host(ServerIdentity.getDomain()) :
+                new PeerAddress(resultSet.getString("username"), ServerIdentity.getDomain()), invitationUuid);
+        return creator != null && DatabaseConnection.update("DELETE FROM invitations WHERE uuid=?", invitationUuid) > 0 ? creator : null;
     }
 
     /**
@@ -306,7 +321,7 @@ public final class InvitationManager
      */
     public static boolean delete(UUID accountUuid, UUID invitationUuid)
     {
-        return DatabaseConnection.update("DELETE FROM invitations WHERE uuid=? AND account_uuid<=>?", invitationUuid.toString(), accountUuid) > 0;
+        return DatabaseConnection.update("DELETE FROM invitations WHERE uuid=? AND account_uuid<=>?", invitationUuid, accountUuid) > 0;
     }
 
     /**
@@ -362,7 +377,7 @@ public final class InvitationManager
      */
     public static boolean hasClaim(UUID accountUuid)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM invitation_claims WHERE account_uuid=?", accountUuid.toString()) > 0;
+        return DatabaseConnection.count("SELECT COUNT(*) FROM invitation_claims WHERE account_uuid=?", accountUuid) > 0;
     }
 
     /**
@@ -397,7 +412,7 @@ public final class InvitationManager
             }
 
             String invitation = issued.invitation();
-            DatabaseConnection.withRowLock("invitations", "uuid", invitation, () ->
+            DatabaseConnection.withRowLock(DatabaseTable.INVITATIONS, "uuid", invitation, () ->
             {
                 long now = System.currentTimeMillis();
                 boolean usable = DatabaseConnection.count("SELECT COUNT(*) FROM invitations WHERE uuid=? AND " + OPEN, invitation, now) > 0;
@@ -406,8 +421,8 @@ public final class InvitationManager
                     throw new SocialboxException(StandardError.INCORRECT_ANSWER, ERROR_REFUSED);
                 }
 
-                return DatabaseConnection.update("REPLACE INTO invitation_claims (account_uuid, invitation_uuid, created) VALUES (?, ?, ?)",
-                        account.uuid().toString(), invitation, now);
+                return DatabaseConnection.update("REPLACE INTO invitation_claims (account_uuid, invitation_uuid, created) VALUES (?, ?, ?)", account.uuid(),
+                        invitation, now);
             });
             AccountManager.updateStatus(account.uuid(), AccountStatus.PENDING);
             return null;
@@ -423,19 +438,23 @@ public final class InvitationManager
      */
     public static boolean redeem(AccountRow account)
     {
-        Issued issued = DatabaseConnection.queryOne("SELECT invitations.uuid, invitations.account_uuid FROM invitation_claims JOIN invitations " +
-                "ON invitations.uuid=invitation_claims.invitation_uuid WHERE invitation_claims.account_uuid=?", InvitationManager::issued, account.uuid().toString());
+        Issued issued = DatabaseConnection.queryOne("""
+                SELECT invitations.uuid, invitations.account_uuid
+                FROM invitation_claims
+                JOIN invitations ON invitations.uuid=invitation_claims.invitation_uuid
+                WHERE invitation_claims.account_uuid=?
+                """, InvitationManager::issued, account.uuid());
         if(issued == null)
         {
             return !isRequired(account.username());
         }
 
         String invitation = issued.invitation();
-        return DatabaseConnection.withRowLock("invitations", "uuid", invitation, () ->
+        return DatabaseConnection.withRowLock(DatabaseTable.INVITATIONS, "uuid", invitation, () ->
         {
             boolean room = hasRoom(invitation, account.uuid(), System.currentTimeMillis());
             // Gone if its invitation was deleted meanwhile
-            boolean claimed = DatabaseConnection.update("DELETE FROM invitation_claims WHERE account_uuid=?", account.uuid().toString()) > 0;
+            boolean claimed = DatabaseConnection.update("DELETE FROM invitation_claims WHERE account_uuid=?", account.uuid()) > 0;
             if(room && claimed)
             {
                 DatabaseConnection.update("UPDATE invitations SET uses=uses+1 WHERE uuid=?", invitation);
@@ -457,8 +476,11 @@ public final class InvitationManager
      */
     private static void count(UUID creator, long now)
     {
-        DatabaseConnection.update("INSERT INTO invitation_counts (account_uuid, started, admitted) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE " +
-                "admitted=IF(started>?, admitted+1, 1), started=IF(started>?, started, VALUES(started))", creator.toString(), now, now - PERIOD, now - PERIOD);
+        DatabaseConnection.update("""
+                INSERT INTO invitation_counts (account_uuid, started, admitted)
+                VALUES (?, ?, 1)
+                ON DUPLICATE KEY UPDATE admitted=IF(started>?, admitted+1, 1), started=IF(started>?, started, VALUES(started))
+                """, creator, now, now - PERIOD, now - PERIOD);
     }
 
     /**
@@ -469,11 +491,17 @@ public final class InvitationManager
     public static int purge()
     {
         long now = System.currentTimeMillis();
-        int removed = DatabaseConnection.update("DELETE FROM invitations WHERE NOT (" + OPEN + ") AND " +
-                "NOT EXISTS (SELECT 1 FROM invitation_claims WHERE invitation_claims.invitation_uuid=invitations.uuid)", now);
+        int removed = DatabaseConnection.update("""
+                DELETE FROM invitations
+                WHERE NOT (%s) AND NOT EXISTS (SELECT 1 FROM invitation_claims WHERE invitation_claims.invitation_uuid=invitations.uuid)
+                """.formatted(OPEN), now);
         removed += DatabaseConnection.update("DELETE FROM invitation_counts WHERE started<=?", now - PERIOD);
-        List<UUID> abandoned = DatabaseConnection.query("SELECT uuid FROM accounts WHERE status=? AND registration_key IS NOT NULL AND updated<? LIMIT 1000",
-                resultSet -> DatabaseConnection.uuid(resultSet, "uuid"), AccountStatus.PENDING, now - 86_400_000L);
+        List<UUID> abandoned = DatabaseConnection.query("""
+                SELECT uuid
+                FROM accounts
+                WHERE status=? AND registration_key IS NOT NULL AND updated<?
+                LIMIT 1000
+                """, resultSet -> DatabaseConnection.uuid(resultSet, "uuid"), AccountStatus.PENDING, now - 86_400_000L);
         for(UUID account : abandoned)
         {
             AccountManager.deleteAccount(account);
@@ -494,9 +522,15 @@ public final class InvitationManager
      */
     private static boolean hasRoom(String invitation, UUID except, long now)
     {
-        return DatabaseConnection.count("SELECT COUNT(*) FROM invitations WHERE uuid=? AND (max_uses=0 OR uses + (SELECT COUNT(*) FROM invitation_claims " +
-                "WHERE invitation_uuid=invitations.uuid AND account_uuid<>? AND created>?) < max_uses)", invitation, except.toString(),
-                now - Configuration.getRegistrationConfiguration().pendingTimeout()) > 0;
+        return DatabaseConnection.count("""
+                SELECT COUNT(*)
+                FROM invitations
+                WHERE uuid=? AND (max_uses=0 OR uses + (
+                    SELECT COUNT(*)
+                    FROM invitation_claims
+                    WHERE invitation_uuid=invitations.uuid AND account_uuid<>? AND created>?
+                ) < max_uses)
+                """, invitation, except, now - Configuration.getRegistrationConfiguration().pendingTimeout()) > 0;
     }
 
     /**

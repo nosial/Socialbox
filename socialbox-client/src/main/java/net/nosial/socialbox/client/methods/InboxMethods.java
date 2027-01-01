@@ -136,6 +136,7 @@ public final class InboxMethods extends AbstractMethods
     private List<MailRule> rules = List.of();
     private long rulesHead = Long.MIN_VALUE;
     private long cursor;
+    private long settled;
     private long archived;
 
     /**
@@ -715,7 +716,7 @@ public final class InboxMethods extends AbstractMethods
     }
     /**
      * Brings the local view of the mailbox up to date. It lists what changed since the last call, opens new summaries
-     * and verifies their stamps, and drops deleted items.
+     * and verifies their stamps, and drops deleted items. If a step fails, the next call lists the same changes again.
      *
      * @return The entries that arrived or changed in this call.
      */
@@ -723,115 +724,137 @@ public final class InboxMethods extends AbstractMethods
     {
         synchronized(this.lock)
         {
-            this.client.requireKeyRing();
-            PeerAddress self = this.client.requireAddress();
-            List<MailboxEntry> changed = new ArrayList<>();
-            while(true)
+            try
             {
-                CursorPage<InboxItem> page = this.list(this.cursor, null);
-                if(page.reset())
+                List<MailboxEntry> changed = this.takeChanges();
+                this.settled = this.cursor;
+                return changed;
+            }
+            catch(RuntimeException e)
+            {
+                this.cursor = this.settled;
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Lists what changed since the cursor and moves it, opens what is new, and processes grants, moves, file requests and
+     * receipts. The caller holds the lock.
+     *
+     * @return The entries that arrived or changed.
+     */
+    private List<MailboxEntry> takeChanges()
+    {
+        this.client.requireKeyRing();
+        PeerAddress self = this.client.requireAddress();
+        List<MailboxEntry> changed = new ArrayList<>();
+        while(true)
+        {
+            CursorPage<InboxItem> page = this.list(this.cursor, null);
+            if(page.reset())
+            {
+                this.entries.clear();
+                this.cursor = 0;
+                this.settled = 0;
+                continue;
+            }
+
+            var history = this.client.getHistory();
+            List<UUID> missing = new ArrayList<>();
+            for(InboxItem item : page.items())
+            {
+                if(item.deleted())
                 {
-                    this.entries.clear();
-                    this.cursor = 0;
+                    this.entries.remove(item.itemUuid());
+                    if(history != null && item.deliveryUuid() != null)
+                    {
+                        if(!item.forgotten())
+                        {
+                            history.forgetMail(item.deliveryUuid());
+                        }
+                        else if(history.mail(item.deliveryUuid()) == null)
+                        {
+                            missing.add(item.deliveryUuid());
+                        }
+                    }
+
                     continue;
                 }
 
-                var history = this.client.getHistory();
-                List<UUID> missing = new ArrayList<>();
-                for(InboxItem item : page.items())
+                if(this.isReplay(item))
                 {
-                    if(item.deleted())
-                    {
-                        this.entries.remove(item.itemUuid());
-                        if(history != null && item.deliveryUuid() != null)
-                        {
-                            if(!item.forgotten())
-                            {
-                                history.forgetMail(item.deliveryUuid());
-                            }
-                            else if(history.mail(item.deliveryUuid()) == null)
-                            {
-                                missing.add(item.deliveryUuid());
-                            }
-                        }
-
-                        continue;
-                    }
-
-                    if(this.isReplay(item))
-                    {
-                        continue;
-                    }
-
-                    MailboxEntry entry = this.openEntry(self, item);
-                    // Newest last, so a changed entry moves to the end, and the oldest beyond the window leave memory
-                    this.entries.remove(item.itemUuid());
-                    this.entries.put(item.itemUuid(), entry);
-                    changed.add(entry);
-                    int window = this.client.getInboxWindow();
-                    var oldest = this.entries.keySet().iterator();
-                    while(this.entries.size() > window && oldest.hasNext())
-                    {
-                        oldest.next();
-                        oldest.remove();
-                    }
+                    continue;
                 }
 
-                if(!missing.isEmpty())
+                MailboxEntry entry = this.openEntry(self, item);
+                // Newest last, so a changed entry moves to the end, and the oldest beyond the window leave memory
+                this.entries.remove(item.itemUuid());
+                this.entries.put(item.itemUuid(), entry);
+                changed.add(entry);
+                int window = this.client.getInboxWindow();
+                var oldest = this.entries.keySet().iterator();
+                while(this.entries.size() > window && oldest.hasNext())
                 {
-                    history.requestMail(missing);
-                }
-
-                this.cursor = page.cursor();
-                if(!page.more())
-                {
-                    break;
+                    oldest.next();
+                    oldest.remove();
                 }
             }
 
-            List<MailboxEntry> dropped = changed.isEmpty() ? List.of() : this.unwanted(changed);
-            if(!dropped.isEmpty())
+            if(!missing.isEmpty())
             {
-                this.deleteForGood(dropped);
-                changed.removeAll(dropped);
+                history.requestMail(missing);
             }
 
-            List<MailboxEntry> grants = changed.stream().filter(entry -> entry.summary() != null && (entry.summary().type() ==
-                    InboxMessageType.CONTACT_GRANT || entry.summary().pass() != null) && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
-            if(!grants.isEmpty())
+            this.cursor = page.cursor();
+            if(!page.more())
             {
-                this.client.contacts().receiveGrants(grants);
-                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+                break;
             }
-
-            List<MailboxEntry> moves = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
-                    InboxMessageType.ACCOUNT_MOVED && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
-            if(!moves.isEmpty())
-            {
-                this.client.contacts().receiveMoves(moves);
-                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
-            }
-
-            List<MailboxEntry> requests = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
-                    InboxMessageType.FILE_REQUEST && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
-            if(!requests.isEmpty())
-            {
-                this.client.files().answerRequests(requests);
-                changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
-            }
-
-            List<MailboxEntry> receipts = new ArrayList<>(changed.stream().filter(InboxMethods::isReceipt).toList());
-            changed.removeAll(receipts);
-            this.entries.values().stream().filter(entry -> isReceipt(entry) && !receipts.contains(entry) && entry.verification() != null &&
-                    entry.verification().status() == MessageVerification.Status.UNAVAILABLE).toList()
-                    .forEach(entry -> receipts.add(this.openEntry(self, entry.item())));
-            if(!receipts.isEmpty())
-            {
-                this.receiveReceipts(receipts);
-            }
-
-            return changed;
         }
+
+        List<MailboxEntry> dropped = changed.isEmpty() ? List.of() : this.unwanted(changed);
+        if(!dropped.isEmpty())
+        {
+            this.deleteForGood(dropped);
+            changed.removeAll(dropped);
+        }
+
+        List<MailboxEntry> grants = changed.stream().filter(entry -> entry.summary() != null && (entry.summary().type() ==
+                InboxMessageType.CONTACT_GRANT || entry.summary().pass() != null) && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+        if(!grants.isEmpty())
+        {
+            this.client.contacts().receiveGrants(grants);
+            changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+        }
+
+        List<MailboxEntry> moves = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
+                InboxMessageType.ACCOUNT_MOVED && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+        if(!moves.isEmpty())
+        {
+            this.client.contacts().receiveMoves(moves);
+            changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+        }
+
+        List<MailboxEntry> requests = changed.stream().filter(entry -> entry.summary() != null && entry.summary().type() ==
+                InboxMessageType.FILE_REQUEST && entry.stamp() != null && !self.equals(entry.stamp().sender())).toList();
+        if(!requests.isEmpty())
+        {
+            this.client.files().answerRequests(requests);
+            changed.removeIf(entry -> !this.entries.containsKey(entry.item().itemUuid()));
+        }
+
+        List<MailboxEntry> receipts = new ArrayList<>(changed.stream().filter(InboxMethods::isReceipt).toList());
+        changed.removeAll(receipts);
+        this.entries.values().stream().filter(entry -> isReceipt(entry) && !receipts.contains(entry) && entry.verification() != null &&
+                entry.verification().status() == MessageVerification.Status.UNAVAILABLE).toList()
+                .forEach(entry -> receipts.add(this.openEntry(self, entry.item())));
+        if(!receipts.isEmpty())
+        {
+            this.receiveReceipts(receipts);
+        }
+
+        return changed;
     }
 
     /**

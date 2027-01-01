@@ -341,7 +341,8 @@ public final class SpaceRoles
     /**
      * Decides an invitation, whoever manages members invites a visitor (inviting an account that is still invited
      * renews, or changes, its invitation). An invitation may offer the administrator role, with permissions the
-     * inviter could grant by promoting ({@link #checkGrant}). A bot is only ever invited as an administrator, to public
+     * inviter could grant by promoting ({@link #checkGrant}). One that stands as administrator is replaced only by whoever could withdraw it
+     * ({@link #checkWithdraw}). A bot is only ever invited as an administrator, to public
      * spaces.
      *
      * @param state The space.
@@ -397,6 +398,12 @@ public final class SpaceRoles
                 state.size() + state.getInvited().size() >= ProtocolConstant.MAX_PRIVATE_MEMBERS.getValue())
         {
             return "The space holds as many members and invitations as the protocol allows";
+        }
+
+        SpaceInvitation pending = state.getInvitation(target);
+        if(pending != null && pending.isAdmin() && checkWithdraw(state, actor, target) != null)
+        {
+            return "Only the inviter, or whoever could give the same permissions, replaces an invitation as administrator";
         }
 
         if(role == SpaceRole.ADMIN)

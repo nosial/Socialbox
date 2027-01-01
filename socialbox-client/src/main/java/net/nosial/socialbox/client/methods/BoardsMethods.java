@@ -90,6 +90,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -840,7 +841,14 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
 
         for(List<BoardSubscription> boards : byOrigin.values())
         {
-            this.refresh(boards);
+            try
+            {
+                this.refresh(boards);
+            }
+            catch(SocialboxException | CryptographyException | VerificationException | IllegalArgumentException e)
+            {
+                // An origin that cannot be reached right now leaves its boards as they were read last
+            }
         }
 
         for(BoardSubscription subscription : privateBoards)
@@ -878,6 +886,7 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
         BoardAddress first = boards.getFirst().board();
         List<BoardCursor> cursors = boards.stream().map(subscription -> new BoardCursor(subscription.board(),
                 this.cursors.getOrDefault(subscription.board().toString(), 0L))).toList();
+        Set<String> asked = boards.stream().map(subscription -> subscription.board().toString()).collect(Collectors.toSet());
         boolean more = true;
         while(more)
         {
@@ -887,12 +896,19 @@ public final class BoardsMethods extends AbstractSpaceMethods<BoardAddress, Boar
             List<BoardCursor> next = new ArrayList<>();
             for(BoardChanges change : changes)
             {
+                if(change == null || change.board() == null || !asked.contains(change.board().toString()))
+                {
+                    // An origin speaks only for the boards it was asked for
+                    continue;
+                }
+
                 String key = change.board().toString();
+                List<BoardItemView> items = change.items().stream().filter(view -> view != null && view.item() != null && change.board().equals(view.item().board())).toList();
                 Map<String, BoardItemView> known = new LinkedHashMap<>();
                 this.timeline.getOrDefault(key, List.of()).forEach(view -> known.put(String.valueOf(view.item().itemUuid()), view));
-                change.items().forEach(view -> known.put(String.valueOf(view.item().itemUuid()), view));
+                items.forEach(view -> known.put(String.valueOf(view.item().itemUuid()), view));
                 long now = System.currentTimeMillis();
-                change.items().forEach(view -> this.threadChanges.put(threadOf(view), now));
+                items.forEach(view -> this.threadChanges.put(threadOf(view), now));
                 change.entries().stream().filter(entry -> entry.settings() != null).forEach(entry -> this.cleanups.put(key, entry.settings().cleanup()));
                 this.dropCleaned(key, known, now);
                 this.timeline.put(key, List.copyOf(known.values()));

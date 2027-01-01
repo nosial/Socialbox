@@ -57,6 +57,10 @@ public class WriteBehindTest
         {
             throw new IllegalStateException("expected");
         });
+        WriteBehind.submit("failing", () ->
+        {
+            throw new AssertionError("expected");
+        });
         WriteBehind.submit("failing", done::countDown);
         assertTrue(done.await(10, TimeUnit.SECONDS));
     }

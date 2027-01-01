@@ -75,7 +75,8 @@ public final class Announcements
         long shortest = Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_DELAY) + Configuration.getLimitsConfiguration().get(ServerLimit.NOTIFICATIONS_WINDOW);
         long interval = Math.max(shortest, Configuration.getLimitsConfiguration().get(ServerLimit.ANNOUNCEMENTS_INTERVAL));
         DatabaseConnection.update("INSERT IGNORE INTO database_metadata (name, value) VALUES (?, '0')", LAST);
-        if(DatabaseConnection.update("UPDATE database_metadata SET value=? WHERE name=? AND CAST(value AS UNSIGNED)<=?", String.valueOf(now), LAST, now - interval) == 0)
+        if(DatabaseConnection.update("UPDATE database_metadata SET value=? WHERE name=? AND CAST(value AS UNSIGNED)<=?", String.valueOf(now), LAST,
+                now - interval) == 0)
         {
             long last = Long.parseLong(DatabaseConnection.getMetadata(LAST));
             throw new SocialboxException(StandardError.RATE_LIMITED, "The last announcement is too recent",

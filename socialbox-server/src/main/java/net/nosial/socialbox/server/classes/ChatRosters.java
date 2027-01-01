@@ -129,7 +129,20 @@ public final class ChatRosters
         ChatAddress address = ChatAddress.parse(chat);
         for(int from = 0; from < changes.size(); from += BATCH)
         {
-            ChatManager.storeRoster(address, List.copyOf(changes.subList(from, Math.min(changes.size(), from + BATCH))));
+            try
+            {
+                ChatManager.storeRoster(address, List.copyOf(changes.subList(from, Math.min(changes.size(), from + BATCH))));
+            }
+            catch(RuntimeException e)
+            {
+                List<ChatRosterChange> unstored = new ArrayList<>(changes.subList(from, changes.size()));
+                PENDING.merge(chat, unstored, (newer, older) ->
+                {
+                    older.addAll(newer);
+                    return older;
+                });
+                throw e;
+            }
         }
     }
 }
