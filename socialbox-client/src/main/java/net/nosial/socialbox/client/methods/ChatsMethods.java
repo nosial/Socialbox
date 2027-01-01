@@ -267,6 +267,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
     {
         private final Map<Long, Logged> entries = new HashMap<>();
         private ChatState state;
+        private long verified = -1;
 
         private PublicLog(ChatAddress chat)
         {
@@ -336,7 +337,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         {
             try
             {
-                if(log.state.getSeq() < entry.seq())
+                if(log.verified < entry.seq())
                 {
                     this.replayPublic(chat, log);
                 }
@@ -350,7 +351,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 // What was replayed before the entry that is not genuine still stands
             }
 
-            PublicLog.Logged logged = log.entries.get(entry.seq());
+            PublicLog.Logged logged = entry.seq() <= log.verified ? log.entries.get(entry.seq()) : null;
             return logged != null && entry.isWellFormed() && Arrays.equals(logged.hash(), entry.hash()) ? logged.service() : null;
         }
     }
@@ -447,7 +448,13 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 log.state = state;
                 if(pin != null && state.getSeq() == pin.seq() && !Arrays.equals(state.getHash(), pin.hash()))
                 {
+                    this.logs.remove(chat.toString(), log);
                     throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The chat's log was rewritten since this account saw it");
+                }
+
+                if(pin == null || state.getSeq() >= pin.seq())
+                {
+                    log.verified = state.getSeq();
                 }
             }
 
@@ -456,7 +463,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
                 ChatState state = log.state;
                 if(pin != null && state.getSeq() < pin.seq())
                 {
-                    // A shorter log could undo a ban, a demotion or a removal this account already saw
+                    this.logs.remove(chat.toString(), log);
                     throw new VerificationException(VerificationException.Reason.SPACE_LOG_INVALID, "The chat's log is shorter than the one this account saw");
                 }
 
@@ -755,7 +762,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
      * @param views The messages as served.
      * @return The genuine messages.
      */
-    private List<ChatMessageView> genuine(ChatAddress chat, List<ChatMessageView> views)
+    public List<ChatMessageView> genuine(ChatAddress chat, List<ChatMessageView> views)
     {
         List<ChatMessageView> labelled = new ArrayList<>();
         boolean logAnswers = true;
@@ -2417,10 +2424,18 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
 
             try
             {
+                FileEntry file;
                 Path temporary = Files.createTempFile("socialbox-handoff", ".bin");
-                Files.write(temporary, Codec.encode(Encoding.MSGPACK, envelopes));
-                FileEntry file = this.client.files().upload(temporary, "chat-handoff", "application/octet-stream", null);
-                Files.deleteIfExists(temporary);
+                try
+                {
+                    Files.write(temporary, Codec.encode(Encoding.MSGPACK, envelopes));
+                    file = this.client.files().upload(temporary, "chat-handoff", "application/octet-stream", null);
+                }
+                finally
+                {
+                    Files.deleteIfExists(temporary);
+                }
+
                 Map<String, Object> answer = new LinkedHashMap<>(request);
                 answer.put("file", Codec.toMap(file.reference()));
                 byte[] encoded = Codec.encode(Encoding.MSGPACK, answer);
@@ -2465,7 +2480,24 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             }
 
             FileReference reference = Codec.convert(request.get("file"), FileReference.class);
-            List<KeptDirectEvent> envelopes = List.of(Codec.decode(Encoding.MSGPACK, this.client.files().downloadBytes(reference), KeptDirectEvent[].class));
+            byte[] packed;
+            try
+            {
+                packed = this.client.files().downloadBytes(reference);
+            }
+            catch(SocialboxException e)
+            {
+                if(!e.is(StandardError.NOT_FOUND))
+                {
+                    throw e;
+                }
+
+                // The file is gone for good, and what is still missing is asked for again
+                this.client.sync().delete(HANDOFF, record.getKey());
+                continue;
+            }
+
+            List<KeptDirectEvent> envelopes = List.of(Codec.decode(Encoding.MSGPACK, packed, KeptDirectEvent[].class));
             applied.addAll(this.applyEnvelopes(envelopes, false));
             LocalHistory history = this.client.getHistory();
             if(history != null)
@@ -3159,16 +3191,23 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
             long wait = Math.max(0, last + READ_INTERVAL - now);
             Thread.ofVirtual().name("socialbox-chats-read").start(() ->
             {
-                try
+                long pause = wait;
+                do
                 {
-                    Thread.sleep(wait);
-                }
-                catch(InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
+                    try
+                    {
+                        Thread.sleep(pause);
+                    }
+                    catch(InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
 
-                this.flushRead(chat);
+                    this.flushRead(chat);
+                    pause = READ_INTERVAL;
+                }
+                while(!this.closed && this.pendingReads.containsKey(chat));
             });
         }
     }
@@ -3197,7 +3236,7 @@ public final class ChatsMethods extends AbstractSpaceMethods<ChatAddress, ChatRe
         }
         catch(RuntimeException e)
         {
-            // Kept for the next mark of this chat
+            // Kept for the next round
             this.pendingReads.merge(chat, position, Math::max);
         }
     }
