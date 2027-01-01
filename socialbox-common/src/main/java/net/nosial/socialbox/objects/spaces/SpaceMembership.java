@@ -45,7 +45,7 @@ import java.util.Set;
  * @param epochs The epoch commitments of a private space's CREATE and REKEY entries, by epoch.
  * @param since When each account's current standing (owner, administrator, member or invitation) was given (ms). An
  *              account whose account was created later than that holds an earlier account's standing which does not apply to it.
- * @param rekeyed When the newest epoch started (ms), 0 for a public space.
+ * @param rekeyed When the newest epoch started (ms), 0 for a public space or once an account that held its keys left.
  */
 public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermission>> admins, Set<PeerAddress> members,
                               Map<PeerAddress, SpaceInvitation> invited, Map<PeerAddress, SpaceRestriction> banned, Map<PeerAddress, SpaceRestriction> muted,
@@ -178,8 +178,9 @@ public record SpaceMembership(PeerAddress owner, Map<PeerAddress, Set<SpacePermi
             }
         }
 
+        long rekeyed = type.equals("LEAVE") || type.equals("DECLINE") ? 0 : this.rekeyed;
         return new SpaceMembership(owner, Collections.unmodifiableMap(admins), Collections.unmodifiableSet(members), Collections.unmodifiableMap(invited),
-                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted), this.epochs, Collections.unmodifiableMap(since), this.rekeyed);
+                Collections.unmodifiableMap(banned), Collections.unmodifiableMap(muted), this.epochs, Collections.unmodifiableMap(since), rekeyed);
     }
 
     /**
