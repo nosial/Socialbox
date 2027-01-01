@@ -34,6 +34,7 @@ import net.nosial.socialbox.enums.p2p.P2pMediaType;
 import net.nosial.socialbox.enums.p2p.P2pSignalType;
 import net.nosial.socialbox.exceptions.CryptographyException;
 import net.nosial.socialbox.exceptions.SocialboxException;
+import net.nosial.socialbox.exceptions.TransportException;
 import net.nosial.socialbox.interfaces.SpaceAddressInterface;
 import net.nosial.socialbox.interfaces.SpaceStateInterface;
 import net.nosial.socialbox.interfaces.AddressInterface;
@@ -577,7 +578,7 @@ public final class P2pMethods extends AbstractMethods
 
             return this.isGenuine(signal) ? signal : null;
         }
-        catch(CryptographyException e)
+        catch(CryptographyException | TransportException e)
         {
             return null;
         }
