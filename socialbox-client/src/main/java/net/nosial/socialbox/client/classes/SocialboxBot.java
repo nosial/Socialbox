@@ -169,7 +169,16 @@ public final class SocialboxBot implements AutoCloseable
         }
 
         this.running = true;
-        this.connect();
+        try
+        {
+            this.connect();
+        }
+        catch(RuntimeException e)
+        {
+            this.running = false;
+            throw e;
+        }
+
         // Group chats the bot joined since, and connections that dropped, are picked up from time to time
         this.scheduler.scheduleWithFixedDelay(this::maintain, 15, 15, TimeUnit.SECONDS);
     }
@@ -467,6 +476,24 @@ public final class SocialboxBot implements AutoCloseable
         }
 
         this.client = builder.connect();
+        try
+        {
+            this.follow();
+        }
+        catch(RuntimeException e)
+        {
+            this.closeConnection();
+            throw e;
+        }
+    }
+
+    /**
+     * Starts the streams of the new connection, follows group chats and handles what arrived before.
+     *
+     * @throws UncheckedIOException If the persistent history cannot be opened or followed.
+     */
+    private void follow()
+    {
         EventListenerInterface listener = new EventListenerInterface()
         {
             @Override
@@ -690,16 +717,16 @@ public final class SocialboxBot implements AutoCloseable
      */
     private synchronized void handleMail()
     {
-        List<MailboxEntry> arrived = new ArrayList<>(this.mailRetries.values());
-        this.mailRetries.clear();
-        arrived.addAll(this.client.inbox().sync());
+        // Each waits until it was handled, so a failure halfway loses none
+        this.client.inbox().sync().forEach(entry -> this.mailRetries.put("mail:" + entry.item().deliveryUuid(), entry));
         long hold = Long.MAX_VALUE;
-        for(MailboxEntry found : arrived)
+        for(MailboxEntry found : List.copyOf(this.mailRetries.values()))
         {
             MailboxEntry entry = found;
             String key = "mail:" + entry.item().deliveryUuid();
             if(this.updates != null && entry.item().modseq() <= this.updates.getMail())
             {
+                this.mailRetries.remove(key);
                 continue;
             }
 
@@ -708,6 +735,7 @@ public final class SocialboxBot implements AutoCloseable
                 entry = this.client.inbox().recheck(entry);
             }
 
+            this.mailRetries.remove(key);
             if(entry.verification() != null && entry.verification().status() == MessageVerification.Status.UNAVAILABLE &&
                     this.mailChecks.merge(key, 1, Integer::sum) < MAX_MAIL_CHECKS)
             {
@@ -965,6 +993,7 @@ public final class SocialboxBot implements AutoCloseable
     /**
      * Handles a live chat update by routing direct chat updates to the direct handler and dispatching new channel messages.
      * <p>
+     * Live messages arrive as served, so they are checked here first.
      * Filters out messages whose author is not verified, which includes accounts that are gone.
      * Filters out messages with no content, deleted messages, messages authored by the current client, and messages that have
      * already been processed.
@@ -980,7 +1009,8 @@ public final class SocialboxBot implements AutoCloseable
         }
 
         ChatAddress chat = ChatAddress.parse(live.chat());
-        for(ChatMessageView message : live.messages())
+        List<ChatMessageView> written = live.messages().stream().filter(message -> message.service() == null).toList();
+        for(ChatMessageView message : this.client.chats().genuine(chat, written))
         {
             if(message.content() == null || message.deleted() || message.author() != AuthorStatus.VERIFIED || this.client.getAddress().equals(message.message().author()) ||
                     !this.seenMessages.add("chat:" + message.message().messageUuid()))
@@ -1055,6 +1085,7 @@ public final class SocialboxBot implements AutoCloseable
         if(this.stream != null)
         {
             this.stream.close();
+            this.stream = null;
         }
 
         if(this.history != null)
@@ -1067,6 +1098,8 @@ public final class SocialboxBot implements AutoCloseable
             {
                 log.log(Level.WARNING, "The bot's history could not be closed", e);
             }
+
+            this.history = null;
         }
 
         if(this.client != null)
