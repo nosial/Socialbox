@@ -47,6 +47,7 @@ public class ChatsMessagesTest extends ChatTestSupport
         ChatSettings slow = new ChatSettings("Slow", null, SpacePosting.MEMBERS, SpaceJoin.OPEN, true, true, 60, true, true, true);
         ChatAddress chat = alice.client().chats().create(uniqueName("slow"), slow).chat();
         bob.client().chats().join(chat);
+        assertError(StandardError.RPC_INVALID_ARGUMENTS, () -> bob.client().chats().send(chat, ChatContent.text("Re"), UUID.randomUUID()));
         ChatContent content = ChatContent.text("Once").withLogHead(headOf(bob, chat));
         ChatMessage message = ChatMessage.create(chat.toString(), bob.address(), ChatMessageType.MESSAGE, null, null, content,
                 bob.client().getSessionIdentity().signingKeyPair());

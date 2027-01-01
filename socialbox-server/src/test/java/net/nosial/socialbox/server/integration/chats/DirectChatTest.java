@@ -6,6 +6,7 @@ import net.nosial.socialbox.enums.FunctionSet;
 import net.nosial.socialbox.exceptions.SocialboxException;
 import net.nosial.socialbox.objects.updates.UpdateCursor;
 import net.nosial.socialbox.client.SocialboxClient;
+import net.nosial.socialbox.client.methods.ChatsMethods;
 import net.nosial.socialbox.server.integration.support.ChatTestSupport;
 import net.nosial.socialbox.server.integration.support.Servers;
 import net.nosial.socialbox.server.integration.support.TestUser;
@@ -110,6 +111,28 @@ public class DirectChatTest extends ChatTestSupport
         laptop.sync().pull();
         laptop.chats().completeHandoffs();
         assertEquals("Remember this", laptop.chats().direct(chat.chatUuid()).messages().getFirst().content().text());
+    }
+
+    @Test
+    public void testLostHandoffFile()
+    {
+        TestUser alice = this.register("alice", this.home);
+        TestUser bob = this.register("bob", this.home);
+        DirectChat chat = this.start(alice, bob);
+        alice.client().chats().sendDirect(chat.chatUuid(), ChatContent.text("Remember this"), null);
+        this.awaitMessages(bob.client(), chat.chatUuid(), 1);
+        eventually(() -> bob.client().updates().poll(List.of(UpdateCursor.of(UpdateStreams.DIRECT, 0L)), null, null).streams().getFirst(),
+                current -> current.floor() != null && current.floor() > 0 && current.items().isEmpty());
+
+        SocialboxClient laptop = this.signIn(bob.identity());
+        laptop.chats().syncDirect();
+        bob.client().sync().pull();
+        assertEquals(1, bob.client().chats().answerHandoffs());
+        bob.client().files().delete(bob.client().files().listEntries().stream().map(entry -> entry.reference().fileUuid()).toList());
+
+        laptop.sync().pull();
+        assertTrue(laptop.chats().completeHandoffs().isEmpty());
+        assertTrue(laptop.sync().getAll(ChatsMethods.HANDOFF).isEmpty());
     }
 
     @Test

@@ -165,6 +165,24 @@ public class SpaceGovernanceTest
         assertNotNull(BoardRules.checkEntry(strong, board(strong, PROMOTER, BoardEntryType.WITHDRAW, OTHER, null, null)));
         assertNull(BoardRules.checkEntry(strong, board(strong, OWNER, BoardEntryType.WITHDRAW, OTHER, null, null)));
         assertNull(BoardRules.checkEntry(invited, board(invited, PROMOTER, BoardEntryType.WITHDRAW, OTHER, null, null)));
+
+        BoardState weaker = strong.apply(board(strong, OWNER, BoardEntryType.ROLE, ADMIN, SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS, SpacePermission.PROMOTE)));
+        assertNotNull(BoardRules.checkEntry(weaker, board(weaker, ADMIN, BoardEntryType.INVITE, OTHER, SpaceRole.ADMIN, List.of())), "It would replace the stronger one");
+        assertNull(BoardRules.checkEntry(weaker, board(weaker, OWNER, BoardEntryType.INVITE, OTHER, SpaceRole.ADMIN, List.of())));
+        ChatState members = chatInvited.apply(chat(chatInvited, OWNER, ChatEntryType.ROLE, ADMIN, SpaceRole.ADMIN, List.of(SpacePermission.MEMBERS), 0));
+        assertNotNull(ChatRules.checkEntry(members, chat(members, ADMIN, ChatEntryType.INVITE, OTHER, SpaceRole.MEMBER, null, 0)));
+    }
+
+    @Test
+    public void testLeavingMakesARekeyDue()
+    {
+        ChatState chat = governedChat(PRIVATE_CHAT);
+        assertTrue(chat.getRekeyed() > 0);
+        assertEquals(0, chat.apply(chat(chat, USER, ChatEntryType.LEAVE, null, null, null, 0)).getRekeyed());
+
+        ChatState invited = chat.apply(chat(chat, OWNER, ChatEntryType.INVITE, OTHER, null, null, 0));
+        assertEquals(chat.getRekeyed(), invited.getRekeyed());
+        assertEquals(0, invited.apply(chat(invited, OTHER, ChatEntryType.DECLINE, null, null, null, 0)).getRekeyed());
     }
 
     @Test
